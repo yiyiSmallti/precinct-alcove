@@ -45,19 +45,18 @@ func (a *App) BotRoute(id string) (credentials.Credential, string, error) {
 // the default. An idle brain restarts on it at once, a busy one before the
 // owner's next message (refreshBotRuntime).
 func (a *App) SetBotModel(id string, m *BotModel) error {
+	defer a.useBot(id)()
 	if isOrgBot(id) {
 		return errors.New("组织的 bot 用组织指定的模型")
 	}
 	if _, ok := a.localBot(id); !ok {
-		return fmt.Errorf("「%s」的住处不是这台设备，模型要在它的住处选", id)
+		return fmt.Errorf("「%s」不在这台设备上，模型要在它所在的设备上选", id)
 	}
 	if m != nil {
 		cr, err := a.Creds.Get(m.Credential)
 		if err != nil {
 			return fmt.Errorf("没有这个模型服务：%w", err)
 		}
-		// A custom service serves the one model it is set to
-		// (ALCOVE_CUSTOM_MODEL); another of its list cannot be run.
 		if m.Model != "" && !slices.Contains(BotModelChoices(cr), m.Model) {
 			return fmt.Errorf("「%s」没有启用模型 %s", cr.Label, m.Model)
 		}
@@ -82,18 +81,15 @@ func (a *App) SetBotModel(id string, m *BotModel) error {
 	return nil
 }
 
-// BotModelChoices are the models a bot can run on with cr: those enabled,
-// or for a custom service the one it is set to.
+// BotModelChoices are the models a bot can run on with cr: all models enabled
+// on that credential (including enabled models of a custom service).
 func BotModelChoices(cr credentials.Credential) []string {
-	if cr.Provider == credentials.Custom {
-		return []string{credentials.ModelOf(cr)}
-	}
 	return credentials.EnabledModels(cr)
 }
 
 // usableBotModel is a bot's pick as a launch can use it: nil without one or
 // when its credential is gone, without the model when the credential no
-// longer offers it (a custom service serves only the one it is set to).
+// longer offers it.
 func (a *App) usableBotModel(m *BotModel) *BotModel {
 	if m == nil || m.Credential == "" || a.Creds == nil {
 		return nil
@@ -103,7 +99,7 @@ func (a *App) usableBotModel(m *BotModel) *BotModel {
 		return nil
 	}
 	out := *m
-	if cr.Provider == credentials.Custom || !slices.Contains(credentials.EnabledModels(cr), out.Model) {
+	if !slices.Contains(BotModelChoices(cr), out.Model) {
 		out.Model = ""
 	}
 	return &out

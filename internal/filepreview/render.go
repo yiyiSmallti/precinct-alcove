@@ -185,12 +185,12 @@ html, body {
 }
 .meta-grid .k { color: var(--ink3); }
 .meta-grid .v { color: var(--ink); word-break: break-all; font-family: var(--mono); font-size: 12px; }
-` + extraCSS + `
+` + gotoCSS + extraCSS + `
 </style>
 </head>
 <body>
 ` + body + `
-<script>` + script + `</script>
+<script>` + script + gotoJS + `</script>
 </body>
 </html>`
 }
@@ -316,6 +316,10 @@ audio { width: 100%; }
 }
 
 func renderCodePage(meta FileMeta, content string, truncated bool, dark bool) string {
+	return renderCodePageWithBlame(meta, content, truncated, dark, "", false)
+}
+
+func renderCodePageWithBlame(meta FileMeta, content string, truncated bool, dark bool, blameURL string, blameOn bool) string {
 	css := `
 .code-wrap { padding: 12px 0 36px; overflow: auto; }
 table.code { border-collapse: collapse; width: 100%; font-family: var(--mono); font-size: 12.5px; line-height: 1.55; }
@@ -340,14 +344,22 @@ table.code.wrap td.src { white-space: pre-wrap; word-break: break-word; }
 	if truncated {
 		banner = `<div class="banner">文件较大（` + html.EscapeString(formatSize(meta.Size)) + `），仅预览前 2 MB 内容。</div>`
 	}
+	var blameBtnHTML, blameExtras, blameScript string
+	if blameOn {
+		css += blameCSS
+		blameBtnHTML = `<button class="btn" id="blameBtn">逐行显示作者</button>`
+		blameExtras = `<div class="blame-status" id="blameStatus"></div><div id="blameCard" role="dialog" aria-label="提交详情"></div>`
+		blameScript = "var blameOn = true; var blameURL = " + safeJSON(blameURL) + ";\n" + blameJS
+	}
 	lines := strings.Count(content, "\n") + 1
 	body := `
 <div class="subbar">
   <span>` + html.EscapeString(meta.KindLabel) + ` · ` + fmt.Sprintf("%d 行", lines) + ` · ` + html.EscapeString(formatSize(meta.Size)) + `</span>
   <span class="spacer"></span>
+  ` + blameBtnHTML + `
   <button class="btn" id="wrapBtn">自动换行</button>
   <button class="btn" id="copyBtn">复制全部</button>
-</div>` + banner + `
+</div>` + banner + blameExtras + `
 <div class="code-wrap"><table class="code" id="codeTbl"><tbody id="codeBody"></tbody></table></div>`
 	js := `
 (function(){
@@ -408,6 +420,8 @@ table.code.wrap td.src { white-space: pre-wrap; word-break: break-word; }
     frag.push('<tr><td class="ln">' + (i + 1) + '</td><td class="src">' + highlightLine(lines[i]) + '</td></tr>');
   }
   tbody.innerHTML = frag.join('');
+
+  ` + blameScript + `
   document.getElementById('wrapBtn').onclick = function(){
     tbl.classList.toggle('wrap');
     this.textContent = tbl.classList.contains('wrap') ? '取消换行' : '自动换行';
@@ -425,7 +439,7 @@ table.code.wrap td.src { white-space: pre-wrap; word-break: break-word; }
 	return pageShell(meta.Name, dark, css, body, js)
 }
 
-func renderMarkdownPage(meta FileMeta, content string, assetPrefix string, truncated bool, dark bool) string {
+func renderMarkdownPage(meta FileMeta, content string, assetPrefix string, truncated, dark, source bool) string {
 	css := `
 .md { max-width: 780px; margin: 0 auto; padding: 24px 28px 56px; font-size: 14px; line-height: 1.72; }
 .md h1,.md h2,.md h3,.md h4 { margin: 1.4em 0 0.55em; line-height: 1.3; font-weight: 650; }
@@ -570,6 +584,7 @@ pre.raw-view { margin: 0; padding: 16px 20px 48px; font-family: var(--mono); fon
   var bR = document.getElementById('btnRender'), bRaw = document.getElementById('btnRaw');
   bR.onclick = function(){ bR.classList.add('active'); bRaw.classList.remove('active'); mdEl.style.display=''; rawEl.style.display='none'; };
   bRaw.onclick = function(){ bRaw.classList.add('active'); bR.classList.remove('active'); mdEl.style.display='none'; rawEl.style.display='block'; };
+  if (` + safeJSON(source) + `) bRaw.onclick();
 })();`
 	return pageShell(meta.Name, dark, css, body, js)
 }
@@ -667,6 +682,7 @@ pre.raw-view { margin: 0; padding: 16px 20px 48px; font-family: var(--mono); fon
     }
     return '<details' + open + '><summary>' + prefix + '<span class="jmeta">' + meta + '</span></summary>' + inner + '</details>';
   }
+  rawEl.source = raw;
   try {
     var parsed;
     if (isLines) {

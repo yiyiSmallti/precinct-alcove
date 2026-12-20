@@ -52,6 +52,10 @@ const (
 	punchDialTimeout = 12 * time.Second
 	stunTimeout      = 1500 * time.Millisecond
 	natCacheFor      = 30 * time.Second
+	// stunSecondWait is how long, once one STUN server answered, the other
+	// may still take: it only tells the NAT kind, and the peer waits for
+	// our address meanwhile.
+	stunSecondWait = 400 * time.Millisecond
 
 	// Symmetric NAT punching (NAT3 + NAT4): when a peer is behind a
 	// symmetric (or unknown) NAT, the desktop opens pinholes across a
@@ -307,16 +311,27 @@ func (p *punchSocket) natProbe(ctx context.Context, server string) (netip.AddrPo
 	if len(servers) > 2 {
 		servers = servers[:2]
 	}
-	results := make([]netip.AddrPort, len(servers))
-	var wg sync.WaitGroup
-	for i, s := range servers {
-		wg.Go(func() { results[i], _ = p.stunQuery(ctx, s) })
+	qctx, qcancel := context.WithCancel(ctx)
+	defer qcancel()
+	results := make(chan netip.AddrPort, len(servers))
+	for _, s := range servers {
+		go func() {
+			r, _ := p.stunQuery(qctx, s)
+			results <- r
+		}()
 	}
-	wg.Wait()
 	var got []netip.AddrPort
-	for _, r := range results {
-		if r.IsValid() {
-			got = append(got, r)
+	var enough <-chan time.Time
+collect:
+	for range servers {
+		select {
+		case r := <-results:
+			if r.IsValid() {
+				got = append(got, r)
+				enough = time.After(stunSecondWait)
+			}
+		case <-enough:
+			break collect
 		}
 	}
 	kind := natUnknown

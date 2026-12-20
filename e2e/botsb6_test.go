@@ -482,11 +482,10 @@ func TestBotsB6(t *testing.T) {
 	replies, _ := json.Marshal([][2]string{
 		{"/poteto-mode", "阶段：计划\n目标：空密码提示\nplaybook：bug-fix\n检查：npm test\n分支：feat/login-empty-password\n完成条件：空密码不发请求"},
 		{"阶段：实现与自检", "阶段：实现与自检 · 结论：PASS\n改了什么：login.js 加空密码校验\n证据：npm test 通过"},
-		{"你是独立审查者", "阶段：独立审查 · 结论：PASS\n问题：无"},
 	})
-	runLog, pidFile, busyFile := filepath.Join(work, "codex-log"), filepath.Join(work, "codex-pids"), filepath.Join(work, "codex-busy")
+	runLog, busyFile := filepath.Join(work, "codex-log"), filepath.Join(work, "codex-busy")
 	err = devB.Runtimes.RegisterProvider(alrt.ProviderSpec{Kind: "codex", Title: "Codex", Plugin: "@precinct/codex", Command: fakeBin,
-		Env: []string{"FAKE_RUNTIME_REPLIES=" + string(replies), "FAKE_RUNTIME_LOG=" + runLog, "FAKE_RUNTIME_PID_FILE=" + pidFile, "FAKE_RUNTIME_WRITE=1",
+		Env: []string{"FAKE_RUNTIME_REPLIES=" + string(replies), "FAKE_RUNTIME_LOG=" + runLog, "FAKE_RUNTIME_WRITE=1",
 			"FAKE_RUNTIME_BUSY_FILE=" + busyFile}})
 	if err != nil {
 		t.Fatal(err)
@@ -676,9 +675,20 @@ func TestBotsB6(t *testing.T) {
 			return pushed != ""
 		}, 300*time.Second)
 	}
+	// 乙's Codex ran the lead alone, the plan and then the implementation,
+	// and the pass went straight to the push: no reviewer's session.
 	runLogRaw, _ = os.ReadFile(runLog)
-	if err == nil && (!strings.Contains(string(runLogRaw), "阶段：实现与自检") || !strings.Contains(string(runLogRaw), "你是独立审查者")) {
-		err = fmt.Errorf("乙's Codex log: %.400s", runLogRaw)
+	var turns []string
+	sessions := map[string]bool{}
+	for _, line := range strings.Split(string(runLogRaw), "\n") {
+		if f := strings.SplitN(line, " ", 4); len(f) == 4 && f[0] == "prompt" {
+			sessions[f[1]] = true
+			turns = append(turns, strings.ReplaceAll(f[3], `\n`, "\n"))
+		}
+	}
+	codexStages := briefStages(turns)
+	if err == nil && (strings.Join(codexStages, "→") != "计划→实现与自检" || len(sessions) != 1) {
+		err = fmt.Errorf("乙's Codex got %v in %d sessions, want the plan and the implementation in the lead's: %.400s", codexStages, len(sessions), runLogRaw)
 	}
 	mainNow, _ := exec.Command("git", "--git-dir", origin, "rev-parse", "main").Output()
 	if err == nil && strings.TrimSpace(string(mainNow)) != remoteMain {
@@ -691,8 +701,8 @@ func TestBotsB6(t *testing.T) {
 		b, _ := json.Marshal(cardOn())
 		err = fmt.Errorf("%w; card %s", err, b)
 	}
-	r.step("甲回来：乙送出存着的回报，编码任务接着走；提交、独立审查都在乙上做，乙用自己的 git 凭据把分支推到远端（没装 GitHub 插件，只推分支）；远端 main 没动；乙上没有剩下没送的回报", err,
-		fmt.Sprintf("feat/login-empty-password = %.8s", pushed))
+	r.step("甲回来：乙送出存着的回报，编码任务接着走；实现与自检通过后直接在乙上提交（没有独立审查，乙的 Codex 只跑了主理的计划和实现），乙用自己的 git 凭据把分支推到远端（没装 GitHub 插件，只推分支）；远端 main 没动；乙上没有剩下没送的回报", err,
+		fmt.Sprintf("feat/login-empty-password = %.8s；乙的 Codex：%s", pushed, strings.Join(codexStages, "→")))
 
 	// ---- 3. the organisation: distributed bots and 编码's instance
 	orgPub, orgPriv, _ := ed25519.GenerateKey(nil)
@@ -1198,7 +1208,7 @@ func TestBotsB6(t *testing.T) {
 		err = waitFor(func() bool {
 			devC.PumpBots(ctx)
 			refused, _ = devC.OrgBoard.Get(queued.ID)
-			return refused.State == board.Failed && strings.HasPrefix(refused.Note, "住处拒收")
+			return refused.State == board.Failed && strings.HasPrefix(refused.Note, "设备拒收")
 		}, 90*time.Second)
 		if err != nil {
 			err = fmt.Errorf("%w: %+v", err, refused)
@@ -1302,12 +1312,13 @@ func TestBotsB6(t *testing.T) {
 			err = fmt.Errorf("%w: card %+v", err, heldCard.Hand)
 		}
 	}
-	// The coding task then waits for the owner with why (the engine holds
-	// it): the turn ended as failed through the hand's report.
+	// The engine starts the lead's session again once by itself; no device
+	// may take it, so the coding task waits for the owner with why.
+	const tried = "已在同一个 worktree 重开过一次主理会话"
 	if err == nil {
 		err = waitFor(func() bool {
 			heldCard, _ = devA.Board.Get(held.ID)
-			return heldCard.State == board.Waiting && strings.Contains(heldCard.Question, "alcove_bots.devices: own")
+			return heldCard.State == board.Waiting && strings.Contains(heldCard.Question, "alcove_bots.devices: own") && strings.Contains(heldCard.Question, tried)
 		}, 60*time.Second)
 		if err != nil {
 			err = fmt.Errorf("%w: card %s question %q note %q", err, heldCard.State, heldCard.Question, heldCard.Note)
@@ -1320,7 +1331,9 @@ func TestBotsB6(t *testing.T) {
 		raw, _ := os.ReadFile(filepath.Join(devA.Layout.Logs(), "plugins.log"))
 		return strings.Count(string(raw), "ended-hand prompt ")
 	}
-	stopSaid := ""
+	stopSaid, wentOn := "", 0
+	_, codeTask, _ := strings.Cut(gate2, ":") // codegate:<task>:<n>
+	codeTask, _, _ = strings.Cut(codeTask, ":")
 	var promptsAt, promptsLater int
 	if err == nil {
 		promptsAt = prompts()
@@ -1331,6 +1344,9 @@ func TestBotsB6(t *testing.T) {
 			if strings.Contains(m.Text, "不再能做这张卡片") && strings.Contains(m.Text, "alcove_bots.devices: own") {
 				stopSaid = m.Text
 			}
+			if strings.HasPrefix(m.ID, "code-report:"+codeTask+":") && strings.Contains(m.Text, "· 自动接续") {
+				wentOn++
+			}
 		}
 		switch {
 		case implTurns() != turnsBefore:
@@ -1339,9 +1355,11 @@ func TestBotsB6(t *testing.T) {
 			err = fmt.Errorf("the brain's task.input of the stopped session: %d, 15 s later %d", promptsAt, promptsLater)
 		case stopSaid == "":
 			err = errors.New("编码 did not say why the hand on 乙 stopped")
+		case wentOn != 1:
+			err = fmt.Errorf("the engine started the session again %d times by itself, not once", wentOn)
 		}
 	}
-	r.step("编码卡片的手已开在乙上（计划等你开工）时甲的策略改成 alcove_bots.devices: own：点「开工」后不再在乙上跑实现那一轮，乙上那只手和执行者都停下，「编码」说明原因；编码任务进「等你」带着原因，引擎不再重试 task.input（15 秒内乙上 Codex 的轮数和这个会话收到的 task.input 都不再增长）", err,
+	r.step("编码卡片的手已开在乙上（计划等你开工）时甲的策略改成 alcove_bots.devices: own：点「开工」后不再在乙上跑实现那一轮，乙上那只手和执行者都停下，「编码」说明原因；引擎自动重开一次会话，没有设备能接，编码任务进「等你」带着原因，不再重试 task.input（15 秒内乙上 Codex 的轮数和这个会话收到的 task.input 都不再增长）", err,
 		fmt.Sprintf("%s · %s · task.input %d→%d", heldCard.State, b6FirstLine(heldCard.Question), promptsAt, promptsLater))
 
 	// devices: own — 乙 is only paired with a code, not the same account.
@@ -1390,15 +1408,16 @@ func TestBotsB6(t *testing.T) {
 	r.step("乙自己的组织策略也是 alcove_bots.devices: own：只配对的甲直接发来的 remote.task.start 和 remote.task.input 都被乙拒收", err, fmt.Sprint(startErr))
 
 	// The executors are processes of 乙: none outlives the instances.
+	pids := executorPIDs(devB)
 	devA.Close()
 	devB.Close()
 	err = nil
-	for _, pid := range pidsIn(pidFile) {
+	for _, pid := range pids {
 		if waitFor(func() bool { return !pidAlive(pid) }, 20*time.Second) != nil {
 			err = errors.Join(err, fmt.Errorf("codex %d still running", pid))
 		}
 	}
-	r.step("结束：两台实例关闭，乙上的 Codex 进程都已退出", err, fmt.Sprint(pidsIn(pidFile)))
+	r.step("结束：两台实例关闭，乙上的 Codex 进程都已退出", err, fmt.Sprint(pids))
 }
 
 func b6FirstLine(s string) string {

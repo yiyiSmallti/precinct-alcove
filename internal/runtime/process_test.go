@@ -94,3 +94,36 @@ done
 		t.Fatalf("handled %d of 50 notifications (%v)", n, ctx.Err())
 	}
 }
+
+// A stalled event consumer may backpressure the reader, but must not
+// prevent forced shutdown from reaping the runtime.
+func TestLongTurnStopWithFullQueue(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "burst.sh")
+	if err := os.WriteFile(script, []byte(`read -r init
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{}}'
+while :; do
+  printf '%s\n' '{"jsonrpc":"2.0","method":"session.event","params":{"event":{"type":"tool/result"}}}'
+done
+`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := Launch(t.Context(), LaunchSpec{Cwd: dir, Command: "/bin/sh", Args: []string{script}, IdleTimeout: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.kill()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(p.events) < cap(p.events) {
+		if time.Now().After(deadline) {
+			t.Fatal("events did not fill the queue")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	go p.Stop(50 * time.Millisecond)
+	select {
+	case <-p.Exited():
+	case <-time.After(5 * time.Second):
+		t.Fatal("blocked delivery prevented shutdown")
+	}
+}

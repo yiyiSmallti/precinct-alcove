@@ -29,8 +29,8 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
-// TestReviewApprovalCommandFits: a command of a few lines can be opened in
-// full, and 允许/拒绝 stay in the window under it.
+// TestReviewApprovalCommandFits: a command of more lines than the card
+// shows can be opened in full, and 允许/拒绝 stay in the window under it.
 func TestReviewApprovalCommandFits(t *testing.T) {
 	s, tt := newShell(t)
 	tt.SetSize(760, 700)
@@ -39,7 +39,7 @@ func TestReviewApprovalCommandFits(t *testing.T) {
 	r.status(s, "running")
 	r.user(s, "跑一下")
 	openPage(s, v, "chat-long")
-	cmd := "echo " + strings.Repeat("a", 60) + "\n" + strings.Repeat("b", 60) + "\necho done"
+	cmd := "echo " + strings.Repeat("a", 60) + "\n" + strings.Repeat("b", 60) + "\n" + strings.Repeat("c", 60) + "\n" + strings.Repeat("d", 60) + "\n" + strings.Repeat("e", 60) + "\necho done"
 	r.tool(s, "c1", "bash", `{"command":`+quote(cmd)+`}`, "", false)
 	done := make(chan string, 1)
 	go func() {
@@ -50,7 +50,7 @@ func TestReviewApprovalCommandFits(t *testing.T) {
 	until(t, tt, s, func() bool { return len(v.approvals) == 1 })
 	tt.Frame()
 	if err := tt.Click("完整命令"); err != nil {
-		t.Fatalf("no 完整命令 for a three-line command: %v; texts: %v", err, tt.Texts())
+		t.Fatalf("no 完整命令 for a six-line command: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
 	if !tt.HasText("收起命令") {
@@ -103,7 +103,7 @@ func TestReviewStartingTaskSaysSo(t *testing.T) {
 	v.tasks["chat-start"].starting = true
 	s.mu.Unlock()
 	tt.Frame()
-	if !tt.HasText("正在启动") {
+	if !tt.HasText(wordThinking) {
 		t.Fatalf("no line of what is going on; texts: %v", tt.Texts())
 	}
 	if tt.HasText("在下面输入") {
@@ -129,8 +129,9 @@ func TestReviewKeyboardAnswerKeepsItsLine(t *testing.T) {
 	s.mu.Unlock()
 	s.answerTarget()
 	tt.Frame()
-	if !tt.HasText("你选了允许：echo hi") {
-		t.Fatalf("the line ⌘↵ keeps is not the one the button keeps; texts: %v", tt.Texts())
+	// The step it let through carries the answer in its own row.
+	if ds := answers(s, v.tasks["chat-key"]); len(ds) != 1 || ds[0].choice != "允许" || ds[0].doing != "echo hi" || countText(tt, "已允许") != 1 {
+		t.Fatalf("the line ⌘↵ keeps is not the one the button keeps: %+v; texts: %v", ds, tt.Texts())
 	}
 }
 
@@ -156,7 +157,11 @@ func TestReviewAnswerOnTheCallKeepsItsTurn(t *testing.T) {
 	s.mu.Unlock()
 	s.answerTarget()
 	tt.Frame()
-	line, okLine := tt.Find("你选了允许：echo hi")
+	ds := answers(s, v.tasks["chat-turn"])
+	if len(ds) != 1 || ds[0].choice != "允许" || ds[0].doing != "echo hi" {
+		t.Fatalf("the answer does not carry the command ⌘↵ ran: %+v", ds)
+	}
+	line, okLine := tt.Find(ds[0].text)
 	said, okSaid := tt.Find("顺便说一句")
 	if !okLine || !okSaid || line.Y > said.Y {
 		t.Fatalf("the answer is not in the turn of its call; texts: %v", tt.Texts())
@@ -179,8 +184,8 @@ func TestReviewAnswerOnASubagentKeepsItsLine(t *testing.T) {
 	s.mu.Unlock()
 	s.answerTarget()
 	tt.Frame()
-	if !tt.HasText("你选了允许") {
-		t.Fatalf("⌘↵ on a subagent's approval left no line; texts: %v", tt.Texts())
+	if ds := answers(s, v.tasks["chat-sub-key"]); len(ds) != 1 || ds[0].choice != "允许" || !tt.HasText(ds[0].text) {
+		t.Fatalf("⌘↵ on a subagent's approval left no line: %+v; texts: %v", ds, tt.Texts())
 	}
 }
 
@@ -207,8 +212,17 @@ func TestReviewAnswerTwiceInATurn(t *testing.T) {
 		s.answerTarget()
 	}
 	tt.Frame()
-	if n := countText(tt, "你选了允许：echo hi"); n != 2 {
-		t.Fatalf("%d lines of the same answer, want 2; texts: %v", n, tt.Texts())
+	ds := answers(s, v.tasks["chat-twice"])
+	for _, d := range ds {
+		if d.choice != "允许" || d.doing != "echo hi" {
+			t.Fatalf("an answer lost what it let through: %+v", ds)
+		}
+	}
+	if len(ds) != 2 || ds[0].text != ds[1].text {
+		t.Fatalf("want two answers reading alike: %+v", ds)
+	}
+	if n := countText(tt, "已允许"); n != 2 {
+		t.Fatalf("%d steps carry the same answer, want 2; texts: %v", n, tt.Texts())
 	}
 }
 
@@ -229,30 +243,39 @@ func TestReviewAnswerBeforeAnyMessage(t *testing.T) {
 	s.mu.Unlock()
 	s.answerTarget()
 	tt.Frame()
-	if n := countText(tt, "你选了允许：echo hi"); n != 1 {
+	ds := answers(s, v.tasks["chat-bare"])
+	if len(ds) != 1 || ds[0].choice != "允许" || ds[0].doing != "echo hi" {
+		t.Fatalf("the answer does not say what it let through: %+v", ds)
+	}
+	if n := countText(tt, "已允许"); n != 1 {
 		t.Fatalf("%d lines of the answer, want 1; texts: %v", n, tt.Texts())
 	}
 }
 
 // TestReviewLongCommandInANarrowWindow: with the side panel open and little
-// room, a 130-character command still offers 完整命令, and the whole of it
+// room, a 300-character command still offers 完整命令, and the whole of it
 // shows once opened.
 func TestReviewLongCommandInANarrowWindow(t *testing.T) {
 	s, tt := newShell(t)
-	tt.SetSize(1100, 800)
+	// The narrowest window that still keeps both sides side by side: the
+	// conversation is 520 wide, no more than the column beside it leaves.
+	tt.SetSize(1180, 800)
 	v := taskPage(t, s, t.TempDir())
 	r := &ev{sid: "chat-narrow"}
 	r.status(s, "running")
 	r.user(s, "跑一下")
 	openPage(s, v, "chat-narrow")
-	cmd := "echo " + strings.Repeat("a", 120) + " done"
+	cmd := "echo " + strings.Repeat("a", 290) + " done"
 	r.tool(s, "c1", "bash", `{"command":`+quote(cmd)+`}`, "", false)
 	go s.Approve(context.Background(), "rt1", alrt.ApprovalRequest{RequestID: "r1", SessionID: "chat-narrow", ToolName: "bash",
 		CallID: "c1", Reason: "write outside", DisplayReason: alrt.LocalText{"zh": "命令要写工作区外"}})
 	until(t, tt, s, func() bool { return len(v.approvals) == 1 })
+	// The column is folded away with nothing in it: the switch opens it, so
+	// the conversation is as narrow as a window with both sides has it.
+	openRail(t, tt)
 	until(t, tt, s, func() bool { return tt.HasText("完整命令") })
-	// Both sides stand open: the sidebar's 待处理 and the right column.
-	if !tt.HasText("待处理") || !tt.HasText("收起右栏") {
+	// Both sides stand open: the sidebar's 新任务 and the right column.
+	if !sidebarDrawn(tt) || !tt.HasText("收起右栏") {
 		t.Fatalf("the sidebar or the rail is not open; texts: %v", tt.Texts())
 	}
 	before, ok := tt.Find(cmd)
@@ -334,10 +357,7 @@ func TestReviewChangesUnderTheDivisionRail(t *testing.T) {
 	}
 	// The changes are a panel of their own; its way into the tree opens the
 	// 文件 panel beside it.
-	if err := tt.Click("改动"); err != nil {
-		t.Fatalf("the column's menu has no 改动: %v; texts: %v", err, tt.Texts())
-	}
-	tt.Frame()
+	railOpen(t, tt, "改动")
 	for _, want := range []string{"浏览全部文件", "查看全部改动"} {
 		if !tt.HasText(want) {
 			t.Fatalf("no %q in the 改动 panel; texts: %v", want, tt.Texts())
@@ -380,10 +400,7 @@ func TestReviewChangeRowWithoutADiffOpensTheFile(t *testing.T) {
 	r.status(s, "idle")
 	openPage(s, v, "chat-inplace")
 	tt.Frame()
-	if err := tt.Click("改动"); err != nil {
-		t.Fatalf("the column's menu has no 改动: %v; texts: %v", err, tt.Texts())
-	}
-	tt.Frame()
+	railOpen(t, tt, "改动")
 	if err := tt.Click("rail:notes.md"); err != nil {
 		t.Fatalf("no row for the changed file: %v; texts: %v", err, tt.Texts())
 	}
@@ -409,11 +426,9 @@ func TestReviewNoChangesKeepsTheTree(t *testing.T) {
 	if tt.HasText("查看全部改动") {
 		t.Fatalf("a way into a diff the task has none of; texts: %v", tt.Texts())
 	}
-	// 文件 is the way to its tree.
-	if err := tt.Click("文件"); err != nil {
-		t.Fatalf("no way to the tree: %v; texts: %v", err, tt.Texts())
-	}
-	tt.Frame()
+	// 文件 is the way to its tree; the column is folded with nothing in it,
+	// so its switch in the title bar opens it there.
+	openRailFiles(t, tt)
 	if st := s.sideOf(v); !st.treeOn {
 		t.Fatalf("the file tree did not open in the column; texts: %v", tt.Texts())
 	}
@@ -518,11 +533,11 @@ func TestReviewRailNamesItsForge(t *testing.T) {
 	s.mu.Unlock()
 	until(t, tt, s, func() bool { return v.tasks["chat-forge"].pr.pr != nil })
 	tt.Frame()
-	if err := tt.Click("拉取请求"); err != nil {
-		t.Fatalf("the title bar has no pull-request chip: %v; texts: %v", err, tt.Texts())
+	if err := tt.Click("显示任务概览"); err != nil {
+		t.Fatalf("cannot open task overview: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
-	if !tt.HasText("在 Gitea 打开") {
+	if !tt.HasText("在浏览器里打开") {
 		t.Fatalf("the way out does not name the forge; texts: %v", tt.Texts())
 	}
 	if !tt.HasText("刷新") {
@@ -586,6 +601,7 @@ func TestReviewWaitingCommandIsNotBackground(t *testing.T) {
 	until(t, tt, s, func() bool { return len(v.approvals) == 1 })
 	tt.Frame()
 	// A command that waits on the user is not one running in the background.
+	openRail(t, tt)
 	if err := tt.Click("打开"); err != nil {
 		t.Fatalf("no ＋ menu: %v; texts: %v", err, tt.Texts())
 	}
@@ -626,6 +642,7 @@ func TestReviewBackgroundIsCommands(t *testing.T) {
 	openPage(s, v, "chat-bg")
 	r.tool(s, "r1", "read", `{"file_path":"data.csv"}`, "", false)
 	tt.Frame()
+	openRail(t, tt)
 	if err := tt.Click("打开"); err != nil {
 		t.Fatalf("no ＋ menu: %v; texts: %v", err, tt.Texts())
 	}
@@ -684,6 +701,13 @@ func workingLines(tt *ui.Tester) int {
 	return n
 }
 
+// answers are the answers on approvals a task keeps, read under the lock.
+func answers(s *Shell, tk *taskView) []decision {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]decision(nil), tk.decided...)
+}
+
 // TestReviewAnswerBeforeTheCall: an approval answered before its call is in
 // the transcript shows what the user chose at once, not at the next reply.
 func TestReviewAnswerBeforeTheCall(t *testing.T) {
@@ -701,7 +725,11 @@ func TestReviewAnswerBeforeTheCall(t *testing.T) {
 	s.mu.Unlock()
 	s.answerTarget()
 	tt.Frame()
-	if n := countText(tt, "你选了允许"); n != 1 {
+	ds := answers(s, v.tasks["chat-early"])
+	if len(ds) != 1 || ds[0].choice != "允许" {
+		t.Fatalf("the answer is not kept: %+v", ds)
+	}
+	if n := countText(tt, ds[0].text); n != 1 {
 		t.Fatalf("%d lines of the answer, want 1; texts: %v", n, tt.Texts())
 	}
 }
@@ -734,7 +762,7 @@ func TestReviewAnswerAfterRestore(t *testing.T) {
 	s.mu.Unlock()
 	s.answerTarget()
 	tt.Frame()
-	if !tt.HasText("你选了允许：echo restored") {
-		t.Fatalf("the line lost its command after a restore; texts: %v", tt.Texts())
+	if ds := answers(s, tk); len(ds) != 1 || ds[0].doing != "echo restored" || countText(tt, "已允许") != 1 {
+		t.Fatalf("the line lost its command after a restore: %+v; texts: %v", ds, tt.Texts())
 	}
 }

@@ -30,6 +30,14 @@ type Server struct {
 	// Respond, when set, decides each answer from the raw request body:
 	// a tool call when it returns one, else the returned text.
 	Respond func(body []byte) (*ToolCall, string)
+	// Preamble, when set, gives the text to stream before a tool-call
+	// answer of Respond ("" for none): a model narrating the step it is
+	// about to take.
+	Preamble func(body []byte) string
+	// Fail, when set, answers a request with this HTTP status and body
+	// instead of a stream (status 0 streams as usual): the endpoint
+	// rejecting the call, as a model service's error looks.
+	Fail func(body []byte) (int, string)
 	// Reply, when set, writes the closing text after done tool calls in
 	// place of "done after N tool calls".
 	Reply func(done int) string
@@ -144,10 +152,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	w.Header().Set("content-type", "text/event-stream")
 	s.mu.Lock()
-	pace, think := s.Pace, s.Think
+	pace, think, fail := s.Pace, s.Think, s.Fail
 	s.mu.Unlock()
+	if fail != nil {
+		if code, payload := fail(body); code != 0 {
+			w.Header().Set("content-type", "application/json")
+			w.WriteHeader(code)
+			io.WriteString(w, payload)
+			return
+		}
+	}
+	w.Header().Set("content-type", "text/event-stream")
 	flusher, _ := w.(http.Flusher)
 	ev := func(name string, data any) {
 		b, _ := json.Marshal(data)
@@ -193,6 +209,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	var name string
 	var input map[string]any
+	var preamble string
 	text := fmt.Sprintf("done after %d tool calls", done)
 	if s.Reply != nil {
 		text = s.Reply(done)
@@ -203,6 +220,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		call, t := respond(body)
 		if call != nil {
 			name, input = call.Name, call.Input
+			if s.Preamble != nil {
+				preamble = s.Preamble(body)
+			}
 		} else {
 			text = t
 		}
@@ -213,6 +233,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if done == 0 && write != "" {
 			name, input = write, map[string]any{"file_path": "hello.txt", "content": "hello from fake model\n"}
 		}
+	}
+	if preamble != "" && name != "" {
+		ev("content_block_start", map[string]any{"type": "content_block_start", "index": index, "content_block": map[string]any{"type": "text", "text": ""}})
+		deltas(index, "text_delta", "text", preamble)
+		ev("content_block_stop", map[string]any{"type": "content_block_stop", "index": index})
+		index++
 	}
 	if name != "" {
 		inputJSON, _ := json.Marshal(input)

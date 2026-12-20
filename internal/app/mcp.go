@@ -12,7 +12,6 @@ package app
 // secrets. A launch gets them, the file and the page do not.
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -67,6 +66,9 @@ type MCPVar struct {
 
 // MCPServer is one MCP server, the user's or a plugin's.
 type MCPServer struct {
+	BridgeID string `json:"bridgeId,omitempty"`
+	OAuth    bool   `json:"oauth,omitempty"`
+
 	Name    string   `json:"name"`
 	Type    string   `json:"type"` // MCPStdio or MCPHTTP
 	Command string   `json:"command,omitempty"`
@@ -77,6 +79,9 @@ type MCPServer struct {
 	// Off are the workspaces the server is not used in; none is every
 	// workspace.
 	Off []string `json:"off,omitempty"`
+	// On, when there are any, are the only workspaces the server is used in:
+	// those a project's own server was imported for.
+	On []string `json:"on,omitempty"`
 
 	// Plugin is the plugin that declares it, set on a read-only entry; an
 	// empty Plugin is the user's own server. Enabled is for the workspace
@@ -94,6 +99,14 @@ type mcpFile struct {
 	// PluginOff turns a plugin's servers off per workspace:
 	// "plugin|server" → workspace ids.
 	PluginOff map[string][]string `json:"pluginOff,omitempty"`
+}
+
+func (v MCPServer) enabledIn(wsID string) bool {
+	return !containsString(v.Off, wsID) && (len(v.On) == 0 || containsString(v.On, wsID))
+}
+
+func (f mcpFile) pluginServerEnabled(plugin, name, wsID string) bool {
+	return !containsString(f.PluginOff[mcpKey(plugin, name)], wsID)
 }
 
 func (a *App) mcpPath() string { return filepath.Join(a.Layout.Root, "mcp.json") }
@@ -149,7 +162,7 @@ func (a *App) keepMCPSecrets(plugin string, v MCPServer) (MCPServer, error) {
 		vars []MCPVar
 	}{{"env", v.Env}, {"header", v.Headers}} {
 		for _, kv := range set.vars {
-			if !kv.Secret && !looksSecret(kv.Key) {
+			if (kv.Secret && kv.Value == "") || (!kv.Secret && !looksSecret(kv.Key)) {
 				continue
 			}
 			if err := a.cfg.Secrets.Set(mcpSecretKey(plugin, v.Name, set.kind, kv.Key), []byte(kv.Value)); err != nil {
@@ -212,7 +225,7 @@ func (a *App) MCPServers(wsID string) ([]MCPServer, error) {
 	}
 	var out []MCPServer
 	for _, v := range f.Servers {
-		v.Enabled = !containsString(v.Off, wsID)
+		v.Enabled = v.enabledIn(wsID)
 		if v.Type == "" {
 			v.Type = MCPStdio
 		}
@@ -232,7 +245,7 @@ func (a *App) MCPServers(wsID string) ([]MCPServer, error) {
 		}
 		for _, srv := range rec.MCP {
 			v := MCPServer{Name: srv.Name, Type: MCPStdio, Plugin: rec.Name}
-			v.Enabled = !containsString(f.PluginOff[mcpKey(rec.Name, srv.Name)], wsID)
+			v.Enabled = f.pluginServerEnabled(rec.Name, srv.Name, wsID)
 			var env []MCPVar
 			for k := range srv.Env {
 				env = append(env, MCPVar{Key: k, Value: "<由插件设置>"})
@@ -298,7 +311,11 @@ func containsString(list []string, v string) bool {
 
 // SaveMCPServer adds or changes one of the user's servers. Secrets among its
 // values go to the credential store, never to mcp.json.
-func (a *App) SaveMCPServer(v MCPServer) error {
+func (a *App) SaveMCPServer(v MCPServer) error { return a.saveMCPServer(v, false) }
+
+func (a *App) AddMCPServer(v MCPServer) error { return a.saveMCPServer(v, true) }
+
+func (a *App) saveMCPServer(v MCPServer, add bool) error {
 	v.Name = strings.ToLower(strings.TrimSpace(v.Name))
 	if !mcpNameRe.MatchString(v.Name) {
 		return ErrMCPName
@@ -307,6 +324,7 @@ func (a *App) SaveMCPServer(v MCPServer) error {
 	if v.Type == "" {
 		v.Type = MCPStdio
 	}
+	v.OAuth, v.BridgeID = false, ""
 	switch v.Type {
 	case MCPStdio:
 		v.Command = strings.TrimSpace(v.Command)
@@ -323,26 +341,55 @@ func (a *App) SaveMCPServer(v MCPServer) error {
 	default:
 		return errors.New("服务类型只能是 stdio 或 HTTP")
 	}
-	var err error
-	if v, err = a.keepMCPSecrets("", v); err != nil {
-		return err
-	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	f, err := a.readMCPFile()
 	if err != nil {
 		return err
 	}
-	found := false
-	for i := range f.Servers {
-		if f.Servers[i].Name == v.Name {
-			f.Servers[i], found = v, true
+	index := -1
+	var old MCPServer
+	for i, existing := range f.Servers {
+		if existing.Name != v.Name {
+			continue
+		}
+		if add {
+			return ErrMCPTaken
+		}
+		index, old = i, existing
+		v.BridgeID, v.Off, v.On = old.BridgeID, old.Off, old.On
+		v.OAuth = old.OAuth && old.URL == v.URL
+		break
+	}
+	if v.OAuth {
+		for _, h := range v.Headers {
+			if strings.EqualFold(h.Key, "Authorization") {
+				return errors.New("请先退出浏览器登录，再设置 Authorization 请求头")
+			}
 		}
 	}
-	if !found {
+	if err := checkKeptMCPSecrets(old, v); err != nil {
+		return err
+	}
+	if v, err = a.keepMCPSecrets("", v); err != nil {
+		return err
+	}
+	if err := a.bindBridge(v); err != nil {
+		return err
+	}
+	if index >= 0 {
+		f.Servers[index] = v
+	} else {
 		f.Servers = append(f.Servers, v)
 	}
-	return a.writeMCPFile(f)
+	if err := a.writeMCPFile(f); err != nil {
+		_ = a.bindBridge(old)
+		return err
+	}
+	if old.OAuth && !v.OAuth {
+		a.clearOAuth(old)
+	}
+	return nil
 }
 
 // DeleteMCPServer removes one of the user's servers and its secrets.
@@ -366,6 +413,25 @@ func (a *App) DeleteMCPServer(name string) error {
 	if gone == nil {
 		return nil
 	}
+	if gone.BridgeID != "" {
+		rows, err := a.ScanAgentMCP(name)
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			if r.Published || r.Stale {
+				return fmt.Errorf("请先从 %s 撤回分发，再删除服务", r.Target.Name)
+			}
+		}
+	}
+	f.Servers = kept
+	if err := a.writeMCPFile(f); err != nil {
+		return err
+	}
+	if gone.BridgeID != "" {
+		_ = a.cfg.Secrets.Delete(a.bridgeKey(*gone))
+		a.clearOAuth(*gone)
+	}
 	for _, kv := range gone.Env {
 		if kv.Secret {
 			_ = a.cfg.Secrets.Delete(mcpSecretKey("", name, "env", kv.Key))
@@ -376,8 +442,7 @@ func (a *App) DeleteMCPServer(name string) error {
 			_ = a.cfg.Secrets.Delete(mcpSecretKey("", name, "header", kv.Key))
 		}
 	}
-	f.Servers = kept
-	return a.writeMCPFile(f)
+	return nil
 }
 
 // SetMCPServerEnabled turns a server on or off for workspace wsID, the
@@ -407,6 +472,9 @@ func (a *App) SetMCPServerEnabled(plugin, name, wsID string, on bool) error {
 	for i := range f.Servers {
 		if f.Servers[i].Name == name {
 			f.Servers[i].Off = setMembership(f.Servers[i].Off, wsID, !on)
+			if on && len(f.Servers[i].On) > 0 {
+				f.Servers[i].On = setMembership(f.Servers[i].On, wsID, true)
+			}
 			found = true
 		}
 	}
@@ -432,11 +500,15 @@ func setMembership(list []string, v string, on bool) []string {
 }
 
 // ImportMCPServers adds the servers of an mcpServers document (the shape
-// every MCP client uses), and reports the names that went in.
+// every MCP client uses) or of mcp add commands, and reports the names that
+// went in.
 func (a *App) ImportMCPServers(text string) ([]string, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return nil, errors.New("先粘一段 mcpServers 配置")
+		return nil, errors.New("先粘一段 mcpServers 配置或 mcp add 命令")
+	}
+	if IsMCPCommand(text) {
+		return a.addMCPCommands(text)
 	}
 	var doc struct {
 		MCPServers map[string]struct {
@@ -492,7 +564,7 @@ func (a *App) ImportMCPServers(text string) ([]string, error) {
 		if v.Type == "sse" || v.Type == "streamable-http" {
 			v.Type = MCPHTTP
 		}
-		if err := a.SaveMCPServer(v); err != nil {
+		if err := a.AddMCPServer(v); err != nil {
 			return added, fmt.Errorf("%s：%w", name, err)
 		}
 		added = append(added, v.Name)
@@ -511,8 +583,10 @@ type MCPTest struct {
 }
 
 // TestMCPServer starts server (the user's, or plugin's read-only one),
-// initializes the connection and lists its tools.
-func (a *App) TestMCPServer(ctx context.Context, plugin, name string) MCPTest {
+// initializes the connection and lists its tools. A plugin's server is looked
+// up in workspace wsID, the one whose list showed it: plugins are enabled per
+// workspace kind, so another workspace may not have it.
+func (a *App) TestMCPServer(ctx context.Context, wsID, plugin, name string) MCPTest {
 	ctx, cancel := context.WithTimeout(ctx, mcpTestTimeout)
 	defer cancel()
 	var v MCPServer
@@ -530,7 +604,7 @@ func (a *App) TestMCPServer(ctx context.Context, plugin, name string) MCPTest {
 			return MCPTest{Reason: "找不到这个服务"}
 		}
 	} else {
-		list, err := a.MCPServers("")
+		list, err := a.MCPServers(wsID)
 		if err != nil {
 			return MCPTest{Reason: describeMCP(err)}
 		}
@@ -546,6 +620,9 @@ func (a *App) TestMCPServer(ctx context.Context, plugin, name string) MCPTest {
 	env, headers, err := a.mcpValues(plugin, v)
 	if err != nil {
 		return MCPTest{Reason: describeMCP(err)}
+	}
+	if err := a.mcpAuthHeaders(ctx, v, headers); err != nil {
+		return MCPTest{Reason: err.Error()}
 	}
 	tools, err := a.probeMCP(ctx, v, env, headers, filepath.Join(a.Layout.Root, "run", "mcp-probe"))
 	if err != nil {
@@ -681,9 +758,9 @@ func mcpHandshake(ctx context.Context, conn *jsonrpc.Conn) ([]string, error) {
 // probeMCPHTTP is the same over the streamable HTTP transport: one POST per
 // message, the answer JSON or a server-sent event.
 func probeMCPHTTP(ctx context.Context, url string, headers map[string]string) ([]string, error) {
-	client := &http.Client{Timeout: mcpTestTimeout}
-	var session string
-	send := func(body any) (json.RawMessage, error) {
+	client := &http.Client{Timeout: mcpTestTimeout, CheckRedirect: noMCPRedirect}
+	var session, protocol string
+	send := func(body map[string]any) (json.RawMessage, error) {
 		b, err := json.Marshal(body)
 		if err != nil {
 			return nil, err
@@ -694,6 +771,9 @@ func probeMCPHTTP(ctx context.Context, url string, headers map[string]string) ([
 		}
 		req.Header.Set("content-type", "application/json")
 		req.Header.Set("accept", "application/json, text/event-stream")
+		if protocol != "" {
+			req.Header.Set("mcp-protocol-version", protocol)
+		}
 		if session != "" {
 			req.Header.Set("mcp-session-id", session)
 		}
@@ -704,23 +784,22 @@ func probeMCPHTTP(ctx context.Context, url string, headers map[string]string) ([
 		if err != nil {
 			return nil, err
 		}
-		defer res.Body.Close()
 		if id := res.Header.Get("mcp-session-id"); id != "" {
 			session = id
 		}
-		raw, err := io.ReadAll(io.LimitReader(res.Body, 4<<20))
-		if err != nil {
-			return nil, err
+		id, ok := body["id"]
+		if !ok {
+			return mcpHTTPAnswer(res, nil, nil)
 		}
-		if res.StatusCode >= 400 {
-			return nil, fmt.Errorf("服务回了 %s", res.Status)
-		}
-		return sseResult(raw)
+		raw, _ := json.Marshal(id)
+		return mcpHTTPAnswer(res, raw, nil)
 	}
-	if _, err := send(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize",
+	if data, err := send(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize",
 		"params": map[string]any{"protocolVersion": mcpProtocol, "capabilities": map[string]any{},
 			"clientInfo": map[string]string{"name": "alcove", "version": "test"}}}); err != nil {
 		return nil, fmt.Errorf("initialize: %w", err)
+	} else if protocol = initializeVersion(data); protocol == "" {
+		return nil, errors.New("initialize: 服务拒绝握手")
 	}
 	if _, err := send(map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized", "params": map[string]any{}}); err != nil {
 		return nil, err
@@ -751,43 +830,21 @@ func probeMCPHTTP(ctx context.Context, url string, headers map[string]string) ([
 	return names, nil
 }
 
-// sseResult is a JSON-RPC answer that came as JSON or as server-sent events.
-func sseResult(body []byte) (json.RawMessage, error) {
-	trimmed := bytes.TrimSpace(body)
-	if len(trimmed) == 0 {
-		return json.RawMessage("{}"), nil
-	}
-	if trimmed[0] == '{' {
-		return json.RawMessage(trimmed), nil
-	}
-	sc := bufio.NewScanner(bytes.NewReader(trimmed))
-	sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
-	var last []byte
-	for sc.Scan() {
-		line := sc.Bytes()
-		if data, ok := bytes.CutPrefix(line, []byte("data:")); ok {
-			data = bytes.TrimSpace(data)
-			if len(data) > 0 {
-				last = append(last[:0], data...)
-			}
-		}
-	}
-	if last == nil {
-		return json.RawMessage("{}"), nil
-	}
-	return json.RawMessage(last), nil
-}
-
 // userMCPServers is the user's servers for workspace wsID, secrets read, as
 // pluginMCPConfig merges them.
-func (a *App) userMCPServers(wsID string, taken map[string]mcpConfigServer) (map[string]mcpConfigServer, error) {
-	f, err := a.readMCPFile()
-	if err != nil || len(f.Servers) == 0 {
-		return nil, err
-	}
+func (a *App) userMCPServers(f mcpFile, wsID string, taken map[string]mcpConfigServer) (map[string]mcpConfigServer, error) {
 	out := map[string]mcpConfigServer{}
 	for _, v := range f.Servers {
-		if containsString(v.Off, wsID) {
+		if !v.enabledIn(wsID) {
+			continue
+		}
+		// Only the bridge can renew an OAuth token during a long session.
+		if v.OAuth {
+			cmd, err := a.bridgeCommand(v)
+			if err != nil {
+				return nil, err
+			}
+			out[mcpUserServerKey(v.Name, taken)] = cmd
 			continue
 		}
 		env, headers, err := a.mcpValues("", v)

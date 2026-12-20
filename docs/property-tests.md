@@ -10,8 +10,7 @@
   - 运行时管理器的属性默认只跑 12 轮，因为每轮都要起几个假运行时进程。
   - 第二轮新增的几条也会起进程，默认轮数同样调低：`TestProp_OpenRuntimeSurvivesOwnerFlips` 25 轮、`TestProp_EnsureFollowsTheLatestSpec` 30 轮、`TestProp_SidecarCallsRightAfterHelloLand` 40 轮、`TestProp_LastDeviceSwitchWins` 等 shell 的设备切换属性 40 轮。显式传 `-rapid.checks` 时按传入的值跑。
 - 假进程：`internal/app` 与 `internal/plugins/sidecar` 的测试二进制自己充当假运行时和假边车（`TestMain` 看到 `ALCOVE_PROP_FAKE_RUNTIME` / `ALCOVE_PROP_FAKE_SIDECAR` 时只说协议，不跑测试）。插件安装的属性沿用 `rollback_test.go` 的做法，用一个 `/bin/sh` 脚本冒充 dsh，并能注入故障。这几条只在非 Windows 上编译（`//go:build !windows`）。
-- JS：bridge 用 `node:test` 加 fast-check（devDependency），命令是 `cd bridge && npm ci && node --test`。
-  - `npm pack` 只打包 `lib/index.js`，所以测试文件不会随包发出去。
+- JS：bridge 的代码已移到 precinct-runtimes 的 `bridge/`，本仓库不再有 JS 属性测试。F19、F20 的测试没有随代码移过去，原文件见 `9fe41267` 的 `bridge/lib/index.prop.test.js`；这两条只作历史记录。
 - 竞态类的属性用随机调度，并且在 `-race` 下跑：#72 运行时 Stop/Ensure、hostipc 握手与断开、jsonrpc 写、bridge 提前到达的取消、转录写入顺序；第二轮的 mesh 广播与握手取消、设备切换、openRuntime 与接管/释放交错、attach/detach 并发、边车握手后立即调用。
 - 失败时 rapid 会在 `testdata/rapid/` 写下复现文件。这些文件不要提交。
 

@@ -13,7 +13,8 @@ package shell
 //   - the session is not linked to the pull request, so once the branch is
 //     merged and the folder back on main the panel loses it;
 //   - the link is not saved, so a restart loses it;
-//   - a branch without a pull request shows an empty or failing card.
+//   - a branch without a pull request shows an empty or failing card;
+//   - the card is drawn nowhere a terminal session's page leads to.
 //
 // Real git (origin, branch, credential helper), the panel's own refresh,
 // lookup and drawing. Writes e2e/report/session-pr-panel.md and its
@@ -133,6 +134,20 @@ func (f *fakeGitea) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte(strings.ReplaceAll(string(b), "BASE", "http://"+r.Host+"/git")))
 }
 
+// openChangesTab opens the right column's 改动, where a terminal session's
+// pull request stands, the way a person does: the title bar's switch, then
+// the column's 打开 menu.
+func openChangesTab(tt *ui.Tester) error {
+	tt.Frame()
+	for _, l := range []string{"显示右栏", "打开", "改动"} {
+		if err := tt.Click(l); err != nil {
+			return fmt.Errorf("%w; on screen: %v", err, tt.Texts())
+		}
+		tt.Frame()
+	}
+	return nil
+}
+
 func TestSessionPRPanelGiteaEndToEnd(t *testing.T) {
 	must := func(err error) {
 		t.Helper()
@@ -210,7 +225,8 @@ func TestSessionPRPanelGiteaEndToEnd(t *testing.T) {
 		s := New(a)
 		s.Load()
 		t.Cleanup(s.saves.pending.Wait)
-		return a, s, ui.NewTester(s.View, 1280, 860)
+		// Wide enough for the title bar's PR tag.
+		return a, s, ui.NewTester(s.View, 1440, 860)
 	}
 	a, s, tt := open()
 	ws, err := a.Workspaces.Create("app", repo)
@@ -227,6 +243,7 @@ func TestSessionPRPanelGiteaEndToEnd(t *testing.T) {
 		s.focus(ws.ID)
 		s.openTask(v, id)
 		s.mu.Unlock()
+		must(openChangesTab(tt))
 	}
 	show()
 	shot := func(name string) string {
@@ -459,12 +476,13 @@ func TestSessionPRPanelResidentHostEndToEnd(t *testing.T) {
 		}
 		return id != "" && s.views[ws.ID].current == id && s.views[ws.ID].tasks[id] != nil
 	}))
+	must(openChangesTab(tt))
 	err = wait("the pull request", func() bool {
 		tk := s.views[ws.ID].tasks[id]
 		return tk.pr.pr != nil || tk.pr.err != ""
 	})
 	if err == nil {
-		for _, w := range []string{"拉取请求 #7", "给问候加上名字", "已批准，可合并", "检查 1/1 通过", "在常驻宿主上运行", "PR #7"} {
+		for _, w := range []string{"拉取请求 #7", "给问候加上名字", "已批准，可合并", "检查 1/1 通过", "宿主项目 · " + s.remote.activeName, "PR #7"} {
 			if !tt.HasText(w) {
 				err = fmt.Errorf("%q is not on screen; panel error %q", w, s.views[ws.ID].tasks[id].pr.err)
 				break

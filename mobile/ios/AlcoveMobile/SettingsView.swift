@@ -16,6 +16,25 @@ struct SettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 linkCard.padding(.top, 8)
+                SectionTitle("通知")
+                PaperGroup {
+                    Toggle(isOn: Binding(
+                        get: { model.pushEnabled },
+                        set: { enabled in Task { await model.changePush(enabled) } }
+                    )) {
+                        Label("后台推送", systemImage: "bell")
+                    }
+                    .disabled(model.pushBusy)
+                    .accessibilityIdentifier("settings-push-toggle")
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 52)
+                }
+                Text(model.pushStatus.isEmpty
+                    ? "在这部手机上接收所有已配对且支持推送的电脑发来的通知。"
+                    : model.pushStatus)
+                    .font(.caption).foregroundStyle(Pc.ink3)
+                    .padding(.horizontal, 4)
+
                 if model.snapshot != nil {
                     SectionTitle("电脑上的设置")
                     DesktopSettingsGroup()

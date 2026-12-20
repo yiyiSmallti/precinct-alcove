@@ -8,7 +8,7 @@
 //
 //	D1  a committed change, an uncommitted edit, a deletion, a rename and
 //	    an untracked file are not each listed with the right status
-//	D2  binary and oversized files are not replaced by their placeholders
+//	D2  binary previews or on-demand loading of large changes fail
 //	D3  the node_modules dependency link is listed as a change
 //	D4  refresh after another edit does not show it
 //	D5  a task without a worktree does not show the no-worktree message
@@ -101,7 +101,7 @@ func TestDiff(t *testing.T) {
 	bin[3] = 0
 	os.WriteFile(filepath.Join(wtDir, "bin.dat"), bin, 0o644)
 	var big strings.Builder
-	for i := 0; i < 5100; i++ {
+	for i := 0; i < 10100; i++ {
 		fmt.Fprintf(&big, "big line %d\n", i)
 	}
 	os.WriteFile(filepath.Join(wtDir, "big.txt"), []byte(big.String()), 0o644)
@@ -130,7 +130,7 @@ func TestDiff(t *testing.T) {
 
 	// Exercise the render callbacks with the same lock held as a window frame.
 	tt.Frame()
-	if err := tt.Click("任务"); err != nil {
+	if err := tt.Click("看板"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -138,7 +138,7 @@ func TestDiff(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = see(func() bool {
-		return has("file.txt") && has("edit.txt") && has("gone.txt") && has("renamed.txt") && has("untracked.txt")
+		return has("file.txt") && has("edit.txt") && has("gone.txt") && has("renamed.txt") && has("untracked.txt") && has("二进制文件") && has("加载大文件") && has("document diff --git a/example b/example")
 	}, 10*time.Second)
 	r.step("查看改动列出提交内、未提交、删除、重命名、未跟踪文件", err, "")
 	if err != nil {
@@ -183,13 +183,46 @@ func TestDiff(t *testing.T) {
 	if !has("二进制文件") {
 		err = fmt.Errorf("no binary placeholder")
 	}
-	if err == nil && !has("文件太大，未显示") {
+	if err == nil && !has("加载大文件") {
 		err = fmt.Errorf("no oversize placeholder")
 	}
 	if err == nil && has("big line 100") {
 		err = fmt.Errorf("oversized content shown")
 	}
-	r.step("二进制与超限文件显示占位（D2）", err, "")
+	// The small sections load on their own goroutines and, with no window
+	// Post here, land between frames: one landing above big.txt between
+	// finding the button and the press moves the button, and the click
+	// misses it. Wait for every small section to be drawn, then press again
+	// whenever the button is still there.
+	if err == nil {
+		err = see(func() bool {
+			texts := tt.Texts()
+			for _, line := range []string{"NEWLINE", "bye", "r6", "u2"} {
+				if !slices.Contains(texts, line) {
+					return false
+				}
+			}
+			return true
+		}, 10*time.Second)
+	}
+	if err == nil {
+		const load = "加载大文件（10100 行改动）"
+		var clickErr error
+		pressed := time.Time{}
+		err = see(func() bool {
+			if has("big line 0") {
+				return true
+			}
+			if time.Since(pressed) > time.Second && has(load) {
+				clickErr, pressed = tt.Click(load), time.Now()
+			}
+			return clickErr != nil
+		}, 10*time.Second)
+		if err == nil {
+			err = clickErr
+		}
+	}
+	r.step("二进制显示占位，大文件点击后显示内容（D2）", err, "")
 
 	// (D2) A huge untracked file is counted, not read whole.
 	err = nil

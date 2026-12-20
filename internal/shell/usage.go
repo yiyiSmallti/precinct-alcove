@@ -29,35 +29,38 @@ const usageEvery = 30 * time.Second
 
 // usageSettings is the 用量 tab.
 func (s *Shell) usageSettings(c *ui.Context, pal *palette) {
+	if s.usageTabs(c, pal) {
+		return
+	}
 	s.refreshUsage()
 	t := c.Theme()
 	if !s.usage.loaded {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spinner(c).Size(14, 14).TextColor(t.TextMuted)
-				ui.Text(c, "正在统计用量…").FontSize(12.5).TextColor(t.TextMuted)
+				ui.Text(c, tx("正在统计用量…")).FontSize(12.5).TextColor(t.TextMuted)
 			})
 		})
 		return
 	}
 	rep := s.usage.report
 	if rep.Total.Total == 0 {
-		emptyState(c, icList, pal.done, "还没有用量记录", "任务跑过、模型回复之后，这里按天记下用掉的 token，按工作区排行。", nil)
+		emptyState(c, tx("还没有用量记录"), tx("任务跑过、模型回复之后，这里按天记下用掉的 token，按工作区排行。"), nil)
 		return
 	}
 	s.usageHead(c, pal, rep)
 	if len(rep.Days) > 0 {
-		settingsGroup(c, pal, "按天的 token", func() {
+		settingsGroup(c, pal, tx("按天的 token"), func() {
 			usageTrend(c, pal, rep.Days)
 		})
 	}
 	if len(rep.Workspaces) > 0 {
-		settingsGroup(c, pal, "按工作区排行", func() {
+		settingsGroup(c, pal, tx("按工作区排行"), func() {
 			usageRanking(c, pal, rep)
 		})
 	}
-	ui.Row(c).Padding(4, 2).Children(func() {
-		if smallButton(c, btnGhost, "重新统计").Clicked() {
+	ui.Row(c).Padding(4, 0).Children(func() {
+		if smallButton(c, btnGhost, tx("重新统计")).Clicked() {
 			s.usage.loaded = false
 			s.refreshUsage()
 		}
@@ -70,15 +73,15 @@ func (s *Shell) usageHead(c *ui.Context, pal *palette, rep app.UsageReport) {
 	num := func(label, value, sub string) {
 		ui.Column(c).Gap(2).Children(func() {
 			ui.Text(c, label).FontSize(12.5).TextColor(t.TextMuted)
-			ui.Text(c, value).FontSize(22).FontWeight(600).Font(pal.display).FontFeatures("tnum")
+			ui.Text(c, value).FontSize(22).FontWeight(600).FontFeatures("tnum")
 			ui.Text(c, sub).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
 		})
 	}
-	settingsGroup(c, pal, "本月合计", func() {
-		ui.Row(c).Padding(12, 16).Gap(32).Wrap().AlignItems(ui.Start).Children(func() {
-			num("这个月", tokens(rep.Month.Total)+" tokens", fmt.Sprintf("%d 次回复", rep.Month.Replies))
+	settingsGroup(c, pal, tx("本月合计"), func() {
+		ui.Row(c).Padding(12, 0).Gap(32).Wrap().AlignItems(ui.Start).Children(func() {
+			num(tx("这个月"), tokens(rep.Month.Total)+" tokens", txn("%d 次回复", rep.Month.Replies))
 			ui.Box(c).Width(1).Height(54).Background(pal.hairline).Shrink(0)
-			num("全部", tokens(rep.Total.Total)+" tokens", fmt.Sprintf("%d 次回复", rep.Total.Replies))
+			num(tx("全部"), tokens(rep.Total.Total)+" tokens", txn("%d 次回复", rep.Total.Replies))
 		})
 	})
 }
@@ -98,7 +101,7 @@ func usageTrend(c *ui.Context, pal *palette, days []app.UsageDay) {
 	if len(shown) > 30 {
 		shown = shown[len(shown)-30:]
 	}
-	ui.Column(c).Padding(12, 16, 8).Children(func() {
+	ui.Column(c).Padding(12, 0, 8).Children(func() {
 		ui.Row(c).AlignItems(ui.End).Gap(4).Height(plotH).Children(func() {
 			for _, d := range shown {
 				d := d
@@ -121,11 +124,19 @@ func usageTrend(c *ui.Context, pal *palette, days []app.UsageDay) {
 			}
 		})
 		ui.Row(c).AlignItems(ui.Center).Gap(4).Padding(4, 0, 0).Children(func() {
-			for _, d := range shown {
-				d := d
-				label := d.Day[5:] // MM-DD
-				ui.Column(c).Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, label).FontSize(10.5).TextColor(pal.subtle).FontFeatures("tnum").SingleLine()
+			// A month of bars leaves no room for a date under each: a label
+			// then stands at the first of a few days.
+			step := (len(shown) + 7) / 8
+			for i := 0; i < len(shown); i += step {
+				n := min(step, len(shown)-i)
+				cell := ui.Column(c).Grow(float32(n)).Basis(0).MinWidth(0)
+				if step == 1 {
+					cell.AlignItems(ui.Center)
+				}
+				cell.Children(func() {
+					if 2*n >= step {
+						ui.Text(c, shown[i].Day[5:]).FontSize(10.5).TextColor(pal.subtle).FontFeatures("tnum").SingleLine()
+					}
 				})
 			}
 		})
@@ -143,20 +154,15 @@ func usageRanking(c *ui.Context, pal *palette, rep app.UsageReport) {
 	for i, w := range rep.Workspaces {
 		w := w
 		frac := float32(w.Total) / float32(maxT)
-		ui.Row(c).Padding(12, 16).Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Row(c).Padding(12, 0).Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Text(c, fmt.Sprint(i+1)).FontSize(12).TextColor(pal.subtle).FontFeatures("tnum").Width(18).Shrink(0)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 				ui.Text(c, w.Name).FontSize(13).FontWeight(500).SingleLine().Ellipsis("…")
-				ui.Box(c).Height(5).Draw(func(p *ui.Painter, r ui.Rect) {
-					p.Fill(r, pal.hairline, 2.5)
-					if frac > 0 {
-						p.Fill(ui.Rect{X: r.X, Y: r.Y, W: max(2, r.W*frac), H: r.H}, t.Accent, 2.5)
-					}
-				})
+				shareBar(c, pal, frac, t.Accent)
 			})
-			ui.Column(c).Shrink(0).AlignItems(ui.End).Children(func() {
+			ui.Column(c).Width(88).Shrink(0).AlignItems(ui.End).Children(func() {
 				ui.Text(c, tokens(w.Total)).FontSize(13).FontWeight(600).FontFeatures("tnum")
-				ui.Text(c, fmt.Sprintf("%d 次", w.Replies)).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum")
+				ui.Text(c, txn("%d 次回复", w.Replies)).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum")
 			})
 		})
 	}

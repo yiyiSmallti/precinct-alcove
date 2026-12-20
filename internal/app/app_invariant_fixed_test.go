@@ -111,7 +111,7 @@ func TestCex_SnapshotLeaksProxyPasswordToReadOnlyPeer(t *testing.T) {
 	st, _ := a.Settings()
 	st.NetworkProxy = netproxy.Settings{Mode: "manual", URL: "http://corpuser:S3cr3t-Pa55@proxy.corp:8080"}
 	if err := a.SaveSettings(st); err != nil {
-		t.Skipf("proxy credentials refused (fixed?): %v", err)
+		t.Fatal(err)
 	}
 	snap, err := a.BuildSnapshot(mesh.RoleReadOnly)
 	if err != nil {

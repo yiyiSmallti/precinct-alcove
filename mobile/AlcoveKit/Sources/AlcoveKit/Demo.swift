@@ -1058,6 +1058,40 @@ final class DemoHost: @unchecked Sendable {
             tool("edit", #"{"path":"src/login.ts"}"#, "已修改 src/login.ts（+4 −1）"),
             said("改好了：现在要求 @ 前后都有内容，并且域名里有点号。我想运行一下测试，确认没有影响别的功能。"),
         ])
+        conv("chat-demo-openui", Self.sample, "OpenUI 交互报告", at: ago(150), [
+            user("展示最近四周的访问量，允许切换明细并指定分析重点。"),
+            said("""
+                ```openui
+                root = Card([head, tabs, form])
+                head = CardHeader("每周访问量", "最近四周 · 网站分析")
+                tabs = Tabs([TabItem("trend", "趋势", [chart]), TabItem("data", "数据表", [table])])
+                chart = BarChart(["第一周","第二周","第三周","第四周"], [Series("访问量",[120,145,160,215])], "grouped", null, null, 180)
+                table = Table([Col("周次",["第一周","第二周","第三周","第四周"]), Col("访问量",[120,145,160,215],"number")])
+                form = Form("analysis", actions, [FormControl("分析重点", Input("focus", "例如，第四周的增长原因"))])
+                actions = Buttons([Button("继续分析", @ToAssistant("请按选定的重点继续分析", {report:"每周访问量"}))])
+                ```
+                """),
+        ])
+        conv("chat-demo-figures", Self.sample, "查看访问量和发布流程", at: ago(240), [
+            user("按周对比访问量，画出发布流程，再做一个交互示例。"),
+            tool("read_file", #"{"path":"统计.csv"}"#, "120,145,160,215"),
+            said("""
+                ```chart
+                {"type":"bar","title":"每周访问量","labels":["第一周","第二周","第三周","第四周"],"values":[120,145,160,215]}
+                ```
+
+                ```mermaid
+                flowchart TD
+                A[提交] --> B{测试}
+                B -->|通过| C[发布]
+                B -->|失败| D[修复]
+                ```
+
+                ```html
+                <button onclick="this.textContent='已发布'">模拟发布</button>
+                ```
+                """),
+        ])
         conv("chat-demo-readme", Self.sample, "整理 README 的安装步骤", at: ago(180), [
             user("README 里的安装步骤太乱了，帮我整理一下。"),
             said("好的，我先读一下现在的 README。"),

@@ -1,0 +1,22 @@
+<resources>
+    <!-- AppTheme follows the system until the app reads its own choice and applies one of the two below. -->
+    <style name="AppTheme" parent="Light"/>
+    <style name="Light" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">#ECEFEF</item>
+        <item name="android:colorAccent">#1D5C99</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:statusBarColor">#ECEFEF</item>
+        <item name="android:navigationBarColor">#ECEFEF</item>
+    </style>
+    <style name="Dark" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">#0E1215</item>
+        <item name="android:colorAccent">#7AAEE4</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:statusBarColor">#0E1215</item>
+        <item name="android:navigationBarColor">#0E1215</item>
+    </style>
+</resources>

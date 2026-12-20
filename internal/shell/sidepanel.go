@@ -1,22 +1,23 @@
 package shell
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"time"
 
-	vterm "github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
-	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
-// 任务页右边的栏位，照编辑器做成多标签（结构 v2）：标签可以是文件、改动、
-// 终端（可多个）、浏览器（可多个）、后台任务、Office 文档。每个标签有图标、
-// 名字、未保存点和关闭；右边「＋」是打开菜单；左边文件夹按钮切文件树，点树
-// 里的文件在新标签打开，已开就切过去。关掉当前标签切到相邻的，全关显示空状
-// 态和几个打开按钮。每个任务记住自己的标签、当前标签和宽度。
+// 任务页右边的栏位，照编辑器做成多标签（结构 v2），是页面右栏（pane.go）的
+// 一种：标签可以是文件、改动、终端（可多个）、浏览器（可多个）、后台任务、
+// Office 文档。每个标签有图标、名字、未保存点和关闭；右边「＋」是打开菜单，
+// 「×」收起右栏；最左的「文件」标签切文件树，点树里的文件在新标签打开，已开
+// 就切过去。关掉当前标签切到相邻的，全关只剩文件树或收起。每个任务记住自己
+// 的标签、当前标签和宽度。
 
 // tabKind is what a tab shows.
 type tabKind string
@@ -28,6 +29,7 @@ const (
 	tabTerminal   tabKind = "terminal"
 	tabBrowser    tabKind = "browser"
 	tabBackground tabKind = "background"
+	tabPorts      tabKind = "ports"
 )
 
 // sideTab is one tab of the column. id is unique among a task's tabs: the
@@ -38,10 +40,14 @@ type sideTab struct {
 	id   string
 	path string // file and office tabs
 	task string // terminal tabs: the terminal session's task
+	url  string // browser tabs: the address it was asked to show
 }
 
 // sideState is what a task remembers of the column.
 type sideState struct {
+	source   *sourcePanel
+	emulator *emulatorPane
+
 	tabs   []sideTab
 	cur    string // the id of the tab in front
 	folded bool   // the column is folded away
@@ -51,6 +57,8 @@ type sideState struct {
 	// is asked for; a press outside it or Escape folds it away.
 	float  bool
 	narrow bool
+	// met is set once the task was shown (sideFirstShown).
+	met bool
 	// width is the column's width (0: sidePanelW), within sidePanelW and
 	// sideColMax; treeW the file tree's width (0: sideTreeW); treeOn shows
 	// the tree beside the tab in front.
@@ -63,16 +71,20 @@ type sideState struct {
 	previews      map[string]*filePreviewState
 	previewSeq    uint64
 	previewCancel func()
+	glance        glanceTab
 }
 
 // The column's width at rest and the widest it drags to; the least room the
-// conversation keeps beside it. Narrower than both, the column covers the
-// page.
+// conversation keeps beside it. Narrower than both, or in a window at or
+// under narrowWin, the column covers the page.
 const (
 	sidePanelW float32 = 320
 	sideColMax float32 = 720
-	sideConv   float32 = 320
+	sideConv   float32 = 520
 	sideTreeW  float32 = 220
+	narrowWin  float32 = 1100
+	// sideEdgeW is the strip between the page and the column that drags it.
+	sideEdgeW float32 = 5
 )
 
 // tab appends t, unless it is open, and brings it to the front; a narrow
@@ -93,7 +105,9 @@ func (st *sideState) open(t sideTab) {
 			return
 		}
 	}
-	st.tabs = append(st.tabs, t)
+	if !st.openGlance(t) {
+		st.tabs = append(st.tabs, t)
+	}
 }
 
 // find is the tab with id, nil when none.
@@ -115,7 +129,8 @@ func (st *sideState) front() *sideTab {
 }
 
 // closeTab shuts the tab id: the next one comes to the front, else the one
-// before, and closing the last leaves the empty state.
+// before. With nothing left in front the column keeps only its tree, or
+// folds away when the tree is off too.
 func (st *sideState) closeTab(id string) {
 	i := -1
 	for k, t := range st.tabs {
@@ -127,7 +142,12 @@ func (st *sideState) closeTab(id string) {
 	if i < 0 {
 		return
 	}
+	if st.tabs[i].kind == tabEmulator {
+		st.emulator = nil
+	}
+	st.previews[id].end()
 	delete(st.previews, id)
+	st.glance.drop(id)
 	st.tabs = append(st.tabs[:i], st.tabs[i+1:]...)
 	if st.cur != id {
 		return
@@ -190,18 +210,39 @@ func (s *Shell) previewOf(v *wsView) *filePreviewState {
 	return nil
 }
 
+// hasContent reports whether the column has something to show: a tab, or the
+// file tree on its own.
+func (st *sideState) hasContent() bool { return len(st.tabs) > 0 || st.treeOn }
+
 // sideShown reports whether the column shows: beside the conversation, or
-// over it once it was asked for in a window too narrow for both.
+// over it once it was asked for in a window too narrow for both. With
+// nothing in it it stays out of the page's way.
 func (s *Shell) sideShown(v *wsView) bool {
 	st := s.sideOf(v)
-	if st == nil || st.folded {
+	if st == nil || st.folded || !st.hasContent() {
 		return false
 	}
 	return !st.narrow || st.float
 }
 
+// sideAsk opens the column where it was folded away: with nothing in it, the
+// file tree is what it shows.
+func (s *Shell) sideAsk(v *wsView) {
+	st := s.sideOf(v)
+	if st == nil {
+		return
+	}
+	st.folded, st.float = false, true
+	if !st.hasContent() {
+		st.treeOn = true
+	}
+}
+
 // browsing reports whether a browser page of the workspace is on screen.
 func (s *Shell) browsing(v *wsView) bool {
+	if v != nil && v.desk.browserVisible() {
+		return true
+	}
 	st := s.sideOf(v)
 	if st == nil || !s.sideShown(v) {
 		return false
@@ -231,8 +272,7 @@ func (s *Shell) sideOpen(v *wsView, t sideTab) {
 	was := s.browsing(v)
 	st.tab(t)
 	if t.kind == tabBrowser {
-		ws, id := v.ws.ID, t.id
-		go func() { _, _ = s.webTab(ws, id, true) }()
+		s.startWeb(v.ws.ID, t)
 	}
 	s.sideChanged(v, was)
 }
@@ -281,20 +321,31 @@ func (s *Shell) tabTitle(t sideTab, v *wsView) string {
 	switch t.kind {
 	case tabFile, tabOffice:
 		return filepath.Base(t.path)
+	case tabSource:
+		return tx("源代码管理")
 	case tabChanges:
-		return "改动"
+		return tx("改动")
 	case tabTerminal:
 		if tk := v.tasks[t.task]; tk != nil {
 			return taskTitle(tk)
 		}
-		return "终端"
+		return tx("终端")
 	case tabBrowser:
-		if bt := s.webTabOf(v.ws.ID, t.id); bt != nil && bt.title != "" {
-			return bt.title
+		if bt := s.webTabOf(v.ws.ID, t.id); bt != nil && bt.name() != "" {
+			return bt.name()
 		}
-		return "浏览器"
+		if p := s.asleep[webKey(v.ws.ID, t.id)]; p != nil && p.title+p.label != "" {
+			return cmp.Or(p.label, p.title)
+		}
+		return tx("浏览器")
+	case tabEmulator:
+		return tx("模拟器")
+	case tabHistory:
+		return tx("历史")
 	case tabBackground:
-		return "后台任务"
+		return tx("后台任务")
+	case tabPorts:
+		return tx("端口")
 	}
 	return string(t.kind)
 }
@@ -306,14 +357,22 @@ func tabIcon(k tabKind) *ui.SVG {
 		return icFile
 	case tabOffice:
 		return icRead
+	case tabSource:
+		return icBranch
 	case tabChanges:
 		return icPencil
 	case tabTerminal:
 		return icTerminal
 	case tabBrowser:
 		return icGlobe
+	case tabEmulator:
+		return icDevice
+	case tabHistory:
+		return icHistory
 	case tabBackground:
 		return icReload
+	case tabPorts:
+		return icPlug
 	}
 	return icFile
 }
@@ -380,53 +439,23 @@ func sideChangeStats(v *wsView, tk *taskView) (files, added, removed int) {
 	if tk.isTerminal() && tk.term != nil {
 		return len(tk.term.changes), 0, 0
 	}
-	ch := changesIn(tk.session.Entries)
+	ch := tk.changes()
 	return len(ch.files), ch.added, ch.removed
 }
 
 // terminalSessions is the workspace's terminal sessions, the task's first.
-func terminalSessions(v *wsView, tk *taskView) []*taskView {
+func (s *Shell) terminalSessions(v *wsView, tk *taskView) []*taskView {
 	var out []*taskView
-	if tk != nil && tk.isTerminal() && tk.term != nil {
+	if tk.isTerminal() && (tk.term != nil || s.isRemote()) {
 		out = append(out, tk)
 	}
 	for _, other := range ordered(v) {
-		if other == tk || !other.isTerminal() || other.term == nil {
+		if other == tk || !other.isTerminal() || other.term == nil && !s.isRemote() {
 			continue
 		}
 		out = append(out, other)
 	}
 	return out
-}
-
-// shortKey is the shortcut that opens a tab of a kind, "" for none.
-func shortKey(k tabKind) (key string, shift bool) {
-	switch k {
-	case tabChanges:
-		return "D", true
-	case tabTerminal:
-		return "J", false
-	case tabBrowser:
-		return "B", true
-	case tabBackground:
-		return "K", true
-	}
-	return "", false
-}
-
-// sideShortcut brings the tab of kind k to the front, or folds the column
-// when it is there already. It works anywhere on a workspace's page.
-func (s *Shell) sideShortcut(c *ui.Context, mods ui.Modifiers, key ui.Key, k tabKind) bool {
-	if !c.Shortcut(mods, key) {
-		return false
-	}
-	v := s.pageView()
-	if v == nil || s.page != pageWS+v.ws.ID {
-		return true
-	}
-	tk := v.tasks[v.current]
-	s.openKind(v, tk, k)
-	return true
 }
 
 // openKind opens the tab of kind k the page offers, or folds the column when
@@ -446,8 +475,7 @@ func (s *Shell) openKind(v *wsView, tk *taskView, k tabKind) {
 	} else {
 		st.tab(t)
 		if t.kind == tabBrowser {
-			ws, id := v.ws.ID, t.id
-			go func() { _, _ = s.webTab(ws, id, true) }()
+			s.startWeb(v.ws.ID, t)
 		}
 	}
 	s.sideChanged(v, was)
@@ -456,19 +484,32 @@ func (s *Shell) openKind(v *wsView, tk *taskView, k tabKind) {
 // kindTab is the tab of kind k the page would open now.
 func (s *Shell) kindTab(v *wsView, tk *taskView, k tabKind) (sideTab, bool) {
 	switch k {
+	case tabSource:
+		return sideTab{kind: tabSource, id: string(tabSource)}, !s.isRemote()
 	case tabChanges:
 		return sideTab{kind: tabChanges, id: "changes"}, true
 	case tabBackground:
 		return sideTab{kind: tabBackground, id: "bg"}, true
+	case tabPorts:
+		return sideTab{kind: tabPorts, id: "ports"}, true
 	case tabBrowser:
 		if st := s.sideOf(v); st != nil {
+			// The project's own profile comes before the shared page.
+			if own := s.newWebScope(v.ws.ID); own != "" && s.settings.Project(v.ws.ID).BrowserPage != "" {
+				for _, t := range st.tabs {
+					if t.kind == tabBrowser && browserScope(v.ws.ID, t.id) == browserScope(v.ws.ID, own) {
+						return t, true
+					}
+				}
+				return sideTab{kind: tabBrowser, id: own}, true
+			}
 			if t := st.find("web"); t != nil {
 				return *t, true
 			}
 		}
-		return sideTab{kind: tabBrowser, id: "web"}, true
+		return sideTab{kind: tabBrowser, id: s.firstWebID(v)}, true
 	case tabTerminal:
-		sessions := terminalSessions(v, tk)
+		sessions := s.terminalSessions(v, tk)
 		if len(sessions) == 0 {
 			return sideTab{}, false
 		}
@@ -493,18 +534,14 @@ func (s *Shell) kindTab(v *wsView, tk *taskView, k tabKind) (sideTab, bool) {
 	return sideTab{}, false
 }
 
-// treeShortcut shows the file tree beside the tab in front, or hides it.
-func (s *Shell) treeShortcut(c *ui.Context) bool {
-	if !c.Shortcut(ui.Cmd|ui.Shift, ui.KeyF) {
-		return false
-	}
+func (s *Shell) toggleTree() {
 	v := s.pageView()
 	if v == nil || s.page != pageWS+v.ws.ID {
-		return true
+		return
 	}
 	st := s.sideOf(v)
 	if st == nil {
-		return true
+		return
 	}
 	was := s.browsing(v)
 	st.treeOn = !st.treeOn
@@ -515,27 +552,35 @@ func (s *Shell) treeShortcut(c *ui.Context) bool {
 		}
 	}
 	s.sideChanged(v, was)
-	return true
 }
 
 // sideToggleButton is the title bar's switch for the whole column.
 func (s *Shell) sideToggleButton(c *ui.Context, pal *palette, v *wsView) {
+	if v.desk.secondary {
+		return
+	}
 	st := s.sideOf(v)
 	if st == nil {
 		return
 	}
+	// The switch is drawn before the page is laid out: by last frame's width, a
+	// window made wider would draw the column both over the page and in it.
+	st.narrow = s.sideNarrow(c, v)
 	shown := s.sideShown(v)
-	label := "显示右栏"
+	label := tx("显示右栏")
 	if shown {
-		label = "收起右栏"
+		label = tx("收起右栏")
 	}
 	b := iconButton(c, pal, icPanel, label, shown)
+	if v.desk.layout == nil {
+		b.Tooltip(fmt.Sprintf(tx("%s（右键分屏与标签）"), label)).ContextMenu(func(m *ui.Menu) { s.deskEntry(m, v) })
+	}
 	if b.Clicked() {
 		was := s.browsing(v)
 		if shown {
 			st.hide()
 		} else {
-			st.folded, st.float = false, true
+			s.sideAsk(v)
 		}
 		s.sideChanged(v, was)
 	}
@@ -543,22 +588,14 @@ func (s *Shell) sideToggleButton(c *ui.Context, pal *palette, v *wsView) {
 		return
 	}
 	// A window too narrow for both: the column hangs under the switch and
-	// covers the page; Escape or a press outside folds it away.
+	// covers the page; Escape or a press outside folds it away. It covers
+	// the page, so it keeps no room for a conversation beside it.
 	tk := v.tasks[v.current]
 	if tk != nil {
 		s.refreshPR(v, tk)
 	}
-	w, h := c.Size()
-	pw := min(w-24, s.sideWidth(c, v, st))
-	if pw < sidePanelW {
-		pw = sidePanelW
-	}
-	ui.PopoverBase(c, b, &st.float, func(panel ui.Element) {
-		floatSurface(c, pal, panel.AttachTo(b, ui.AnchorBottomRight, ui.AnchorTopRight).
-			Margin(4, 0, 0, 0).Width(pw).Height(max(320, h-64-4-12)).Clip())
-		ui.Column(c).Key("side-panel").Grow(1).MinHeight(0).Children(func() {
-			s.sideContent(c, pal, v, tk, st)
-		})
+	paneFloat(c, pal, "side-panel", b, &st.float, s.sideOwn(c, v, st), func() {
+		s.sideContent(c, pal, v, tk, st)
 	})
 	if !st.float {
 		st.hide()
@@ -566,10 +603,55 @@ func (s *Shell) sideToggleButton(c *ui.Context, pal *palette, v *wsView) {
 }
 
 // sideRoom reports whether the page has room for the conversation and the
-// column side by side.
-func sideRoom(c *ui.Context) bool {
+// column side by side: the conversation keeps sideConv beside the column,
+// and the window is wider than narrowWin.
+func (s *Shell) sideRoom(c *ui.Context) bool {
 	w, _ := c.Size()
-	return w-2*gutter-sideW-gutter >= sideConv+sidePanelW
+	if w <= narrowWin {
+		return false
+	}
+	return s.sheetW(c) >= sideConv+sidePanelW+sideEdgeW
+}
+
+// sideNarrow reports whether the column goes over v's page for want of room
+// beside it.
+func (s *Shell) sideNarrow(c *ui.Context, v *wsView) bool {
+	return v.desk.layout != nil || !s.sideRoom(c)
+}
+
+// sheetW is the width a page's sheet has: the window less its margins, the
+// rail, and the sidebar unless it is folded away.
+func (s *Shell) sheetW(c *ui.Context) float32 {
+	if s.deskWidth > 0 {
+		return s.deskWidth
+	}
+	w, _ := c.Size()
+	w -= 2*gutter + railW + gutter
+	if s.sidebarShown(c) {
+		w -= s.sidebarWidth() + gutter
+	}
+	return w
+}
+
+// sidebarShown reports whether the window draws the sidebar's list: folded
+// away by hand, or a window under narrowWin, leaves the rail alone and gives
+// the page the width. A window too narrow to show the list beside the page
+// still shows it when the rail's switch asks for it, which is the way back
+// once either the person or the width has folded it.
+func (s *Shell) sidebarShown(c *ui.Context) bool {
+	if s.page == PageSettings {
+		// Settings has a directory of its own: the task list beside it
+		// would make three columns of navigation for one page.
+		return false
+	}
+	if s.sidebarOn {
+		return true
+	}
+	if s.sidebarOff {
+		return false
+	}
+	w, _ := c.Size()
+	return w >= narrowWin
 }
 
 // sideColumn lays a page with its body and, beside it, the column; folded
@@ -587,8 +669,17 @@ func (s *Shell) sideColumn(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 			s.paneChanged(v.ws.ID)
 		}
 	}()
-	s.fitWindow(v, st)
-	st.narrow = !sideRoom(c)
+	st.narrow = s.sideNarrow(c, v)
+	s.sideFirstShown(tk, st)
+	// The pull request is the title bar's business as much as the column's,
+	// and the column is folded away while it has nothing in it.
+	if tk != nil {
+		s.refreshPR(v, tk)
+	}
+	if tk != nil && tk.pr.desk != nil && tk.pr.desk.open {
+		s.prWorkbenchPage(c, pal, v, tk)
+		return
+	}
 	if st.narrow || !s.sideShown(v) {
 		// No room for both (the switch in the title bar carries the column
 		// over the page), or folded away: the body keeps the page.
@@ -596,93 +687,30 @@ func (s *Shell) sideColumn(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 		return
 	}
 	st.float = false
-	if tk != nil {
-		s.refreshPR(v, tk)
-	}
-	col := s.sideWidth(c, v, st)
-	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(body)
-		edge := ui.Box(c).Key("side-edge").Width(5).Shrink(0).Cursor(ui.CursorResizeEW)
-		if edge.Hovered() || edge.Dragging() {
-			edge.Background(pal.hairline)
-		}
-		if dx, _, ok := edge.Dragged(); ok {
-			st.width = max(sidePanelW, min(sideColMax, col-dx))
-		}
-		ui.Column(c).Key("side-panel").Width(col).Shrink(0).MinHeight(0).Background(pal.content).
-			BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
-			s.sideContent(c, pal, v, tk, st)
-		})
+	s.paneDock(c, pal, "side-panel", &st.width, s.sideOwn(c, v, st), body, func() {
+		s.sideContent(c, pal, v, tk, st)
 	})
 }
 
-// fitWindow makes room for the column outside the page: when the user opens
-// it the window widens by its width, and when they fold it away the window
-// narrows back by what it widened. Going to another task, whose column is
-// open or not, leaves the window as it is. A window that cannot widen (full
-// screen, maximized, at the screen's edge) shares its width as before.
-// It runs as the page is laid out, under mu: the window is resized from
-// another goroutine, which waits for the UI thread.
-func (s *Shell) fitWindow(v *wsView, st *sideState) {
-	if s.winGrowing {
-		return // a toggle meanwhile is seen once the resize is done
-	}
-	open := !st.folded && (!st.narrow || st.float)
-	was, same := s.winSideOpen, s.winSide == st
-	s.winSide, s.winSideOpen = st, open
-	if s.GrowWindow == nil || !same || open == was {
-		return
-	}
-	dx := 0
-	switch {
-	case open:
-		w := st.width
-		if w == 0 {
-			w = sidePanelW
-		}
-		dx = int(w + 5) // and the edge that drags it
-	case s.winGrown > 0:
-		dx = -s.winGrown
-	default:
-		return
-	}
-	s.winGrowing = true
-	grow := s.GrowWindow
-	go func() {
-		got := grow(dx)
-		s.post(func() {
-			s.winGrowing = false
-			s.winGrown = max(0, s.winGrown+got)
-		})
-	}()
-}
-
-// winState is how far the window widened for the column.
-type winState struct {
-	winGrown    int        // DIPs the window widened for the column
-	winGrowing  bool       // a resize is under way
-	winSide     *sideState // the column laid out last, and whether it was open
-	winSideOpen bool
-}
-
-// sideWidth is the column's width: its own, within sidePanelW and
-// sideColMax, grown for the tree while a file tab is in front.
-func (s *Shell) sideWidth(c *ui.Context, v *wsView, st *sideState) float32 {
-	w, _ := c.Size()
+// sideOwn is the column's width before the page is consulted: its own, grown
+// for the tree while a tab stands beside it.
+func (s *Shell) sideOwn(c *ui.Context, v *wsView, st *sideState) float32 {
 	col := st.width
 	if col == 0 {
 		col = sidePanelW
 	}
-	if st.treeOn && s.previewOf(v) != nil {
+	if st.treeOn && st.front() != nil {
 		tree := st.treeW
 		if tree == 0 {
 			tree = sideTreeW
 		}
-		col = max(col, tree+260)
+		room := float32(260)
+		if fp := st.preview(st.front().id); fp != nil && fp.edit != nil {
+			room = tightEditW + 20
+		}
+		col = max(col, tree+room)
 	}
-	col = max(sidePanelW, min(col, sideColMax))
-	room := w - 2*gutter - sideW - gutter
-	return max(sidePanelW, min(col, room-sideConv))
+	return max(sidePanelW, min(col, sideColMax))
 }
 
 // sideContent is the column: its strip of tabs over the tab in front, or
@@ -696,99 +724,105 @@ func (s *Shell) sideContent(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	s.sideBody(c, pal, v, tk, st)
 }
 
-// sideStrip is the column's tab strip: the tree's switch, the tabs, the
-// menu of what can be opened, and the switch that folds the column.
+// sideStrip is the column's head: 文件, the tree's switch, and the tabs,
+// each labelled; the menu of what can be opened; and the close that folds
+// the column away.
 func (s *Shell) sideStrip(c *ui.Context, pal *palette, v *wsView, tk *taskView, st *sideState) {
-	t := c.Theme()
-	ui.Row(c).Key("side-strip").Height(38).Shrink(0).AlignItems(ui.Stretch).
-		BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		if iconButton(c, pal, icFolder, "文件", st.treeOn).Size(26, 26).Clicked() {
-			st.treeOn = !st.treeOn
-		}
-		ui.ScrollHorizontal(c).Grow(1).Shrink(1).Children(func() {
-			ui.Row(c).Height(38).AlignItems(ui.Stretch).Children(func() {
-				for _, tab := range st.tabs {
-					tab := tab
-					sel := tab.id == st.cur
-					ui.Row(c).Key("side-tab:"+tab.id).Height(38).Gap(4).Padding(0, 4, 0, 8).AlignItems(ui.Center).
-						BorderWidth(0, 0, 0, 0).Children(func() {
-						cell := ui.Row(c).Key("side-tab-cell:"+tab.id).Height(38).Gap(4).Padding(0, 4, 0, 8).AlignItems(ui.Center).
-							Cursor(ui.CursorPointer).Focusable().Label(s.tabTitle(tab, v)).Tooltip(s.tabTitle(tab, v)).Shrink(0)
-						if sel {
-							cell.Background(pal.content)
-						} else if cell.Hovered() {
-							cell.Background(pal.hover)
-						}
-						cell.Children(func() {
-							col := t.TextMuted
-							if sel {
-								col = t.Text
-							}
-							ui.Icon(c, tabIcon(tab.kind)).Size(13, 13).TextColor(col).Shrink(0)
-							ui.Text(c, s.tabTitle(tab, v)).FontSize(12.5).TextColor(col).SingleLine().Ellipsis("…").MaxWidth(150).Shrink(1).MinWidth(0)
-							s.tabBadge(c, pal, v, tk, tab)
-							if st.preview(tab.id) != nil && st.preview(tab.id).edit != nil && st.preview(tab.id).edit.buf.Modified() {
-								// design-value: 圆点: 半径是边长的一半
-								ui.Box(c).Size(6, 6).Radius(3).Background(pal.waiting).Shrink(0).Tooltip("未保存")
-							}
-						})
-						if cell.Clicked() && !sel {
-							was := s.browsing(v)
-							st.cur = tab.id
-							s.sideChanged(v, was)
-						}
-						if smallIconButton(c, pal, icClose, "关闭「"+s.tabTitle(tab, v)+"」").Clicked() {
-							was := s.browsing(v)
-							st.closeTab(tab.id)
-							s.sideChanged(v, was)
-						}
-					})
+	treeTip := tx("展开文件树")
+	if st.treeOn {
+		treeTip = tx("收起文件树")
+	}
+	tabs := []paneTab{{key: "tree", label: tx("文件"), tip: treeTip, icon: icFolder, on: st.treeOn, pick: func() { st.treeOn = !st.treeOn }}}
+	for _, tab := range st.tabs {
+		tab := tab
+		title := s.tabTitle(tab, v)
+		tabs = append(tabs, paneTab{
+			key: tab.id, label: title, icon: tabIcon(tab.kind), on: tab.id == st.cur,
+			loose: tab.id == st.glance.id,
+			configure: func(e ui.Element) {
+				s.deskSource(e, v, tk, st, tab)
+				if e.DoubleClicked() {
+					st.glance.drop(tab.id)
 				}
-			})
+			},
+			pick: func() {
+				if st.cur != tab.id {
+					was := s.browsing(v)
+					st.cur = tab.id
+					s.sideChanged(v, was)
+				}
+			},
+			close:      func() { s.closeFileTab(v, st, tab.id) },
+			closeLabel: tx("关闭「") + title + "」",
+			after: func() {
+				s.tabBadge(c, pal, v, tk, tab)
+				if fp := st.preview(tab.id); fp != nil && fp.edit != nil && fp.edit.dirty() {
+					// design-value: 圆点: 半径是边长的一半
+					ui.Box(c).Size(6, 6).Radius(3).Background(pal.waiting).Shrink(0).Tooltip(tx("未保存"))
+				}
+			},
 		})
-		ui.Row(c).Gap(2).Padding(0, 4).AlignItems(ui.Center).Children(func() {
-			iconButton(c, pal, icPlus, "打开", false).PopoverMenuButton(func(m *ui.Menu) {
-				m.Item("打开文件…").Chosen() // the tree is the way to files
-				if m.Item("改动").Chosen() {
-					s.openKind(v, tk, tabChanges)
+	}
+	paneHead(c, pal, paneSpec{tabs: tabs, closeLabel: tx("收起右栏"), close: func() {
+		was := s.browsing(v)
+		st.hide()
+		s.sideChanged(v, was)
+	}, actions: func() {
+		iconButton(c, pal, icPlus, tx("打开"), false).PopoverMenuButton(func(m *ui.Menu) {
+			if m.Item(tx("打开文件…")).Disabled(!s.localFiles() && s.remoteFilesWhy(v) != "").Shortcut(ui.Cmd, ui.KeyP).Chosen() {
+				s.openQuick()
+			}
+			if !s.isRemote() && m.Item(tx("源代码管理")).Chosen() {
+				s.openKind(v, tk, tabSource)
+			}
+			if m.Item(tx("改动")).Chosen() {
+				s.openKind(v, tk, tabChanges)
+			}
+			if !s.isRemote() && taskDir(v, tk) != "" && m.Item(tx("Git 历史")).Chosen() {
+				s.openGitHistory(v, tk)
+			}
+			m.Separator()
+			sessions := s.terminalSessions(v, tk)
+			if m.Item(tx("新终端")).Disabled(!s.canControlDesktop()).Chosen() {
+				s.newSideTerminal(v, tk, st)
+			}
+			for _, sess := range sessions {
+				sess := sess
+				if m.Item(tx("终端 · ") + taskTitle(sess)).Chosen() {
+					s.sideOpen(v, sideTab{kind: tabTerminal, id: tabIDTerminal(sess.meta.ID), task: sess.meta.ID})
 				}
-				m.Separator()
-				sessions := terminalSessions(v, tk)
-				if len(sessions) == 0 {
-					m.Item("新终端").Disabled(true)
-				}
-				for _, sess := range sessions {
-					sess := sess
-					if m.Item("终端 · " + taskTitle(sess)).Chosen() {
-						s.sideOpen(v, sideTab{kind: tabTerminal, id: tabIDTerminal(sess.meta.ID), task: sess.meta.ID})
-					}
-				}
-				if m.Item("新浏览器标签").Chosen() {
-					s.newBrowserTab(v)
-				}
-				item := "后台任务"
-				if n := s.railRunning(v, tk); n > 0 {
-					item = fmt.Sprintf("后台任务 · %d 个运行中", n)
-				}
-				if m.Item(item).Chosen() {
-					s.openKind(v, tk, tabBackground)
-				}
-			})
-			if iconButton(c, pal, icHide, "收起右栏", false).Clicked() {
-				was := s.browsing(v)
-				st.hide()
-				s.sideChanged(v, was)
+			}
+			if m.Item(tx("新浏览器标签")).Chosen() {
+				s.newBrowserTab(v)
+			}
+			if s.emulatorHere() && m.Item(tx("模拟器")).Chosen() {
+				st.treeOn = false
+				s.sideOpen(v, sideTab{kind: tabEmulator, id: string(tabEmulator)})
+			}
+			if s.historyAllowed(v) && m.Item(tx("历史")).Chosen() {
+				s.openHistory(v)
+			}
+			item := tx("后台任务")
+			if n := s.railRunning(v, tk); n > 0 {
+				item = fmt.Sprintf(tx("后台任务 · %d 个运行中"), n)
+			}
+			if m.Item(item).Chosen() {
+				s.openKind(v, tk, tabBackground)
+			}
+			if m.Item(tx("端口")).Chosen() {
+				s.openKind(v, tk, tabPorts)
 			}
 		})
-	})
+	}})
 }
 
 // tabBadge is a tab's count: the lines a change took, the commands running.
 func (s *Shell) tabBadge(c *ui.Context, pal *palette, v *wsView, tk *taskView, tab sideTab) {
 	switch tab.kind {
 	case tabChanges:
-		_, added, removed := sideChangeStats(v, tk)
-		changeStat(c, pal, pal.content, added, removed)
+		// The task's title bar says the files and the lines; the tab only
+		// says which view is which, so the same numbers do not stand twice
+		// in one window.
 	case tabBackground:
 		if n := s.railRunning(v, tk); n > 0 {
 			ui.Text(c, fmt.Sprintf("%d", n)).FontSize(11).TextColor(pal.subtle).FontFeatures("tnum").Shrink(0)
@@ -802,74 +836,49 @@ func (s *Shell) newBrowserTab(v *wsView) {
 	if st == nil {
 		return
 	}
-	n := 1
-	for _, t := range st.tabs {
-		if t.kind == tabBrowser {
-			n++
-		}
+	id := s.firstWebID(v)
+	if slices.ContainsFunc(st.tabs, func(t sideTab) bool { return t.kind == tabBrowser }) {
+		id = s.freeWebID(v)
 	}
-	page := ""
-	if n > 1 {
-		page = fmt.Sprintf("%d", n)
-	}
-	s.sideOpen(v, sideTab{kind: tabBrowser, id: tabIDBrowser(page)})
+	s.sideOpen(v, sideTab{kind: tabBrowser, id: id})
 }
 
-// sideEmpty is the column with nothing open: what can be opened here.
-func (s *Shell) sideEmpty(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
-	t := c.Theme()
-	ui.Column(c).Key("side-empty").Grow(1).MinHeight(0).Padding(24, 16).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-		ui.Column(c).Gap(12).AlignItems(ui.Center).MaxWidth(280).Children(func() {
-			ui.Icon(c, icPanel).Size(24, 24).TextColor(pal.subtle)
-			ui.Text(c, "右栏里还没有打开的东西").FontSize(13).FontWeight(600).TextAlign(ui.Center)
-			ui.Text(c, "点左边文件夹按钮打开文件树，或在下面开一个").FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center).LineHeight(1.45)
-			ui.Row(c).Gap(8).Children(func() {
-				if smallButton(c, btnPrimary, "打开文件").Clicked() {
-					s.sideOf(v).treeOn = true
-				}
-				if smallButton(c, btnSecondary, "改动").Clicked() {
-					s.openKind(v, tk, tabChanges)
-				}
-				if smallButton(c, btnSecondary, "浏览器").Clicked() {
-					s.openKind(v, tk, tabBrowser)
-				}
-			})
-		})
-	})
-}
-
-// sideBody is the tab in front, with the tree beside it while it is on.
+// sideBody is the tab in front, with the tree beside it while it is on; with
+// no tab in front the tree has the column to itself. With neither, the
+// column has nothing to lay out.
 func (s *Shell) sideBody(c *ui.Context, pal *palette, v *wsView, tk *taskView, st *sideState) {
-	body := func() {
-		ui.Column(c).Grow(1).MinHeight(0).Children(func() {
-			if t := st.front(); t != nil {
-				s.tabBody(c, pal, v, tk, st, *t)
-				return
-			}
-			s.sideEmpty(c, pal, v, tk)
-		})
-	}
-	if !st.treeOn {
-		body()
+	front := st.front()
+	if front == nil && !st.treeOn {
 		return
 	}
 	dir := v.ws.Dir
 	if tk != nil {
 		dir = taskDir(v, tk)
 	}
+	tree := func() {
+		ui.Column(c).Key("side-tree").Grow(1).MinHeight(0).Background(pal.content).Children(func() {
+			s.files.side = true
+			s.filesColumn(c, pal, v, tk, dir, nil)
+		})
+	}
+	body := func() {
+		ui.Column(c).Grow(1).MinHeight(0).Children(func() {
+			s.tabBody(c, pal, v, tk, st, *front)
+		})
+	}
+	// The tree stands alone: there is no empty state to squeeze in beside it.
+	if front == nil || !st.treeOn {
+		if front == nil {
+			tree()
+			return
+		}
+		body()
+		return
+	}
 	if st.treeW == 0 {
 		st.treeW = sideTreeW
 	}
-	ui.Split(c, &st.treeW, func() {
-		ui.Column(c).Key("side-tree").Grow(1).MinHeight(0).Background(pal.content).Children(func() {
-			if iconButton(c, pal, icClose, "关闭文件树", false).Size(24, 24).Clicked() {
-				st.treeOn = false
-			}
-			ui.Scroll(c).Grow(1).Children(func() {
-				ui.Column(c).Padding(4).Children(func() { s.dirRows(c, pal, v.ws.ID, dir, 0) })
-			})
-		})
-	}, body).Grow(1).MinHeight(0)
+	ui.Split(c, &st.treeW, tree, body).Grow(1).MinHeight(0)
 }
 
 // tabBody is one tab's content.
@@ -877,72 +886,57 @@ func (s *Shell) tabBody(c *ui.Context, pal *palette, v *wsView, tk *taskView, st
 	switch tab.kind {
 	case tabFile, tabOffice:
 		s.filePreviewBody(c, pal, v, tk, st.preview(tab.id))
+	case tabSource:
+		s.sourceControl(c, pal, v, tk, st)
 	case tabChanges:
 		s.sideChanges(c, pal, v, tk)
 	case tabBrowser:
-		s.browserPanelFor(c, pal, v, tab.id)
+		s.browserPanelFor(c, pal, v, tab.id, tab.url)
 	case tabTerminal:
 		s.sideTerminal(c, pal, v, tab.task)
+	case tabEmulator:
+		s.emulatorPanel(c, pal, v, tk, st)
+	case tabHistory:
+		s.historyPane(c, pal, v)
 	case tabBackground:
 		s.sideBackground(c, pal, v, tk)
+	case tabPorts:
+		s.portsPanel(c, pal, v)
 	}
 }
 
 // sideChanges is the 改动 tab: what the task changed and the way into its
-// whole diff.
+// whole diff. A terminal session's pull request, with its checks and
+// comments, stands under them: the terminal view and a resident host's
+// screen have no 任务概览 to say it.
 func (s *Shell) sideChanges(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
-	ui.Scroll(c).Key("side-changes").Grow(1).Children(func() {
-		ui.Column(c).Padding(12, 16).Children(func() {
-			if tk != nil && tk.isTerminal() && tk.term != nil {
-				s.terminalChanges(c, pal, v, tk)
-				return
-			}
-			if tk == nil {
-				ui.Text(c, "还没有改动").FontSize(12).TextColor(pal.subtle)
-				return
-			}
-			s.railChanges(c, pal, v, tk)
-		})
+	paneBody(c, "side-changes", 0, func() {
+		if tk != nil {
+			s.prWorkbenchLink(c, pal, v, tk)
+		}
+		if tk.isTerminal() && tk.term != nil {
+			s.terminalChanges(c, pal, v, tk)
+			s.prCard(c, pal, v, tk)
+			return
+		}
+		if tk == nil {
+			ui.Text(c, tx("还没有改动")).FontSize(12).TextColor(pal.subtle)
+			return
+		}
+		s.railChanges(c, pal, v, tk)
+		if tk.isTerminal() {
+			s.prCard(c, pal, v, tk)
+		}
 	})
 }
 
 // sideBackground is the 后台任务 tab: the commands running now.
 func (s *Shell) sideBackground(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
-	ui.Scroll(c).Key("side-background").Grow(1).Children(func() {
-		ui.Column(c).Padding(12, 16).Children(func() {
-			if s.railRunning(v, tk) == 0 {
-				return
-			}
-			s.railBackground(c, pal, v, tk)
-		})
-	})
-}
-
-// sideTerminal is a terminal tab: that session's screen.
-func (s *Shell) sideTerminal(c *ui.Context, pal *palette, v *wsView, taskID string) {
-	tk := v.tasks[taskID]
-	ui.Column(c).Key("side-terminal").Grow(1).MinHeight(0).Children(func() {
-		switch {
-		case tk == nil || tk.term == nil:
-			ui.Text(c, "这个终端没有连接").FontSize(12.5).TextColor(pal.subtle).Padding(12, 16)
-		case tk.term != nil && termView(tk) != viewTerminal:
-			s.terminalPane(c, pal, v, tk)
-		case s.showsHost() && tk.meta.Terminal != nil && !tk.hostScreenOn && tk.meta.Terminal.Program != termsess.Shell:
-			hs := s.hostScreenFor(v, tk)
-			switch {
-			case hs.err != "":
-				ui.Text(c, "看不到宿主上的终端："+hs.err).FontSize(12.5).TextColor(c.Theme().Danger).Padding(12, 16)
-			case hs.term != nil:
-				ui.Column(c).Key("side-hostterm:"+tk.meta.ID).Grow(1).MinHeight(0).Padding(4, 8).Children(func() {
-					vterm.View(c, hs.term).Fill()
-				})
-			}
-		default:
-			ui.Text(c, "终端正在页面上显示").FontSize(12.5).TextColor(pal.subtle).Padding(12, 16)
-			if smallButton(c, btnSecondary, "切到终端视图").Clicked() {
-				s.setTermView(v, tk, viewTerminal)
-			}
+	paneBody(c, "side-background", 0, func() {
+		if s.railRunning(v, tk) == 0 {
+			return
 		}
+		s.railBackground(c, pal, v, tk)
 	})
 }
 

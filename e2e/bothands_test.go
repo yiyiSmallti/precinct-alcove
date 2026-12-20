@@ -144,15 +144,12 @@ func (c *cable) restore() error { return c.listen(c.addr) }
 
 func pidAlive(pid int) bool { return pid > 0 && syscall.Kill(pid, 0) == nil }
 
-// pidsIn reads the fake runtime's pid file: one "<pid> <cwd>" a start.
-func pidsIn(path string) []int {
-	raw, _ := os.ReadFile(path)
+func executorPIDs(a *app.App) []int {
 	var out []int
-	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-		f := strings.Fields(line)
-		if len(f) > 0 {
-			if n, err := strconv.Atoi(f[0]); err == nil {
-				out = append(out, n)
+	for _, info := range a.RunningRuntimes() {
+		if info.Kind == "codex" {
+			if process := a.Runtimes.ByID(info.ID); process != nil {
+				out = append(out, process.Pid())
 			}
 		}
 	}
@@ -256,9 +253,8 @@ func TestBotHands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pidFile := filepath.Join(work, "codex-pids")
 	err = devB.Runtimes.RegisterProvider(alrt.ProviderSpec{Kind: "codex", Title: "Codex", Plugin: "@precinct/codex", Command: fakeBin,
-		Env: []string{"FAKE_RUNTIME_PID_FILE=" + pidFile, "FAKE_RUNTIME_BUSY_MS=600000", "FAKE_RUNTIME_STATUS=1"}})
+		Env: []string{"FAKE_RUNTIME_BUSY_MS=600000", "FAKE_RUNTIME_STATUS=1"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -425,7 +421,7 @@ func TestBotHands(t *testing.T) {
 			watchMu.Lock()
 			if _, seen := exitedAtWaiting[c.ID+c.Note]; !seen {
 				var alive []string
-				for _, pid := range pidsIn(pidFile) {
+				for _, pid := range executorPIDs(devB) {
 					if pidAlive(pid) {
 						alive = append(alive, strconv.Itoa(pid))
 					}
@@ -434,6 +430,22 @@ func TestBotHands(t *testing.T) {
 			}
 			watchMu.Unlock()
 		}
+	}
+	// exited reports whether pid and every other Codex process was gone when
+	// c returned to 等你. The card is saved a moment before its watchers hear.
+	exited := func(c board.Card, pid int) error {
+		late := pidAlive(pid)
+		alive, seen := "", false
+		_ = waitFor(func() bool {
+			watchMu.Lock()
+			defer watchMu.Unlock()
+			alive, seen = exitedAtWaiting[c.ID+c.Note]
+			return seen
+		}, 5*time.Second)
+		if !seen || alive != "" || late {
+			return fmt.Errorf("at 等你 still alive: %q (seen %v), pid %d alive %v", alive, seen, pid, late)
+		}
+		return nil
 	}
 
 	// ---- 1. the card bound to B's workspace goes to B, told in three places.
@@ -478,7 +490,7 @@ func TestBotHands(t *testing.T) {
 		err = waitFor(func() bool {
 			conv, _ := devA.BotConversation(A, "coder")
 			for _, m := range conv.Messages {
-				if m.Kind == "placement" && strings.Contains(m.Text, "『设备B』") && strings.Contains(m.Text, reason1) {
+				if m.Kind == "placement" && strings.Contains(m.Text, "『设备 B』") && strings.Contains(m.Text, reason1) {
 					said = m
 					return true
 				}
@@ -534,8 +546,8 @@ func TestBotHands(t *testing.T) {
 	}
 	var pid1 int
 	if err == nil {
-		err = waitFor(func() bool { p := pidsIn(pidFile); return len(p) == 1 && pidAlive(p[0]) }, 20*time.Second)
-		if p := pidsIn(pidFile); len(p) > 0 {
+		err = waitFor(func() bool { p := executorPIDs(devB); return len(p) == 1 && pidAlive(p[0]) }, 20*time.Second)
+		if p := executorPIDs(devB); len(p) == 1 {
 			pid1 = p[0]
 		}
 	}
@@ -547,11 +559,8 @@ func TestBotHands(t *testing.T) {
 	if err == nil {
 		c, err = waitState(card1.ID, 60*time.Second, func(c board.Card) bool { return c.State == board.Waiting && c.Hand == nil })
 	}
-	watchMu.Lock()
-	alive, seen := exitedAtWaiting[c.ID+c.Note]
-	watchMu.Unlock()
-	if err == nil && (!seen || alive != "" || pidAlive(pid1)) {
-		err = fmt.Errorf("at 等你 still alive: %q (seen %v)", alive, seen)
+	if err == nil {
+		err = exited(c, pid1)
 	}
 	r.step("在 A 上点停止：B 上的 Codex 进程先退出，卡片才回「等你」", err, c.Note)
 
@@ -562,9 +571,9 @@ func TestBotHands(t *testing.T) {
 	}
 	var pid2 int
 	if err == nil {
-		err = waitFor(func() bool { p := pidsIn(pidFile); return len(p) == 2 && pidAlive(p[1]) }, 20*time.Second)
-		if p := pidsIn(pidFile); len(p) == 2 {
-			pid2 = p[1]
+		err = waitFor(func() bool { p := executorPIDs(devB); return len(p) == 1 && p[0] != pid1 && pidAlive(p[0]) }, 20*time.Second)
+		if p := executorPIDs(devB); len(p) == 1 {
+			pid2 = p[0]
 		}
 	}
 	if err != nil {
@@ -600,11 +609,8 @@ func TestBotHands(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, err = waitState(card1.ID, 90*time.Second, func(c board.Card) bool { return c.State == board.Waiting && c.Hand == nil })
-	watchMu.Lock()
-	alive, seen = exitedAtWaiting[c.ID+c.Note]
-	watchMu.Unlock()
-	if err == nil && (!seen || alive != "" || pidAlive(pid2)) {
-		err = fmt.Errorf("at 等你 still alive: %q (seen %v)", alive, seen)
+	if err == nil {
+		err = exited(c, pid2)
 	}
 	r.step("B 回来后先执行停止：B 上的 Codex 退出、沙盒关闭，卡片这才回「等你」", err, c.Note)
 
@@ -616,7 +622,7 @@ func TestBotHands(t *testing.T) {
 			return c.State == board.Waiting && c.Hand != nil && c.Hand.State == board.HandOffline
 		})
 	}
-	if err == nil && !strings.Contains(c.Note, "『设备B』离线了") {
+	if err == nil && !strings.Contains(c.Note, "『设备 B』离线了") {
 		err = fmt.Errorf("note %q", c.Note)
 	}
 	var sw error
@@ -626,7 +632,7 @@ func TestBotHands(t *testing.T) {
 			err = errors.New("switch accepted while B is offline")
 		}
 	}
-	r.step("B 中途断网：卡片进「等你」，写明「『设备B』离线了」；这时也不能换一台", err, c.Note+" · 换一台："+fmt.Sprint(sw))
+	r.step("B 中途断网：卡片进「等你」，写明「『设备 B』离线了」；这时也不能换一台", err, c.Note+" · 换一台："+fmt.Sprint(sw))
 	if err := cableB.restore(); err != nil {
 		t.Fatal(err)
 	}
@@ -644,6 +650,7 @@ func TestBotHands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitCardAssigned(t, devA, card2.ID) // a hand opens only once the scheduler let the card run
 	p2, err := candidates("coder", card2.ID, app.HandNeeds{})
 	checkNever(p2)
 	var got []string
@@ -676,7 +683,7 @@ func TestBotHands(t *testing.T) {
 		_ = waitFor(func() bool {
 			conv, _ := devA.BotConversation(A, "coder")
 			for _, m := range conv.Messages {
-				if m.Kind == "placement" && strings.Contains(m.Text, "已在『设备B』上停下，改在『设备A』上做") {
+				if m.Kind == "placement" && strings.Contains(m.Text, "已在『设备 B』上停下，改在『设备 A』上做") {
 					moved = m
 				}
 			}
@@ -701,6 +708,7 @@ func TestBotHands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitCardAssigned(t, devA, card3.ID) // a hand opens only once the scheduler let the card run
 	p3, err := candidates("reporter", card3.ID, app.HandNeeds{})
 	checkNever(p3)
 	whyB := excludedWhy(p3, B)
@@ -743,10 +751,10 @@ func TestBotHands(t *testing.T) {
 	devB.Close()
 	devC.Close()
 	err = nil
-	for _, pid := range pidsIn(pidFile) {
+	for _, pid := range []int{pid1, pid2} {
 		if pidAlive(pid) {
 			err = errors.Join(err, fmt.Errorf("pid %d still alive", pid))
 		}
 	}
-	r.step("结束：三台实例关闭，所有 Codex 进程都已退出", err, fmt.Sprint(pidsIn(pidFile)))
+	r.step("结束：三台实例关闭，所有 Codex 进程都已退出", err, fmt.Sprint([]int{pid1, pid2}))
 }

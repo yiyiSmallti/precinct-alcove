@@ -3,6 +3,7 @@ package shell
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
@@ -38,13 +39,18 @@ func TestReasoningStreamKeepsItsHeight(t *testing.T) {
 	line := func(i int) string {
 		return fmt.Sprintf("第 %d 步：先看这条失败是不是偶发的，再看它和上一次的改动有没有关系，最后把这几个测试跑一遍确认。\n", i)
 	}
+	// The reply's head row: 正在思考 until the thinking comes, then 思考 N
+	// 秒 in its place.
 	window := func() (h, y float32) {
 		t.Helper()
-		r, ok := tt.Find("正在想下一步")
-		if !ok {
-			t.Fatalf("no line of what is going on; texts: %v", tt.Texts())
+		for _, x := range tt.Texts() {
+			if strings.HasPrefix(x, "思考") || x == wordThinking {
+				r, _ := tt.Find(x)
+				return r.H, r.Y
+			}
 		}
-		return r.H, r.Y
+		t.Fatalf("no line of what is going on; texts: %v", tt.Texts())
+		return 0, 0
 	}
 	think(line(1))
 	tt.Frame()
@@ -78,7 +84,7 @@ func TestReasoningStreamKeepsItsHeight(t *testing.T) {
 	}}})
 	r.status(s, "idle")
 	tt.Frame()
-	if tt.HasText("正在想下一步") {
+	if tt.HasText(wordThinking) {
 		t.Fatalf("the line of what is going on outlived the turn; texts: %v", tt.Texts())
 	}
 	if !tt.HasText("是偶发失败。") {
@@ -87,7 +93,7 @@ func TestReasoningStreamKeepsItsHeight(t *testing.T) {
 	if tt.HasText("第 1 步：先看") {
 		t.Fatalf("the thinking shows without opening its line; texts: %v", tt.Texts())
 	}
-	clickLine(t, tt, "思考了")
+	clickLine(t, tt, "思考")
 	tt.Frame()
 	if !tt.HasText("第 1 步：先看这条失败") {
 		t.Fatalf("the opened line does not show the thinking; texts: %v", tt.Texts())

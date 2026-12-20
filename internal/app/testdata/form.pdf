@@ -1,0 +1,81 @@
+%PDF-1.7
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /AcroForm 4 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [6 0 R 7 0 R 8 0 R 10 0 R 11 0 R 12 0 R 13 0 R 14 0 R 15 0 R 16 0 R] >>
+endobj
+4 0 obj
+<< /Fields [9 0 R 8 0 R 10 0 R 13 0 R 14 0 R 15 0 R 16 0 R] /DR << /Font << /Helv 5 0 R >> >> /DA (/Helv 0 Tf 0 g)  >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+6 0 obj
+<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /TU (Full name) /Parent 9 0 R /Rect [50 700 250 720] /P 3 0 R /V <FEFF5F204E09> >>
+endobj
+7 0 obj
+<< /Type /Annot /Subtype /Widget /FT /Tx /T (notes) /Ff 4096 /Parent 9 0 R /Rect [50 600 250 680] /P 3 0 R >>
+endobj
+8 0 obj
+<< /Type /Annot /Subtype /Widget /FT /Btn /T (agree) /Rect [50 560 62 572] /V /Off /AS /Off /AP << /N << /Yes 17 0 R /Off 17 0 R >> >> >>
+endobj
+9 0 obj
+<< /T (person) /Kids [6 0 R 7 0 R] >>
+endobj
+10 0 obj
+<< /FT /Btn /Ff 49152 /T (size) /V /M /Kids [11 0 R 12 0 R] >>
+endobj
+11 0 obj
+<< /Type /Annot /Subtype /Widget /Parent 10 0 R /Rect [50 520 62 532] /AS /M /AP << /N << /M 17 0 R /Off 17 0 R >> >> >>
+endobj
+12 0 obj
+<< /Type /Annot /Subtype /Widget /Parent 10 0 R /Rect [70 520 82 532] /AS /Off /AP << /N << /L 17 0 R /Off 17 0 R >> >> >>
+endobj
+13 0 obj
+<< /Type /Annot /Subtype /Widget /FT /Ch /Ff 131072 /T (country) /Opt [[(cn) (China)] [(fr) (France)]] /Rect [50 480 250 500] >>
+endobj
+14 0 obj
+<< /Type /Annot /Subtype /Widget /FT /Ch /Ff 2097152 /T (fruit) /Opt [(apple) (pear) (plum)] /V [(pear)] /Rect [50 400 250 470] >>
+endobj
+15 0 obj
+<< /Type /Annot /Subtype /Widget /FT /Tx /Ff 1 /T (id) /V (A-1) /Rect [50 360 250 380] >>
+endobj
+16 0 obj
+<< /Type /Annot /Subtype /Widget /FT /Btn /Ff 65536 /T (go) /Rect [50 320 100 340] >>
+endobj
+17 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 12 12] /Length 0 >>
+stream
+
+endstream
+endobj
+xref
+0 18
+0000000000 65535 f
+0000000015 00000 n
+0000000080 00000 n
+0000000137 00000 n
+0000000285 00000 n
+0000000419 00000 n
+0000000516 00000 n
+0000000665 00000 n
+0000000790 00000 n
+0000000943 00000 n
+0000000996 00000 n
+0000001075 00000 n
+0000001212 00000 n
+0000001351 00000 n
+0000001496 00000 n
+0000001643 00000 n
+0000001749 00000 n
+0000001851 00000 n
+trailer
+<< /Size 18 /Root 1 0 R /ID [<0102> <0102>] >>
+startxref
+1949
+%%EOF

@@ -15,6 +15,14 @@ final class Navigator {
     var chat: [Route] = []
     var contacts: [Route] = []
     var inbox: [Route] = []
+    var inboxFilter: InboxTab.Filter = .waiting
+
+    func showWaiting() {
+        inbox = []
+        inboxFilter = .waiting
+        tab = .inbox
+    }
+
     /// Where 消息's own composer sends: Index, in the default folder, unless
     /// changed behind its options button.
     var target = NewTarget()
@@ -95,6 +103,7 @@ final class Navigator {
         chat = []
         contacts = []
         inbox = []
+        inboxFilter = .waiting
         target = NewTarget()
         answering = nil
     }
@@ -264,6 +273,7 @@ struct RouteDestination: View {
         case .conversation(let c): ConversationPage(conversation: c, path: $path)
         case .project(let id): ProjectPage(workspace: id, path: $path)
         case .agent(let kind): AgentPage(kind: kind)
+        case .bot(let id): BotChatPage(botID: id)
         case .newChat(let kind, let ws): NewChatPage(kind: kind, workspace: ws)
         case .review(let c): ReviewPage(workspace: c.workspace, task: c.session)
         }

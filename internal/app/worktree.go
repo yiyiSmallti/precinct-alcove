@@ -2,8 +2,9 @@ package app
 
 import (
 	"errors"
-	"fmt"
+	"log"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
@@ -19,7 +20,7 @@ func (a *App) WorktreeAvailable(wsID string) (string, error) {
 		return "", err
 	}
 	if w.OwnerName() != workspace.Personal {
-		return "", errors.New("挂载的工作区不能用独立副本")
+		return "", noWorktree(w)
 	}
 	return worktree.Available(w.Dir)
 }
@@ -28,16 +29,21 @@ func (a *App) WorktreeAvailable(wsID string) (string, error) {
 // the data directory) and returns it for the task record.
 func (a *App) PrepareWorktree(w *workspace.Workspace, taskID string) (*worktree.Info, error) {
 	if w.OwnerName() != workspace.Personal {
-		return nil, errors.New("挂载的工作区不能用独立副本")
+		return nil, noWorktree(w)
 	}
 	root, err := worktree.Available(w.Dir)
 	if err != nil {
 		return nil, err
 	}
-	info, err := worktree.Create(root, a.Layout.Worktrees(), taskID, "alcove/"+taskID)
+	parent, err := a.prepareWorktreeParent(w, root)
 	if err != nil {
 		return nil, err
 	}
+	info, err := worktree.Create(root, parent, taskID, "alcove/"+taskID)
+	if err != nil {
+		return nil, err
+	}
+	info.Placed = a.placed(parent)
 	rel, err := worktree.Rel(root, w.Dir)
 	if err != nil {
 		return nil, err
@@ -54,7 +60,7 @@ func worktreeWritableEnv(wt *worktree.Info, repoDir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	g, err := worktree.GitWritable(wt.Path, common)
+	g, err := worktree.WritableForTask(wt, common)
 	if err != nil {
 		return "", err
 	}
@@ -88,7 +94,7 @@ func (a *App) MergeTask(w *workspace.Workspace, task *tasks.Task) error {
 	if err != nil {
 		return err
 	}
-	return worktree.Merge(task.Worktree, root, task.Title)
+	return worktree.Merge(task.Worktree, root, task.Title, a.projectOptions(w.ID).GitConfig()...)
 }
 
 // DeleteTask forgets the task. Keep a shared checkout and its processes
@@ -99,8 +105,23 @@ func (a *App) DeleteTask(w *workspace.Workspace, task *tasks.Task, discard bool)
 	if err := a.deleteTask(w, task, discard); err != nil {
 		return err
 	}
+	a.live.drop(w.ID, task.ID)
 	a.exportEnd(w, task)
+	a.removeIndexSession(task)
 	return nil
+}
+
+// removeIndexSession removes the conversation Index kept for the task:
+// its session folder under the Index home is named by the task's id, and
+// nothing reads it once the task is gone. The task is already removed, so
+// a folder that cannot go is only logged.
+func (a *App) removeIndexSession(task *tasks.Task) {
+	if task.RuntimeKind() != "index" || !filepath.IsLocal(task.ID) || filepath.Base(task.ID) != task.ID {
+		return
+	}
+	if err := os.RemoveAll(filepath.Join(a.Layout.IndexHome(), "sessions", task.ID)); err != nil {
+		log.Printf("alcove: removing Index session of deleted task %s: %v", task.ID, err)
+	}
 }
 
 func (a *App) deleteTask(w *workspace.Workspace, task *tasks.Task, discard bool) error {
@@ -115,26 +136,8 @@ func (a *App) deleteTask(w *workspace.Workspace, task *tasks.Task, discard bool)
 	if task.Worktree != nil {
 		a.wtMu.Lock()
 		defer a.wtMu.Unlock()
-		list, err := a.Tasks.List(w.ID)
-		if err != nil {
+		if done, err := a.removeTaskReference(w, task); done || err != nil {
 			return err
-		}
-		found, shared := false, false
-		for _, other := range list {
-			if other.Worktree == nil || other.Worktree.Path != task.Worktree.Path {
-				continue
-			}
-			if other.ID == task.ID {
-				found = true
-			} else {
-				shared = true
-			}
-		}
-		if !found {
-			return nil
-		}
-		if shared {
-			return a.Tasks.Remove(w.ID, task.ID)
 		}
 		// Refuse before stopping anything: a refused delete leaves the
 		// task running as it was.
@@ -144,11 +147,64 @@ func (a *App) deleteTask(w *workspace.Workspace, task *tasks.Task, discard bool)
 		if err := a.stopWorktreeRuntimes(w, task.Worktree.Name); err != nil {
 			return err
 		}
+		// An archive script can run for minutes: other repositories' tasks
+		// must not wait for it. Another task may have taken this checkout
+		// meanwhile, so look again before deleting anything.
+		a.wtMu.Unlock()
+		err := a.archiveTask(w, task)
+		a.wtMu.Lock()
+		if err != nil {
+			return err
+		}
+		if done, err := a.removeTaskReference(w, task); done || err != nil {
+			return err
+		}
+		if err := a.stopWorktreeRuntimes(w, task.Worktree.Name); err != nil {
+			return err
+		}
 		if err := a.removeTaskWorktree(w, task, discard); err != nil {
 			return err
 		}
+		a.clearChatFiles(task.Worktree.Dir(), w.Dir)
 	}
 	return a.Tasks.Remove(w.ID, task.ID)
+}
+
+// removeTaskReference is done when the task's checkout is not to be removed:
+// the record is gone already, or another task still uses the checkout and
+// only this record goes. The caller holds wtMu.
+func (a *App) removeTaskReference(w *workspace.Workspace, task *tasks.Task) (done bool, err error) {
+	list, err := a.Tasks.List(w.ID)
+	if err != nil {
+		return false, err
+	}
+	found, shared := false, false
+	for _, other := range list {
+		if other.Worktree == nil || other.Worktree.Path != task.Worktree.Path {
+			continue
+		}
+		if other.ID == task.ID {
+			found = true
+		} else {
+			shared = true
+		}
+	}
+	if !found {
+		return true, nil
+	}
+	if shared {
+		return true, a.Tasks.Remove(w.ID, task.ID)
+	}
+	return false, nil
+}
+
+// archiveTask runs the approved archive script, if the project has one.
+func (a *App) archiveTask(w *workspace.Workspace, task *tasks.Task) error {
+	root, err := worktree.Available(w.Dir)
+	if err != nil {
+		return nil // removeTaskWorktree decides about the files left
+	}
+	return a.archiveProject(root, task.Worktree)
 }
 
 // stopWorktreeRuntimes stops every runtime running in the workspace's
@@ -170,14 +226,14 @@ func (a *App) checkTaskWorktree(w *workspace.Workspace, task *tasks.Task, force 
 	}
 	root, err := worktree.Available(w.Dir)
 	if err != nil {
-		return errors.New("这个任务的 worktree 有未合并的改动")
+		return errors.New("这个任务还有没合并的改动")
 	}
 	dirty, unmerged, err := worktree.Status(task.Worktree, root)
 	if err != nil {
 		return err
 	}
 	if dirty || unmerged != 0 {
-		return errors.New("这个任务的 worktree 有未合并的改动")
+		return errors.New("这个任务还有没合并的改动")
 	}
 	return nil
 }
@@ -188,40 +244,9 @@ func (a *App) removeTaskWorktree(w *workspace.Workspace, task *tasks.Task, force
 		// The workspace is no longer a usable repository: nothing to merge
 		// into, so the files on disk are all that is left.
 		if !force {
-			return errors.New("这个任务的 worktree 有未合并的改动")
+			return errors.New("这个任务还有没合并的改动")
 		}
 		return worktree.RemoveFiles(task.Worktree)
 	}
 	return worktree.Remove(task.Worktree, root, force)
-}
-
-// removeWorkspaceWorktrees drops the clean, merged worktrees of the
-// workspace's tasks; the rest stay on disk, their paths logged.
-func (a *App) removeWorkspaceWorktrees(w *workspace.Workspace) {
-	list, err := a.Tasks.List(w.ID)
-	if err != nil {
-		return
-	}
-	root, rootErr := worktree.Available(w.Dir)
-	for i := range list {
-		t := &list[i]
-		if t.Worktree == nil {
-			continue
-		}
-		if rootErr != nil {
-			a.pluginLog("host", "info", fmt.Sprintf("workspace %s: keeping task worktree %s (workspace is no longer a git repository)", w.ID, t.Worktree.Path))
-			continue
-		}
-		dirty, unmerged, err := worktree.Status(t.Worktree, root)
-		if err != nil || dirty || unmerged != 0 {
-			a.pluginLog("host", "info", fmt.Sprintf("workspace %s: keeping task worktree %s (unmerged or unclean)", w.ID, t.Worktree.Path))
-			continue
-		}
-		if err := a.stopWorktreeRuntimes(w, t.Worktree.Name); err != nil {
-			a.pluginLog("host", "warn", fmt.Sprintf("workspace %s: stopping runtimes in task worktree %s: %v", w.ID, t.Worktree.Path, err))
-		}
-		if err := worktree.Remove(t.Worktree, root, false); err != nil {
-			a.pluginLog("host", "warn", fmt.Sprintf("workspace %s: removing task worktree %s: %v", w.ID, t.Worktree.Path, err))
-		}
-	}
 }

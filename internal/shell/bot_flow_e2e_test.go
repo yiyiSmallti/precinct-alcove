@@ -1,0 +1,461 @@
+//go:build e2e && !windows
+
+package shell
+
+// 阿桂的对话里，一件活是一张会走的进度卡片；交付和完成时阿桂说一声、桌面
+// 提醒一次；在干活的 bot 排在侧栏前面，end to end with a real Index and a
+// scripted model.
+//
+// 阿桂 takes an organisation's Issue the way the daily plugin hands it on:
+// the approved plan posted to its conversation (bots.post, the host's own
+// handler), the card on its board, its hand opened and two executors
+// started through it (App.SandboxOpen, App.CardTaskStart), each start
+// announced by a task-started notice (bots.post). Then its engine reports
+// the pull request opened and waiting on the organisation's review, and
+// later the review passed, through the host's own cards.update handler.
+//
+// Ways this could pass while the window is wrong, each checked: the lines
+// the card replaces are looked for on screen and must be gone (the plan
+// card's title, the device line, the start notices), while a line of the
+// bot's own about something else stays; the card's title must be on screen
+// exactly once; the step it is on is read from the card's state as the
+// window computes it, and from the screen; the reminder is read from the
+// conversation file and the app's alerts, and a repeated report must not
+// say it twice; the sidebar's order is read before 阿桂 had work (name
+// order, 老周 first) so 阿桂 coming first after is the work's doing.
+//
+// Needs ALCOVE_E2E_NODE, ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES
+// (absolute paths). Writes e2e/report/bot-flow.md; with ALCOVE_SCREENS
+// set, screenshots there too.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"image/png"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/yiyiSmallti/precinct-alcove/e2e/fakemodel"
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
+)
+
+type botFlowReport struct {
+	t     *testing.T
+	lines []string
+}
+
+func (r *botFlowReport) step(name string, err error, detail string) {
+	r.t.Helper()
+	status := "PASS"
+	if err != nil {
+		status = "FAIL"
+		detail = strings.TrimSpace(detail + " " + err.Error())
+		r.t.Errorf("%s: %v", name, err)
+	}
+	r.lines = append(r.lines, fmt.Sprintf("| %s | %s | %s |", name, status, strings.ReplaceAll(strings.ReplaceAll(detail, "|", "/"), "\n", " ")))
+}
+
+func (r *botFlowReport) write() {
+	dir := os.Getenv("ALCOVE_E2E_REPORT_DIR")
+	if dir == "" {
+		dir = filepath.Join("..", "..", "e2e", "report")
+	}
+	env := fmt.Sprintf("%s/%s · %s\n\n复现：`ALCOVE_E2E_NODE=… ALCOVE_E2E_INDEX_BIN=… ALCOVE_RUNTIME_MODULES=… go test -tags e2e ./internal/shell -run '^TestBotFlowEndToEnd$' -count=1 -v`（三个路径写绝对路径）。真实 Index 运行时；模型是假模型；方案和开工通知走宿主的 bots.post，卡片的手和执行者走 App.SandboxOpen / App.CardTaskStart，开 PR 和评审通过走宿主的 cards.update。", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339))
+	body := "# Bot 对话里的进度卡片、交付提醒和侧栏排序\n\n" + env + "\n\n| 步骤 | 结果 | 说明 |\n| --- | --- | --- |\n" + strings.Join(r.lines, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "bot-flow.md"), []byte(body), 0o644); err != nil {
+		r.t.Log(err)
+	}
+}
+
+func TestBotFlowEndToEnd(t *testing.T) {
+	cfg := app.Config{AlcoveVersion: "0.1.0", MeshListenAddr: "-", Secrets: &memSecrets{m: map[string][]byte{}}}
+	for _, setting := range []struct {
+		env  string
+		path *string
+	}{{"ALCOVE_E2E_NODE", &cfg.Node}, {"ALCOVE_E2E_INDEX_BIN", &cfg.IndexBin}, {"ALCOVE_RUNTIME_MODULES", &cfg.RuntimeModules}} {
+		*setting.path = os.Getenv(setting.env)
+		if *setting.path == "" {
+			t.Skipf("set %s to run Index e2e", setting.env)
+		}
+		if !filepath.IsAbs(*setting.path) {
+			t.Fatalf("%s must be an absolute path", setting.env)
+		}
+	}
+	work := t.TempDir()
+	cfg.DataDir = filepath.Join(work, "data")
+	cfg.ScratchDir = filepath.Join(work, "scratch")
+	rep := &botFlowReport{t: t}
+	defer rep.write()
+
+	model, err := fakemodel.Start(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer model.Close()
+	model.Respond = func([]byte) (*fakemodel.ToolCall, string) {
+		return nil, "导出按钮加好了。"
+	}
+
+	s := New(nil)
+	s.Post = func(fn func()) { go fn() }
+	cfg.TaskChanged = s.TaskChanged
+	a, err := app.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.App = a
+	a.OnEvent, a.OnRuntimeExit = s.OnEvent, s.OnExit
+	t.Cleanup(a.Close)
+	t.Cleanup(s.inboxSaves.Wait)
+	t.Cleanup(s.saves.pending.Wait)
+	a.OnPanelTasks = s.PanelTasksChanged
+	ctx := context.Background()
+	if err := a.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cred, err := a.Creds.Add("假模型", "deepseek-official", model.URL, "sk-e2e", "deepseek-v4-flash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, _ := a.Settings()
+	st.DefaultCredential = cred.ID
+	if err := a.SaveSettings(st); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(work, "fdyworkbench")
+	os.MkdirAll(dir, 0o755)
+	ws, err := a.Workspaces.Create("辅导员工作台", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := a.Identity.ID
+	for _, b := range []bots.Def{
+		{ID: "agui", Name: "阿桂", Signature: "写 gxqt 的应用", Source: bots.SourceSelf, Home: home, Triggers: []bots.Trigger{{Kind: "chat"}}},
+		{ID: "laozhou", Name: "老周", Signature: "看周报", Source: bots.SourceSelf, Home: home, Triggers: []bots.Trigger{{Kind: "chat"}}},
+	} {
+		if _, err := a.PutBot(b, "# "+b.Name+"\n\n"+b.Signature+"。\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := a.SetBotExecutors("agui", []string{"index"}); err != nil {
+		t.Fatal(err)
+	}
+	s.DesktopNotify = func(DesktopNotification) error { return nil }
+
+	s.Load()
+	tt := ui.NewTester(s.View, 1280, 900)
+	shot := func(name string) {
+		tt.Advance(time.Second)
+		tt.Frame()
+		d := os.Getenv("ALCOVE_SCREENS")
+		if d == "" {
+			return
+		}
+		os.MkdirAll(d, 0o755)
+		if f, err := os.Create(filepath.Join(d, name+".png")); err == nil {
+			png.Encode(f, tt.Image())
+			f.Close()
+		}
+	}
+	wait := func(what string, limit time.Duration, cond func() bool) error {
+		deadline := time.Now().Add(limit)
+		for {
+			s.mu.Lock()
+			ok := cond()
+			s.mu.Unlock()
+			tt.Advance(50 * time.Millisecond)
+			tt.Frame()
+			if ok {
+				return nil
+			}
+			if time.Now().After(deadline) {
+				return fmt.Errorf("等「%s」超时；界面：%v", what, tt.Texts())
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	fatal := func(name string, err error, detail string) {
+		t.Helper()
+		rep.step(name, err, detail)
+		if err != nil {
+			t.FailNow()
+		}
+	}
+	reload := func() {
+		s.mu.Lock()
+		s.loadContacts()
+		s.mu.Unlock()
+	}
+	order := func() []string {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		var names []string
+		for _, ct := range s.sidebarBots() {
+			names = append(names, ct.Name)
+		}
+		return names
+	}
+	post := func(item map[string]any) error {
+		raw, _ := json.Marshal(item)
+		return a.Sidecars.Services.Bots.Post(ctx, dailySource, "agui", raw)
+	}
+	countExact := func(text string) int {
+		n := 0
+		for _, x := range tt.Texts() {
+			if x == text {
+				n++
+			}
+		}
+		return n
+	}
+	onScreen := func(part string) bool {
+		for _, x := range tt.Texts() {
+			if strings.Contains(x, part) {
+				return true
+			}
+		}
+		return false
+	}
+
+	const (
+		title   = "工作记录列表加「导出 Excel」"
+		cardID  = "card-export"
+		run     = "code-07cda4eb"
+		prURL   = "https://gitea.example/rc001/gxqt-fdyworkbench/pulls/13"
+		ownLine = "这个仓库的列表页都在 workrecord 模块里。"
+	)
+
+	// 1. Before 阿桂 has any work, the sidebar lists the bots by name.
+	var first []string
+	fatal("还没有活时，侧栏的 bot 按名字排：老周在阿桂前面", func() error {
+		first = order()
+		if i, j := slices.Index(first, "老周"), slices.Index(first, "阿桂"); i < 0 || j < 0 || i > j {
+			return fmt.Errorf("侧栏顺序是 %v", first)
+		}
+		return nil
+	}(), strings.Join(first, "、"))
+
+	// 2. The Issue reaches 阿桂 as the daily plugin hands it on.
+	var sids []string
+	fatal("组织 Issue 交给阿桂：方案通过的卡片、看板卡片、手开在本机、起编码和审查两个执行者，各有开工通知；阿桂另说了一句别的", func() error {
+		if err := post(map[string]any{"id": "org-issue-plan-trg_project_e2e", "kind": "card", "card": map[string]any{
+			"title": "组织 · 阿桂 · Issue 方案已通过",
+			"body":  "阿桂接手的 Issue「" + title + "」，开工后是阿桂看板上的同名卡片。\n\n计划供受派执行者确认后开工：\n1. 在工作记录列表的工具栏加「导出 Excel」按钮。\n2. 导出当前筛选条件下的全部记录。",
+		}}); err != nil {
+			return fmt.Errorf("bots.post 方案：%v", err)
+		}
+		now := time.Now().UTC()
+		// An org Issue's hand runs only in the repository's organisation
+		// workspace, whose plugin (连廊) this test leaves out
+		// (e2e/orgcode_memberbot_test.go has it): the card is the user's
+		// Index's with the Issue's Project, as board_rows_e2e_test.go does.
+		c := board.Card{ID: cardID, Title: title, Assignee: "agui", Home: home, Origin: "index", WorkspaceID: ws.ID, Device: home,
+			State: board.Running, Delivered: true, CreatedAt: now, UpdatedAt: now,
+			Project: &board.Project{ProjectID: "p-fdy", IssueID: "i-export", Repo: "rc001/gxqt-fdyworkbench", TicketID: "tkt-export"}}
+		if _, err := a.Board.Put(c); err != nil {
+			return err
+		}
+		if _, err := a.SandboxOpen(ctx, "agui", cardID, home, "本机有工作区", app.HandNeeds{Executors: []string{"index"}}); err != nil {
+			return fmt.Errorf("SandboxOpen: %v", err)
+		}
+		for _, r := range []struct{ id, what string }{{run + "-owner", "编码"}, {run + "-review-1", "审查"}} {
+			res, err := a.CardTaskStart(ctx, "agui", cardID, app.CardTaskRequest{Executor: "index", TaskID: r.id, Title: r.what + "：" + title, Brief: "给工作记录列表加导出 Excel。"})
+			if err != nil {
+				return fmt.Errorf("CardTaskStart %s: %v", r.id, err)
+			}
+			sids = append(sids, res.SessionID)
+			if err := post(map[string]any{"id": "task-started-" + r.id, "kind": "message",
+				"text": "已在工作区「辅导员工作台」开始：" + r.what + "：" + title + "。进展在那个工作区的任务里看，做完我会告诉你。"}); err != nil {
+				return fmt.Errorf("bots.post 开工通知：%v", err)
+			}
+		}
+		return post(map[string]any{"id": "own-line", "kind": "message", "text": ownLine})
+	}(), "")
+	reload()
+
+	// 3. 阿桂 at work comes first.
+	var second []string
+	err = wait("阿桂排到侧栏最前", 30*time.Second, func() bool {
+		var names []string
+		for _, ct := range s.sidebarBots() {
+			names = append(names, ct.Name)
+		}
+		second = names
+		return len(names) >= 2 && names[0] == "阿桂"
+	})
+	fatal("阿桂有活在跑，侧栏把它排到最前，老周和自带的 bot 都在它后面", err, strings.Join(second, "、"))
+
+	// 4. The conversation: one card for the work, the lines it replaces
+	// gone, the bot's other line kept.
+	s.mu.Lock()
+	ct, ok := s.contact(botPage(home, "agui"))
+	if ok {
+		s.openBot(ct)
+		// The rail lists the bot's cards by title too; closed, the title on
+		// screen is the conversation's.
+		s.botChatState(botPage(home, "agui")).rail = "closed"
+	}
+	s.mu.Unlock()
+	if !ok {
+		fatal("打开阿桂的对话", fmt.Errorf("没有阿桂这个联系人"), "")
+	}
+	err = wait("对话里的进度卡片", 30*time.Second, func() bool {
+		return countExact(title) == 1 && onScreen("编码 1 次 · 审查 1 次") && onScreen(ownLine)
+	})
+	if err == nil {
+		for _, gone := range []string{"组织 · 阿桂 · Issue 方案已通过", "已在工作区「辅导员工作台」开始", "这件事我在"} {
+			if onScreen(gone) {
+				err = fmt.Errorf("屏幕上还有被卡片替掉的「%s」", gone)
+				break
+			}
+		}
+	}
+	if err == nil {
+		for _, step := range []string{"方案通过", "编码", "开 PR", "组织评审", "完成", "打开任务", "看方案", "在看板里看"} {
+			if !hasExact(tt, step) {
+				err = fmt.Errorf("卡片上没有「%s」", step)
+				break
+			}
+		}
+	}
+	var stage flowStage
+	if err == nil {
+		s.mu.Lock()
+		conv, cerr := a.Chats.Get(home, "agui")
+		flows, of := s.botFlows(ct, conv.Messages)
+		linked := 0
+		for _, f := range of {
+			if f >= 0 {
+				linked++
+			}
+		}
+		switch {
+		case cerr != nil:
+			err = cerr
+		case len(flows) != 1 || flows[0].card == nil || flows[0].card.ID != cardID:
+			err = fmt.Errorf("对话连出 %d 件活：%+v", len(flows), flows)
+		case linked != len(conv.Messages)-1:
+			err = fmt.Errorf("%d 条消息里连到这件活的是 %d 条，应当只有阿桂那句别的不算", len(conv.Messages), linked)
+		default:
+			stage = stageOf(&flows[0])
+			if stage.at != 1 || stage.m != markRun {
+				err = fmt.Errorf("卡片停在第 %d 步「%s」，不是编码 · 进行中", stage.at, stage.word)
+			}
+		}
+		s.mu.Unlock()
+	}
+	shot("01-flow-running")
+	fatal("对话里这件活只剩一张进度卡片，停在「编码」、写着编码 1 次 · 审查 1 次；方案卡片、设备那句和两条开工通知不再各占一行；阿桂说的别的话照旧", err, "")
+
+	// 5. The plan opens and closes on the card; its task opens.
+	err = tt.Click("看方案")
+	if err == nil {
+		err = wait("方案展开", 10*time.Second, func() bool {
+			return onScreen("导出当前筛选条件下的全部记录") && hasExact(tt, "收起方案")
+		})
+	}
+	shot("02-flow-plan")
+	if err == nil {
+		err = tt.Click("收起方案")
+	}
+	if err == nil {
+		err = wait("方案收起", 10*time.Second, func() bool { return !onScreen("导出当前筛选条件下的全部记录") })
+	}
+	fatal("点「看方案」展开通过的方案，「收起方案」收回", err, "")
+	err = tt.Click("打开任务")
+	if err == nil {
+		err = wait("打开最近一个执行者的任务", 10*time.Second, func() bool {
+			v := s.views[ws.ID]
+			return v != nil && len(sids) == 2 && v.current == sids[1]
+		})
+	}
+	fatal("点「打开任务」打开它最近的执行者任务（审查那个）", err, "")
+	s.mu.Lock()
+	s.openBot(ct)
+	s.mu.Unlock()
+
+	// 6. The engine reports the pull request opened, waiting on review.
+	review := true
+	pr := json.RawMessage(`{"kind":"pr","summary":"PR #13","url":"` + prURL + `"}`)
+	update := sidecar.CardUpdate{ID: cardID, State: board.Waiting, Review: &review, Deliverable: pr}
+	alertsBefore := len(a.RecentAlerts())
+	_, err = a.Sidecars.Services.Bots.UpdateCard(ctx, dailySource, update)
+	if err == nil {
+		// The engine reports it again on its next round: said once.
+		_, err = a.Sidecars.Services.Bots.UpdateCard(ctx, dailySource, update)
+	}
+	var said []string
+	if err == nil {
+		conv, _ := a.Chats.Get(home, "agui")
+		for _, m := range conv.Messages {
+			if strings.HasPrefix(m.ID, "card-"+cardID+"-") {
+				said = append(said, m.Text)
+			}
+		}
+		var alerts []string
+		for _, al := range a.RecentAlerts()[:len(a.RecentAlerts())-alertsBefore] {
+			if strings.Contains(al.Message, title) {
+				alerts = append(alerts, al.Kind+" "+al.Message)
+			}
+		}
+		want := "「" + title + "」做好了，已开 PR：" + prURL + "，等组织评审。"
+		switch {
+		case len(said) != 1 || said[0] != want:
+			err = fmt.Errorf("阿桂在对话里说的是 %q，要的是一句 %q", said, want)
+		case len(alerts) != 1 || !strings.HasPrefix(alerts[0], mesh.AlertDone+" "):
+			err = fmt.Errorf("提醒是 %q，要的是一条做好了的提醒", alerts)
+		}
+	}
+	fatal("开出 PR 等组织评审：阿桂在对话里说一句做好了、附 PR 链接，桌面提醒一次；引擎重复上报不再说第二遍", err, strings.Join(said, " / "))
+	reload()
+	err = wait("卡片走到组织评审", 30*time.Second, func() bool {
+		return countExact(title) == 1 && hasExact(tt, wordInReview) && hasExact(tt, "查看 PR") && onScreen("做好了，已开 PR")
+	})
+	if err == nil {
+		s.mu.Lock()
+		conv, _ := a.Chats.Get(home, "agui")
+		flows, _ := s.botFlows(ct, conv.Messages)
+		if len(flows) != 1 {
+			err = fmt.Errorf("对话连出 %d 件活", len(flows))
+		} else if stage = stageOf(&flows[0]); stage.at != 3 || stage.word != wordInReview {
+			err = fmt.Errorf("卡片停在第 %d 步「%s」，不是组织评审 · 待评审", stage.at, stage.word)
+		}
+		s.mu.Unlock()
+	}
+	shot("03-flow-review")
+	fatal("进度卡片挪到最新一行：走到「组织评审」、写「待评审」，带「查看 PR」和阿桂那句做好了", err, "")
+
+	// 7. The organisation's review passes.
+	_, err = a.Sidecars.Services.Bots.UpdateCard(ctx, dailySource, sidecar.CardUpdate{ID: cardID, State: board.Done})
+	if err == nil {
+		reload()
+		err = wait("卡片完成", 30*time.Second, func() bool {
+			return countExact(title) == 1 && hasExact(tt, wordDone) && onScreen("组织评审通过，完成了")
+		})
+	}
+	if err == nil {
+		s.mu.Lock()
+		conv, _ := a.Chats.Get(home, "agui")
+		flows, _ := s.botFlows(ct, conv.Messages)
+		if len(flows) != 1 {
+			err = fmt.Errorf("对话连出 %d 件活", len(flows))
+		} else if stage = stageOf(&flows[0]); stage.at != len(stage.steps) || stage.m != markDone {
+			err = fmt.Errorf("卡片停在第 %d 步「%s」，不是全部完成", stage.at, stage.word)
+		}
+		s.mu.Unlock()
+	}
+	shot("04-flow-done")
+	fatal("组织评审通过：卡片五步全勾上、写「已完成」，阿桂说一句完成了", err, "")
+}

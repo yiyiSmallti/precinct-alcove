@@ -93,7 +93,7 @@
       {
        "id": "issue.open:i3",
        "title": "导航栏在窄屏下折叠",
-       "caption": "web/site",
+       "caption": "example/team-workbench-ui",
        "person": "赵宇"
       }
      ]

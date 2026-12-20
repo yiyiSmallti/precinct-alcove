@@ -29,6 +29,8 @@ const DefaultTaskEditTimeout = 30 * time.Second
 type PanelTask struct {
 	sidecar.PanelTask
 	Plugin string `json:"plugin"`
+	// Session is the conversation an orchestration worker does the task in.
+	Session string `json:"session,omitempty"`
 	// Offline is set while the pushing sidecar is not running; the panel
 	// greys the task and labels it 来源离线.
 	Offline bool `json:"offline"`
@@ -43,11 +45,32 @@ type PanelTask struct {
 	// Restored is set on a task read back from disk after a restart (ADR
 	// 0017), until its plugin pushes again: 等待插件确认.
 	Restored bool `json:"restored,omitempty"`
+	// UpdatedAt is when the task last changed state, title or detail, as
+	// the board's time column says it; a push that changes none of them
+	// keeps it.
+	UpdatedAt time.Time `json:"updatedAt,omitzero"`
+	// Deps are an orchestration task's dependencies, for this device's
+	// board only.
+	Deps *OrchDeps `json:"-"`
+	// BotReviewing is set while the main bot reads the plan of a task
+	// waiting for 开工 (主 Bot 代审): it does not wait on the person yet.
+	BotReviewing bool `json:"botReviewing,omitempty"`
 }
 
 type panelState struct {
 	mu     sync.Mutex
 	byPlug map[string]map[string]*PanelTask // plugin -> id -> task
+	// moved keeps, across a plugin's restart, when each of its tasks last
+	// changed: the new process pushes them again unchanged.
+	moved map[string]panelMoved
+	// reviewing are the tasks (plugin, id) whose plan the main bot is
+	// reading for 开工, reviewed the plans it read (startreview.go).
+	reviewing, reviewed map[string]bool
+}
+
+type panelMoved struct {
+	task sidecar.PanelTask
+	at   time.Time
 }
 
 func invalidParams(format string, args ...any) error {
@@ -58,6 +81,7 @@ func invalidParams(format string, args ...any) error {
 // answer to whatever edit was pending, so the feedback markers go with the
 // replaced task.
 func (a *App) upsertTask(plugin string, t sidecar.PanelTask) error {
+	review := a.startReviewFor(plugin, t)
 	a.panel.mu.Lock()
 	if a.panel.byPlug == nil {
 		a.panel.byPlug = map[string]map[string]*PanelTask{}
@@ -75,10 +99,28 @@ func (a *App) upsertTask(plugin string, t sidecar.PanelTask) error {
 		a.panel.mu.Unlock()
 		return invalidParams("一个插件最多推 %d 个任务", maxPluginTasks)
 	}
-	m[t.ID] = &PanelTask{PanelTask: t, Plugin: plugin}
+	old := m[t.ID]
+	at := time.Now()
+	if prev := a.panel.moved[plugin+"\x00"+t.ID]; old == nil && !prev.at.IsZero() {
+		old = &PanelTask{PanelTask: prev.task, UpdatedAt: prev.at}
+	}
+	if old != nil && old.State == t.State && old.Title == t.Title && old.Detail == t.Detail && !old.UpdatedAt.IsZero() {
+		at = old.UpdatedAt
+	}
+	m[t.ID] = &PanelTask{PanelTask: t, Plugin: plugin, UpdatedAt: at}
+	// A task come to wait for 开工 goes to the main bot first; the person
+	// hears of it only if the bot does not start it.
+	reviewing := review != nil && a.claimStartReview(review)
 	a.panel.mu.Unlock()
 	a.savePanel()
 	a.panelChanged()
+	if reviewing {
+		go a.runStartReview(review)
+		return nil
+	}
+	if old != nil && t.ParentID == "" {
+		a.alertTransition(plugin, t.ID, old.State, t.State)
+	}
 	return nil
 }
 
@@ -112,7 +154,13 @@ func removePanelTree(m map[string]*PanelTask, id string) {
 // new process re-pushes what still exists.
 func (a *App) dropPluginTasks(plugin string) {
 	a.panel.mu.Lock()
-	_, had := a.panel.byPlug[plugin]
+	tasks, had := a.panel.byPlug[plugin]
+	for id, t := range tasks {
+		if a.panel.moved == nil {
+			a.panel.moved = map[string]panelMoved{}
+		}
+		a.panel.moved[plugin+"\x00"+id] = panelMoved{t.PanelTask, t.UpdatedAt}
+	}
 	delete(a.panel.byPlug, plugin)
 	a.panel.mu.Unlock()
 	if had {
@@ -172,12 +220,17 @@ func (a *App) PanelTasks() []PanelTask {
 		}
 	}
 	a.panel.mu.Unlock()
+	a.panel.mu.Lock()
+	for i := range out {
+		out[i].BotReviewing = a.panel.reviewing[out[i].Plugin+"\x00"+out[i].ID]
+	}
+	a.panel.mu.Unlock()
 	for i := range out {
 		st, ok := a.Sidecars.Status(out[i].Plugin)
 		out[i].Offline = !ok || st.State != sidecar.Running
 	}
 	// Workspace cards are kept by the host itself (ADR 0012 design 3).
-	return append(out, a.boardPanelTasks()...)
+	return append(append(out, a.boardPanelTasks()...), a.orchestrationPanelTasks()...)
 }
 
 func (a *App) panelChanged() {
@@ -197,6 +250,9 @@ func (a *App) EditPanelTask(ctx context.Context, plugin, id string, change map[s
 		text, _ := change["text"].(string)
 		_, err := a.CardAction(ctx, mesh.CardUpdateRequest{ID: id, Action: action, Text: text})
 		return err
+	}
+	if plugin == OrchestrationPlugin {
+		return a.editOrchestration(id, change)
 	}
 	a.panel.mu.Lock()
 	t := a.panel.byPlug[plugin][id]

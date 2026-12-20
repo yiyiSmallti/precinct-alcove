@@ -7,10 +7,12 @@ package shell
 //
 // Failure modes: not counted in the sidebar; a notification on every push;
 // none for a new question of the same task; one while the user looks; an
-// offline plugin's buttons offered.
+// offline plugin's buttons offered; told again after Alcove or the plugin
+// restarted; not told again when a card that was answered asks again.
 
 import (
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -66,7 +68,7 @@ func TestWaitingPanelTasks(t *testing.T) {
 		t.Fatalf("first push told %q", got)
 	}
 	s.mu.Lock()
-	n := s.waitingTotal()
+	n := s.waitingSummary("").n
 	s.mu.Unlock()
 	if n != 2 {
 		t.Fatalf("waitingTotal %d, want the two live waiting tasks", n)
@@ -88,4 +90,98 @@ func TestWaitingPanelTasks(t *testing.T) {
 	if got := count(4); len(got) != 3 {
 		t.Fatalf("told while in front: %q", got)
 	}
+}
+
+// TestWaitingPanelNotToldAgain: what was told stays told across a restart
+// of Alcove (panel-seen.json) and of a plugin (its rows gone, then pushed
+// again), while a row restored from before the restart shows; a card that
+// was answered and asks again is told again, as is a row gone for longer
+// than panelSeenGrace.
+func TestWaitingPanelNotToldAgain(t *testing.T) {
+	s, _ := newShell(t)
+	var mu sync.Mutex
+	var told []string
+	s.Notify = func(plugin, title, subtitle, body string) {
+		mu.Lock()
+		told = append(told, body)
+		mu.Unlock()
+	}
+	s.Active = func() bool { return false }
+	plugin := app.PanelTask{Plugin: "@precinct/daily", PanelTask: sidecar.PanelTask{ID: "t1", Title: "迁移接口", State: "waiting", Actions: []sidecar.PanelAction{{ID: "gate-1:keep", Label: "保留"}}}}
+	card := app.PanelTask{Plugin: app.BoardPlugin, PanelTask: sidecar.PanelTask{ID: "card-1", Title: "目录结构", State: "waiting", Actions: []sidecar.PanelAction{{ID: "cancel", Label: "取消"}}}}
+	var tasks []app.PanelTask
+	push := func(list ...app.PanelTask) {
+		s.mu.Lock()
+		tasks = list
+		s.panelTasks = func() []app.PanelTask { return tasks }
+		s.mu.Unlock()
+		s.notePanelTasks()
+	}
+	// The notifications go out on goroutines of their own: wait for want,
+	// then a moment for any extra.
+	expect := func(step string, want ...string) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			mu.Lock()
+			n := len(told)
+			mu.Unlock()
+			if n >= len(want) {
+				break
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+		mu.Lock()
+		got := append([]string(nil), told...)
+		told = nil
+		mu.Unlock()
+		sort.Strings(got)
+		sort.Strings(want)
+		if strings.Join(got, "|") != strings.Join(want, "|") {
+			t.Fatalf("%s: told %q, want %q", step, got, want)
+		}
+	}
+	restart := func() {
+		s.saves.pending.Wait()
+		s.mu.Lock()
+		s.panelSeen = nil
+		s.mu.Unlock()
+	}
+
+	push(plugin, card)
+	expect("first push", "迁移接口", "目录结构")
+	// Alcove restarts: the plugin's row shows restored until it pushes again,
+	// the card is the board's own.
+	restart()
+	restored := plugin
+	restored.Restored = true
+	push(restored, card)
+	expect("after a restart")
+	// The plugin's handshake drops its rows, then it pushes them again.
+	push(card)
+	push(plugin, card)
+	expect("after the plugin restarted")
+	// Restarted before the plugin pushed at all: its row is not in the panel.
+	restart()
+	push(card)
+	push(plugin, card)
+	expect("after a restart, the plugin late")
+	// The card is answered and runs, then asks again: told again.
+	running := card
+	running.State = "running"
+	running.Actions = nil
+	push(plugin, running)
+	push(plugin, card)
+	expect("the card asks again", "目录结构")
+	// The plugin's row gone for longer than the grace: told again.
+	push(card)
+	s.mu.Lock()
+	for k := range s.panelSeen {
+		if strings.HasPrefix(k, plugin.Plugin+"\x00") {
+			s.panelSeen[k] = time.Now().Add(-panelSeenGrace - time.Minute)
+		}
+	}
+	s.mu.Unlock()
+	push(card)
+	push(plugin, card)
+	expect("gone past the grace", "迁移接口")
 }

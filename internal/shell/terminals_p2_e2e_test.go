@@ -281,7 +281,7 @@ func TestTerminalSessionsPhase2EndToEnd(t *testing.T) {
 	s.mu.Unlock()
 	err = wait("the session's diff", func() bool { return s.diff != nil && s.diff.res != nil && len(s.diff.res.Files) == 1 })
 	if err == nil {
-		err = tt.Click("+WORLD")
+		err = tt.Click("WORLD") // the line added
 	}
 	if err == nil {
 		tt.Frame()
@@ -435,7 +435,7 @@ func TestTerminalSessionsPhase2EndToEnd(t *testing.T) {
 	r.step("8", "任务里发一句：执行者以 claude -p --resume <同一 agent 会话> 跑这一轮，写进同一份转录", err, shot("task-turn"), "fake/claude.args")
 
 	// ── 5. 在终端里打开 (ADR 0011 接手) ───────────────────────────────────
-	err = tt.Click("在终端里打开")
+	err = clickOpenInTerminal(tt)
 	if err == nil {
 		err = wait("the terminal again", func() bool {
 			return ctk.term.term != nil && ctk.term.sessionStarted && k.meta.HeldBy == termID && v.current == termID
@@ -595,4 +595,16 @@ func TestTerminalSessionsPhase2EndToEnd(t *testing.T) {
 	if b, err := os.ReadFile(ctk.meta.Terminal.Transcript); err == nil {
 		os.WriteFile(filepath.Join(report, "claude.transcript.jsonl"), b, 0o644)
 	}
+}
+
+// clickOpenInTerminal picks 在终端里打开 from the task page's 更多操作.
+func clickOpenInTerminal(tt *ui.Tester) error {
+	tt.Frame()
+	if err := tt.Click("更多操作"); err != nil {
+		return err
+	}
+	tt.Frame()
+	err := tt.Click("在终端里打开")
+	tt.Frame()
+	return err
 }

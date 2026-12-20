@@ -13,14 +13,17 @@
 //  2. node_modules is copied instead of linked (or the link is followed on
 //     removal, deleting the real dependency directory), .env is missing or
 //     linked rather than copied, or the symlinks dirty git status;
-//  3. A merge conflict leaves MERGE_HEAD behind or a dirty workspace, or
-//     does not name the conflicted file;
+//  3. A merge conflict loses MERGE_HEAD before review, omits the path,
+//     or an explicit abort fails to restore the workspace;
 //  4. Deleting a merged task leaves the worktree or its branch behind, or
 //     deleting an unmerged one succeeds without discard;
 //  5. A non-git workspace silently gets a worktree task;
 //  6. An app restart loses the task's worktree, resuming in the workspace;
 //  7. A plugin-runtime process in a worktree misses
-//     ALCOVE_WORKTREE_GIT_WRITABLE, or one without a worktree gets it.
+//     ALCOVE_WORKTREE_GIT_WRITABLE, or one without a worktree gets it; or
+//     it grants more than the task's own branch (a directory of refs, so an
+//     executor can make branches of its own or write other tasks'), or too
+//     little to commit on the task's branch.
 package e2e
 
 import (
@@ -32,6 +35,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +43,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/e2e/fakemodel"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
@@ -300,7 +305,12 @@ func TestWorktree(t *testing.T) {
 	}
 	r.step("重启后任务保留 worktree，运行时在该目录恢复", err, "")
 
-	// (c) Merge task 1: its file and the merge commit reach the workspace.
+	// (c) Merge task 1: its file and the merge commit reach the workspace,
+	// also when its executor committed the file on a branch of its own.
+	stray := "alcove/fix/hello-" + run
+	mustGit(t, got.Worktree.Path, "checkout", "-q", "-b", stray)
+	mustGit(t, got.Worktree.Path, "add", "hello.txt")
+	mustGit(t, got.Worktree.Path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "hello on its own branch")
 	err = a.MergeTask(w, &got)
 	if err == nil {
 		if _, e := os.Stat(filepath.Join(wsDir, "hello.txt")); e != nil {
@@ -313,7 +323,14 @@ func TestWorktree(t *testing.T) {
 			err = errors.New("no merge commit")
 		}
 	}
-	r.step("合并任务 1：文件与合并提交进入工作区", err, "")
+	if err == nil {
+		if _, e := gitOut(t, wsDir, "rev-parse", "--verify", "--quiet", "refs/heads/"+stray); e == nil {
+			err = fmt.Errorf("the executor's branch %s is still there", stray)
+		} else if head := mustGit(t, got.Worktree.Path, "symbolic-ref", "--short", "HEAD"); head != got.Worktree.Branch {
+			err = fmt.Errorf("the worktree is on %s after the merge", head)
+		}
+	}
+	r.step("合并任务 1：执行者把 hello.txt 提交在自己新开的分支上，合并时宿主先把它接回任务分支（删掉那条分支），文件与合并提交进入工作区", err, "")
 	if err != nil {
 		return
 	}
@@ -333,8 +350,14 @@ func TestWorktree(t *testing.T) {
 		err = nil
 	}
 	if err == nil {
-		if _, e := os.Stat(filepath.Join(wsDir, ".git", "MERGE_HEAD")); !os.IsNotExist(e) {
-			err = errors.New("MERGE_HEAD left behind")
+		state, e := worktree.InspectConflicts(wsDir, nil)
+		switch {
+		case e != nil:
+			err = e
+		case state.Operation != "merge" || len(state.Files) != 1 || state.Files[0].Path != "file.txt":
+			err = fmt.Errorf("missing paused merge: %+v", state)
+		default:
+			err = state.Finish(true)
 		}
 	}
 	if err == nil {
@@ -343,7 +366,7 @@ func TestWorktree(t *testing.T) {
 			err = fmt.Errorf("workspace not clean after abort: %q", out)
 		}
 	}
-	r.step("任务 2 冲突：拒绝并点名 file.txt，无 MERGE_HEAD，工作区干净", err, "")
+	r.step("任务 2 冲突：列出 file.txt 并保留合并现场，手动中止后工作区干净", err, "")
 	if err != nil {
 		return
 	}
@@ -372,7 +395,7 @@ func TestWorktree(t *testing.T) {
 	err = a.DeleteTask(w, &got2, false)
 	if err == nil {
 		err = errors.New("unmerged task deleted without discard")
-	} else if !strings.Contains(err.Error(), "未合并") {
+	} else if !strings.Contains(err.Error(), "没合并") {
 		err = fmt.Errorf("wrong refusal: %v", err)
 	} else {
 		err = nil
@@ -442,20 +465,23 @@ func TestWorktree(t *testing.T) {
 				}
 			}
 			parts := strings.Split(joined, string(os.PathListSeparator))
-			if len(parts) != 5 {
-				err = fmt.Errorf("want 5 writable paths, got %d (%q)", len(parts), joined)
-			} else {
-				for _, want := range []string{"objects", filepath.Join("refs", "heads", "alcove"), filepath.Join("logs", "refs", "heads", "alcove"), "worktrees", "packed-refs.lock"} {
-					found := false
-					for _, pt := range parts {
-						if strings.Contains(pt, want) {
-							found = true
-						}
-					}
-					if !found {
-						err = fmt.Errorf("missing writable path *%s in %v", want, parts)
-					}
+			wt3 := tk3.Worktree
+			ref := filepath.FromSlash(wt3.Branch)
+			admin, aerr := worktree.GitWorktreeName(wt3.Path)
+			err = aerr
+			wants := []string{"objects", filepath.Join("worktrees", admin), "packed-refs.lock",
+				filepath.Join("refs", "heads", ref), filepath.Join("refs", "heads", ref) + ".lock",
+				filepath.Join("logs", "refs", "heads", ref), filepath.Join("logs", "refs", "heads", ref) + ".lock"}
+			if err == nil && len(parts) != len(wants) {
+				err = fmt.Errorf("want %d writable paths, got %d (%q)", len(wants), len(parts), joined)
+			}
+			for _, want := range wants {
+				if err == nil && !slices.ContainsFunc(parts, func(pt string) bool { return strings.HasSuffix(pt, string(filepath.Separator)+want) }) {
+					err = fmt.Errorf("missing writable path *%s in %v", want, parts)
 				}
+			}
+			if err == nil && runtime.GOOS == "darwin" {
+				err = sandboxedGit(t, wt3, parts, run)
 			}
 		}
 	}
@@ -475,7 +501,48 @@ func TestWorktree(t *testing.T) {
 			}
 		}
 	}
-	r.step("插件运行时：worktree 进程拿到 5 条 git 可写路径，无 worktree 的没有", err, "")
+	r.step("插件运行时：worktree 进程拿到 7 条 git 可写路径（对象库、本 worktree 的管理目录、packed-refs.lock、任务分支的 ref 与 reflog 及其锁文件，没有整个 refs/heads/alcove）；macOS 上只放开这些路径的沙盒里能在任务分支上提交，建不了别的分支、改不了别的任务的分支；无 worktree 的没有这个变量", err, "")
+}
+
+// sandboxedGit runs git in the worktree under a seatbelt profile that may
+// write the worktree and the granted paths only, as an executor's sandbox
+// with those writable roots does: a commit on the task's branch works, a
+// branch of its own or another task's branch does not.
+func sandboxedGit(t *testing.T, wt *worktree.Info, granted []string, run string) error {
+	t.Helper()
+	if _, err := exec.LookPath("sandbox-exec"); err != nil {
+		return nil
+	}
+	dir, err := filepath.EvalSymlinks(wt.Path)
+	if err != nil {
+		return err
+	}
+	allow := fmt.Sprintf("(subpath %q)", dir)
+	for _, p := range granted {
+		allow += fmt.Sprintf(" (subpath %q)", p)
+	}
+	profile := "(version 1)(allow default)(deny file-write*)(allow file-write* (literal \"/dev/null\") " + allow + ")"
+	git := func(args ...string) error {
+		cmd := exec.Command("sandbox-exec", append([]string{"-p", profile, "git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "maintenance.auto=false", "-c", "gc.auto=0"}, args...)...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("%v: %s", err, out)
+		}
+		return nil
+	}
+	if err := git("commit", "--allow-empty", "-m", "sandboxed"); err != nil {
+		return fmt.Errorf("a sandboxed commit on the task branch failed: %w", err)
+	}
+	if err := git("checkout", "-b", "alcove/own-"+run); err == nil {
+		return errors.New("the sandbox let git make a branch of its own")
+	}
+	if err := git("update-ref", "refs/heads/alcove/other-"+run, "HEAD"); err == nil {
+		return errors.New("the sandbox let git write another branch under refs/heads/alcove")
+	}
+	if out, err := exec.Command("git", "-C", dir, "symbolic-ref", "--short", "HEAD").Output(); err != nil || strings.TrimSpace(string(out)) != wt.Branch {
+		return fmt.Errorf("after the refused branch the worktree is on %q", out)
+	}
+	return nil
 }
 
 // linksTo reports whether link is a directory link to target: a symlink, or

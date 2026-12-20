@@ -39,14 +39,24 @@ const permissionWait = 86400
 
 // Launch is how a terminal session's program starts.
 type Launch struct {
-	Program string // Claude, Codex or Shell
-	Dir     string // its working directory
+	PluginLaunch
+	Executable string
+	// ExtraArgs replace the agent's own arguments; ExtraEnv are variables
+	// added for this session (the agent's own and the workspace's project
+	// secrets), kept by the login-shell environment cleanup.
+	ExtraArgs, ExtraEnv []string
+	Options             Options
+	Program             string // Claude, Codex or Shell
+	Dir                 string // its working directory
 	// ID is Alcove's id of the session; Socket its hook socket.
 	ID, Socket string
 	// Node and HookFile run the hook script; "" leaves the hooks out.
 	Node, HookFile string
 	// SettingsFile is where claude's hook settings are written.
 	SettingsFile string
+	// LogFile is where agy writes its per-session CLI log (--log-file),
+	// used to discover its conversation id and transcript path.
+	LogFile string
 	// AgentSession is the agent's session id: the new one claude is to
 	// take (--session-id), or the one to resume.
 	AgentSession string
@@ -56,7 +66,16 @@ type Launch struct {
 	// Argv is the command line of another agent than Claude Code and
 	// Codex (the agent page's), its first message on it when it takes one.
 	Argv []string
+	// CLI are the variables that tell the program of the alcove command.
+	CLI []string
+	// ArgvHead is how many words of Argv ExtraArgs go after (the command
+	// and its subcommand); 0 is the command alone.
+	ArgvHead    int
+	BrowserArgs []string // host-provided MCP flags for this launch only
 }
+
+// EnvCLI names the alcove command (cli.EnvCommand).
+const EnvCLI = "ALCOVE_CLI_COMMAND"
 
 // LoginShell is the user's login shell: $SHELL, else the platform's.
 func LoginShell() string {
@@ -94,7 +113,7 @@ func (l Launch) ClaudeSettings() []byte {
 			h["timeout"] = 15
 		}
 		matcher := ""
-		if ev == "PreToolUse" || ev == "PostToolUse" {
+		if (ev == "PreToolUse" || ev == "PostToolUse") && !l.AllTools {
 			matcher = TerminalTools
 		}
 		hooks[ev] = []any{map[string]any{"matcher": matcher, "hooks": []any{h}}}
@@ -118,6 +137,27 @@ func (l Launch) codexConfig() []string {
 
 // Args is the program's own command line.
 func (l Launch) Args() []string {
+	args := l.baseArgs()
+	if len(l.BrowserArgs) > 0 && (l.Program == Claude || l.Program == Codex) {
+		args = append(append([]string{args[0]}, l.BrowserArgs...), args[1:]...)
+	}
+	if len(args) > 0 && l.Executable != "" {
+		head := 1
+		if len(l.Argv) > 0 && !Rich(l.Program) {
+			head = min(max(l.ArgvHead, 1), len(args))
+		}
+		own := append([]string{l.Executable}, args[1:head]...)
+		args = append(append(own, l.ExtraArgs...), args[head:]...)
+	}
+	if !l.Resume && len(args) > 0 {
+		if flags := l.Options.flags(l.Program); len(flags) > 0 {
+			return append(append([]string{args[0]}, flags...), args[1:]...)
+		}
+	}
+	return args
+}
+
+func (l Launch) baseArgs() []string {
 	hooks := l.Node != "" && l.HookFile != ""
 	switch l.Program {
 	case Claude:
@@ -140,6 +180,15 @@ func (l Launch) Args() []string {
 			args = append(args, "resume", l.AgentSession)
 		}
 		return args
+	case Agy:
+		args := []string{"agy"}
+		if l.LogFile != "" {
+			args = append(args, "--log-file", l.LogFile)
+		}
+		if l.Resume && l.AgentSession != "" {
+			args = append(args, "--resume", l.AgentSession)
+		}
+		return args
 	}
 	return l.Argv
 }
@@ -152,7 +201,7 @@ func (l Launch) Command() []string {
 	if sh == "" {
 		sh = LoginShell()
 	}
-	drop := Dropped(os.Environ())
+	drop := l.kept(Dropped(os.Environ()))
 	args := l.Args()
 	if runtime.GOOS == "windows" {
 		var b strings.Builder
@@ -161,6 +210,9 @@ func (l Launch) Command() []string {
 		}
 		if args == nil {
 			return []string{sh, "-NoLogo", "-NoExit", "-Command", b.String()}
+		}
+		if l.Raw != "" {
+			return []string{sh, "-NoLogo", "-Command", b.String() + l.Raw}
 		}
 		b.WriteString("& ")
 		for i, a := range args {
@@ -185,6 +237,10 @@ func (l Launch) Command() []string {
 	if args == nil {
 		// The login shell itself, as a terminal app starts it.
 		b.WriteString(" " + shQuote(sh) + " -l")
+	} else if l.Raw != "" {
+		// A plugin's line may be more than one command: a shell of its own
+		// runs it, whatever the login shell's language is.
+		b.WriteString(" /bin/sh -c " + shQuote(l.Raw))
 	} else {
 		for _, a := range args {
 			b.WriteString(" " + shQuote(a))
@@ -195,16 +251,17 @@ func (l Launch) Command() []string {
 
 // Env is what Alcove adds to the program's environment.
 func (l Launch) Env() []string {
-	return []string{EnvSession + "=" + l.ID, EnvSocket + "=" + l.Socket}
+	env := append([]string{EnvSession + "=" + l.ID, EnvSocket + "=" + l.Socket}, l.addedEnv()...)
+	return append(env, l.CLI...)
 }
 
 // Dropped are the variables of env a terminal session does not inherit:
-// Alcove's own (ALCOVE_*, but the two it gives) and API keys (*_API_KEY).
+// Alcove's own (ALCOVE_*, but those it gives) and API keys (*_API_KEY).
 func Dropped(env []string) []string {
 	var out []string
 	for _, kv := range env {
 		k, _, _ := strings.Cut(kv, "=")
-		if k == EnvSession || k == EnvSocket || !validName(k) {
+		if k == EnvSession || k == EnvSocket || k == EnvCLI || !validName(k) {
 			continue
 		}
 		if strings.HasPrefix(k, "ALCOVE_") || strings.HasSuffix(k, "_API_KEY") {
@@ -282,6 +339,67 @@ func CodexHome() string {
 	}
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, ".codex")
+}
+
+// AgyHome is Antigravity CLI's data directory.
+func AgyHome() string {
+	if d := os.Getenv("ANTIGRAVITY_CLI_HOME"); d != "" {
+		return d
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".gemini", "antigravity-cli")
+}
+
+// AgyTranscript is where Antigravity CLI writes conversation id's transcript:
+// brain/<id>/.system_generated/logs/transcript.jsonl, or the folder of the
+// chunk series a version that writes no such file leaves instead (Tail).
+func AgyTranscript(id string) string {
+	if id == "" {
+		return ""
+	}
+	logs := filepath.Join(AgyHome(), "brain", id, ".system_generated", "logs")
+	whole := filepath.Join(logs, "transcript.jsonl")
+	if _, err := os.Stat(whole); err != nil {
+		for _, kind := range []string{"transcript_full", "transcript"} {
+			dir := filepath.Join(logs, "chunks", kind)
+			if n, err := TranscriptSize(dir); err == nil && n > 0 {
+				return dir
+			}
+		}
+	}
+	return whole
+}
+
+// FindAgyConversation scans an agy CLI --log-file and returns the latest
+// conversation id it created or started streaming, or "" when none is logged yet.
+func FindAgyConversation(logPath string) string {
+	if logPath == "" {
+		return ""
+	}
+	f, err := os.Open(logPath)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 32<<10), 2<<20)
+	latest := ""
+	for sc.Scan() {
+		line := sc.Text()
+		for _, marker := range []string{"Streaming conversation ", "Created conversation "} {
+			if _, rest, ok := strings.Cut(line, marker); ok {
+				id := strings.TrimSpace(rest)
+				if i := strings.IndexAny(id, " \t\r\n("); i >= 0 {
+					id = id[:i]
+				}
+				if id != "" {
+					latest = id
+				}
+				break
+			}
+		}
+	}
+	return latest
 }
 
 // ClaudeTranscript is where claude writes session id's transcript when it
@@ -381,12 +499,22 @@ func codexMeta(path string) (cwd, id string, created time.Time) {
 		var l struct {
 			Type    string `json:"type"`
 			Payload struct {
-				ID        string `json:"id"`
-				Cwd       string `json:"cwd"`
-				Timestamp string `json:"timestamp"`
+				ID        string          `json:"id"`
+				Cwd       string          `json:"cwd"`
+				Timestamp string          `json:"timestamp"`
+				Parent    string          `json:"parent_thread_id"`
+				Source    json.RawMessage `json:"source"`
+				Thread    string          `json:"thread_source"`
 			} `json:"payload"`
 		}
 		if json.Unmarshal(sc.Bytes(), &l) == nil && l.Type == "session_meta" {
+			var source struct {
+				Subagent json.RawMessage `json:"subagent"`
+			}
+			_ = json.Unmarshal(l.Payload.Source, &source)
+			if l.Payload.Parent != "" || len(source.Subagent) > 0 || l.Payload.Thread == "guardian_review" {
+				return "", "", time.Time{}
+			}
 			created, _ = time.Parse(time.RFC3339Nano, l.Payload.Timestamp)
 			return l.Payload.Cwd, l.Payload.ID, created
 		}

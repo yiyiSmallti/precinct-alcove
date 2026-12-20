@@ -57,18 +57,9 @@ func TestNewTaskHandedToABot(t *testing.T) {
 	}
 	shot("entry-sidebar")
 
-	// Index heads the sidebar, above 新任务.
-	idx, nt := -1, -1
-	for i, x := range tt.Texts() {
-		if x == s.agentName() && idx < 0 {
-			idx = i
-		}
-		if x == "新任务" && nt < 0 {
-			nt = i
-		}
-	}
-	if idx < 0 || nt < 0 || idx > nt {
-		t.Fatalf("Index is not above 新任务 (index %d, 新任务 %d); texts: %v", idx, nt, tt.Texts())
+	// Index heads the sidebar's bots, above the tasks.
+	if idx, list := deskRect(t, tt, s.agentName()), deskRect(t, tt, "任务视图"); idx.Y >= list.Y {
+		t.Fatalf("Index is not above 任务 (Index %v, 任务 %v); texts: %v", idx, list, tt.Texts())
 	}
 
 	// The project's ＋ is there without hovering, and opens its new-task page.
@@ -80,11 +71,17 @@ func TestNewTaskHandedToABot(t *testing.T) {
 	if !tt.HasText("交给") {
 		t.Fatalf("the new-task page has no 交给; texts: %v", tt.Texts())
 	}
-	if err := tt.Click("交给「Mason」"); err != nil {
-		t.Fatalf("no Mason to hand to: %v", err)
+	// 交给 holds every way the task goes: a bot among them, in the one
+	// menu the foot has, not a second row of chips under the box.
+	if err := tt.Click("运行时"); err != nil {
+		t.Fatalf("the foot has no 交给 chip: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
-	if !tt.HasText("描述一个任务，「Mason」会在「季度报告」里完成，越界前先问你。") {
+	if err := tt.Click("交给「Mason」"); err != nil {
+		t.Fatalf("no Mason to hand to: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
+	if !tt.HasText("描述一个任务，「Mason」会在「季度报告」里完成；要动文件夹外的东西会先问你。") {
 		t.Fatalf("the page does not say Mason takes it; texts: %v", tt.Texts())
 	}
 	// The runtime and permission chips are Index's; a bot's task runs as

@@ -5,12 +5,17 @@
 # 插件。假的：两个模型提供方、企业微信；云沙盒编排默认也是假的，云端任务一段记为没验。
 # ALCOVE_E2E_SANDBOX=1 时云端任务跑在真实沙盒里（Cloister 的编排服务，containerd，沙盒里是它的替身 runner）：
 # 云要 root，经 sudo 起（要免密 sudo、containerd 在 CONTAINERD_ADDRESS，默认 /run/containerd/containerd.sock）。
-# 再另起一朵带替身 Gitea 的云（CLOISTER_E2E_GITEA=1）跑 TestOrgCode：组织代码类 Issue（ADR 0011 C5、ADR 0013 S5）。
-# 写出 e2e/report/org-chain.md、e2e/report/org-code.md。ALCOVE_E2E_ORG_ONLY=code 时只跑后一段。
+# 再另起一朵带替身 Gitea、由 access 给成员开 Gitea 账号的云（CLOISTER_E2E_GITEA=1 CLOISTER_E2E_FORGE=1）跑 TestOrgCode：
+# 组织代码类 Issue（ADR 0011 C5、ADR 0013 S5）；再起一朵同样的云跑 TestOrgCodeMemberBot：组织策略打开开关后，
+# 成员自己的 bot 按仓库接组织代码 Issue（ADR 0012 第 8 节）。
+# 整链之前先跑 TestBotCancelEnded：组织工作区里停下的执行者再取消，一次成功（不用云，只用上面的 daily 包）。
+# 写出 e2e/report/bot-cancel-ended.md、e2e/report/org-chain.md、e2e/report/org-code.md、e2e/report/org-code-memberbot.md。
+# ALCOVE_E2E_ORG_ONLY=code 时只跑后两段，=memberbot 时只跑最后一段。
 #
 # 用法：e2e/org.sh        要 DATABASE_URL（一个能 CREATE DATABASE 的 Postgres）、go、node ≥ 22.18、pnpm
 #   DOVETAIL_DIR、CLOISTER_DIR、GATEHOUSE_DIR   三个仓库的检出，默认是本仓库旁边的 precinct-*；
 #                                              precinct-cloister 里要先装好依赖（npm ci）
+#   PSTACK_DIR   precinct-pstack 的检出（TestOrgCode 装上 pstack），默认是本仓库旁边的 precinct-pstack
 #   DOVETAIL_DAILY_TGZ、DOVETAIL_CLOISTER_TGZ   打好的两个插件包；不给就从 DOVETAIL_DIR 取包，缺包时构建
 #   CLOISTER_E2E_DAILY_TGZ   云端 dsh 版 daily 包，默认取同一版本的 dist/precinct-daily-dsh-<ver>.tgz
 #   ALCOVE_E2E_NODE、ALCOVE_E2E_INDEX_BIN、ALCOVE_RUNTIME_MODULES
@@ -56,6 +61,7 @@ repo() { (cd "${1:-$ROOT/../$2}" 2>/dev/null && pwd) || fail "no $2 checkout: se
 DOVETAIL=$(repo "${DOVETAIL_DIR:-}" "${DOVETAIL_SIBLING}" DOVETAIL_DIR)
 CLOISTER=$(repo "${CLOISTER_DIR:-}" precinct-cloister CLOISTER_DIR)
 GATEHOUSE=$(repo "${GATEHOUSE_DIR:-}" precinct-gatehouse GATEHOUSE_DIR)
+export ALCOVE_E2E_PSTACK_DIR=$(repo "${PSTACK_DIR:-}" precinct-pstack PSTACK_DIR)
 [ -d "$CLOISTER/node_modules" ] || fail "precinct-cloister has no node_modules: run npm ci there first"
 
 # 宿主版本：测试按 mygo.json 的版本起 Alcove。兄弟仓库同名分支里的插件可能已经要「这个分支合并后发的版本」
@@ -134,14 +140,24 @@ run_test() {
 }
 device_env
 
-if [ "${ALCOVE_E2E_ORG_ONLY:-}" != code ]; then
+ONLY=${ALCOVE_E2E_ORG_ONLY:-}
+if [ -z "$ONLY" ]; then
+  run_test TestBotCancelEnded
   start_cloud "$W/chain"
   printf '\n== 跑整链（网关 %s）\n' "$ALCOVE_E2E_GATEWAY_LISTEN"
   run_test TestOrgChain
   stop_cloud
 fi
 
-# 组织代码类 Issue（ADR 0011 C5、ADR 0013 S5）：另起一朵带替身 Gitea 的云。
-start_cloud "$W/code" CLOISTER_E2E_GITEA=1
-printf '\n== 跑组织代码类 Issue（网关 %s，Gitea %s）\n' "$ALCOVE_E2E_GATEWAY_LISTEN" "$CLOISTER_E2E_GITEA"
-run_test TestOrgCode
+# 组织代码类 Issue（ADR 0011 C5、ADR 0013 S5）：另起一朵带替身 Gitea 的云，成员的 Gitea 账号与令牌由 access 给。
+if [ "$ONLY" != memberbot ]; then
+  start_cloud "$W/code" CLOISTER_E2E_GITEA=1 CLOISTER_E2E_FORGE=1
+  printf '\n== 跑组织代码类 Issue（网关 %s，Gitea %s）\n' "$ALCOVE_E2E_GATEWAY_LISTEN" "$CLOISTER_E2E_GITEA"
+  run_test TestOrgCode
+  stop_cloud
+fi
+
+# 成员自己的 bot 接组织代码 Issue：一朵新云（同样由 access 给成员 Gitea 账号），组织策略从开关关着开始。
+start_cloud "$W/memberbot" CLOISTER_E2E_GITEA=1 CLOISTER_E2E_FORGE=1
+printf '\n== 跑成员自己的 bot 接组织代码 Issue（网关 %s，Gitea %s）\n' "$ALCOVE_E2E_GATEWAY_LISTEN" "$CLOISTER_E2E_GITEA"
+run_test TestOrgCodeMemberBot

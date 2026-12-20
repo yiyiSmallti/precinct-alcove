@@ -37,13 +37,25 @@ func editWS(t *testing.T, s *Shell, tt *ui.Tester, files map[string]string) (*ws
 	return v, dir
 }
 
+// openRailFiles brings the column's tree up: the strip's 文件 switch where
+// the column is on screen, else the title bar's switch, which opens the
+// column on its tree since it has nothing else in it.
+func openRailFiles(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	tt.Frame()
+	if err := tt.Click("文件"); err == nil {
+		return
+	}
+	if err := tt.Click("显示右栏"); err != nil {
+		t.Fatalf("no way into the column's files: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
+}
+
 // openTreeFile opens the 文件 tab and clicks path's name in the tree.
 func openTreeFile(t *testing.T, tt *ui.Tester, name string) {
 	t.Helper()
-	tt.Frame()
-	if err := tt.Click("文件"); err != nil {
-		t.Fatalf("no 文件 tab: %v; texts: %v", err, tt.Texts())
-	}
+	openRailFiles(t, tt)
 	for deadline := time.Now().Add(3 * time.Second); ; {
 		tt.Frame()
 		if err := tt.Click(name); err == nil {

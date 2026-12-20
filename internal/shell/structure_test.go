@@ -47,9 +47,10 @@ func countText(tt *ui.Tester, s string) int {
 	return n
 }
 
-// TestStructureTurnIsOneLine: five commands and a long reasoning in one turn
-// are one line that opens into each of them; the thinking is not on screen
-// until the line is open.
+// TestStructureTurnIsOneLine: five commands in one turn are one line that
+// opens into each of them, under the turn's line, which folds them all; the
+// reasoning the turn opened with is the reply's head row, not on screen
+// until that row is open.
 func TestStructureTurnIsOneLine(t *testing.T) {
 	s, tt := newShell(t)
 	tt.SetSize(1280, 860)
@@ -70,7 +71,9 @@ func TestStructureTurnIsOneLine(t *testing.T) {
 	r.status(s, "idle")
 	tt.Frame()
 
-	if !tt.HasText("运行了 5 条命令") {
+	// The turn completed: it stays open under its line until the next one
+	// starts, and in it the five commands are one line.
+	if !tt.HasText("共 5 步") || !tt.HasText("运行了 5 条命令") {
 		t.Fatalf("the turn is not one line; texts: %v", tt.Texts())
 	}
 	for _, gone := range append([]string{"第 1 步：先看报表"}, descs...) {
@@ -79,11 +82,19 @@ func TestStructureTurnIsOneLine(t *testing.T) {
 		}
 	}
 	clickLine(t, tt, "运行了 5 条命令")
+	clickLine(t, tt, "思考")
 	tt.Frame()
 	for _, want := range append([]string{"第 1 步：先看报表"}, descs...) {
 		if !tt.HasText(want) {
 			t.Errorf("the opened line does not show %q; texts: %v", want, tt.Texts())
 		}
+	}
+	// The turn's line folds the commands away, as it goes.
+	clickLine(t, tt, "共 5 步")
+	tt.Advance(foldTime)
+	tt.Frame()
+	if tt.HasText("运行了 5 条命令") {
+		t.Fatalf("the turn's line did not fold its work; texts: %v", tt.Texts())
 	}
 }
 
@@ -152,8 +163,8 @@ func TestStructureApprovalSitsAboveTheInput(t *testing.T) {
 	if n := countText(tt, "等你确认"); n != 0 {
 		t.Fatalf("等你确认 stays after the answer: %d; texts: %v", n, tt.Texts())
 	}
-	if !tt.HasText("你选了允许") {
-		t.Fatalf("the conversation keeps no line of the choice; texts: %v", tt.Texts())
+	if ds := answers(s, v.tasks["chat-appr"]); len(ds) != 1 || ds[0].choice != "允许" || !tt.HasText(ds[0].text) {
+		t.Fatalf("the conversation keeps no line of the choice: %+v; texts: %v", ds, tt.Texts())
 	}
 }
 
@@ -204,12 +215,14 @@ func TestStructureQueueSitsAboveTheInput(t *testing.T) {
 	}
 	// The whole foot: the thinking effort and the context usage are there,
 	// under the box, not only the executor and the permission.
-	effort, okEffort := tt.Find("默认")
+	effort, okEffort := tt.Find("思考 默认")
 	context, okContext := tt.Find("上下文")
 	if !okEffort || !okContext || effort.Y < box.Y || context.Y < box.Y {
 		t.Fatalf("the foot is missing the thinking effort or the context: effort %v, context %v; texts: %v", okEffort, okContext, tt.Texts())
 	}
-	if !tt.HasText("工作区内放行") {
+	// The permission chip: its tier's name only on a wide card, so found
+	// by the name a screen reader gives it.
+	if perm, ok := tt.Find("运行设置"); !ok || perm.Y < box.Y {
 		t.Fatalf("the foot has no permission; texts: %v", tt.Texts())
 	}
 	if err := tt.Click("deepseek-v4-pro"); err != nil {
@@ -266,6 +279,11 @@ func TestStructureQueueSitsAboveTheInput(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 	hold.Store(true)
+	// 插入 asks first that a message put in cannot be taken back.
+	if err := tt.Click("插入"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 	if err := tt.Click("插入"); err != nil {
 		t.Fatal(err)
 	}
@@ -313,18 +331,18 @@ func TestStructureQueueSitsAboveTheInput(t *testing.T) {
 	v2.tasks["chat-ro"].session.Context = limit2 / 2
 	s2.mu.Unlock()
 	tt2.Frame()
-	if !tt2.HasText("只读") {
+	if !tt2.HasText("需要更新旧版 Index 才能继续") {
 		t.Fatalf("the task is not read-only; texts: %v", tt2.Texts())
 	}
 	box2, okBox2 := tt2.Find("消息")
 	model2, okModel2 := tt2.Find("deepseek-v4-pro")
-	effort2, okEffort2 := tt2.Find("默认")
+	effort2, okEffort2 := tt2.Find("思考 默认")
 	context2, okContext2 := tt2.Find("上下文")
 	if !okBox2 || !okModel2 || !okEffort2 || !okContext2 ||
 		model2.Y < box2.Y || effort2.Y < box2.Y || context2.Y < box2.Y {
 		t.Fatalf("a read-only task's foot is missing the model, the effort or the context; texts: %v", tt2.Texts())
 	}
-	if !tt2.HasText("工作区内放行") {
+	if perm2, ok := tt2.Find("运行设置"); !ok || perm2.Y < box2.Y {
 		t.Fatalf("a read-only task's foot has no permission; texts: %v", tt2.Texts())
 	}
 }
@@ -368,9 +386,9 @@ func TestStructureRailSaysEachThingOnce(t *testing.T) {
 	r.status(s, "idle")
 	tt.Frame()
 
-	// The title bar's chip says how the pull request stands, and opens it.
-	if err := tt.Click("拉取请求"); err != nil {
-		t.Fatalf("the title bar has no pull-request chip: %v; texts: %v", err, tt.Texts())
+	// The floating card shows how the pull request stands.
+	if err := tt.Click("显示任务概览"); err != nil {
+		t.Fatalf("cannot open task overview: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
 	if !tt.HasText("2 项失败") {
@@ -380,16 +398,18 @@ func TestStructureRailSaysEachThingOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	for _, want := range []string{"ci / test", "lint", "在 Gitea 打开"} {
+	for _, want := range []string{"ci / test", "lint", "在浏览器里打开"} {
 		if !tt.HasText(want) {
 			t.Errorf("the opened pull request does not show %q; texts: %v", want, tt.Texts())
 		}
 	}
-	// 改动 is a tab of its own, with the way into the tree.
-	if err := tt.Click("改动"); err != nil {
-		t.Fatalf("the column has no 改动 tab: %v; texts: %v", err, tt.Texts())
+	if err := tt.Click("收起任务概览"); err != nil {
+		t.Fatal(err)
 	}
 	tt.Frame()
+	// 改动 is a tab of its own, with the way into the tree. The column is
+	// folded with nothing in it: its ＋ menu opens it.
+	railOpen(t, tt, "改动")
 	if !tt.HasText("浏览全部文件") {
 		t.Fatalf("the 改动 panel has no way into the tree; texts: %v", tt.Texts())
 	}
@@ -400,8 +420,8 @@ func TestStructureRailSaysEachThingOnce(t *testing.T) {
 	v2 := taskPage(t, s2, t.TempDir())
 	openPage(s2, v2, "chat-none")
 	tt2.Frame()
-	if err := tt2.Click("上下文"); err != nil {
-		t.Fatalf("the column has no 上下文 tab: %v; texts: %v", err, tt2.Texts())
+	if err := tt2.Click("显示任务概览"); err != nil {
+		t.Fatalf("cannot open task overview: %v; texts: %v", err, tt2.Texts())
 	}
 	tt2.Frame()
 	if tt2.HasText("拉取请求") {

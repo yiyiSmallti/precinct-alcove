@@ -122,7 +122,39 @@ func colourOf(id string) *Colour {
 
 // Draw paints the face size pixels square, on a pale ground of its colour
 // (the window crops it to a circle).
-func Draw(f Face, size int) *image.RGBA {
+func Draw(f Face, size int) *image.RGBA { return DrawPose(f, size, false, Rest) }
+
+// DrawDark is Draw for a dark window: the stone on a deep tint of its colour
+// rather than a pale one, so the picture is not a light disc on the page.
+func DrawDark(f Face, size int) *image.RGBA { return DrawPose(f, size, true, Rest) }
+
+// A Pose is how the face looks at a moment: how open its eyes are, where
+// they look, and what it feels. The window moves a stone through poses (a
+// blink, a glance, a bob) and keeps each it drew, so a Pose is a value that
+// keys a cache: keep its numbers to a few steps.
+type Pose struct {
+	// Open is how open the eyes are, 1 wide open to 0 shut: below 1 the
+	// upper lids come down over them.
+	Open float64
+	// LookX and LookY are where the pupils sit from the middle of the eyes,
+	// in units of the side; at rest they look a little up and right.
+	LookX, LookY float64
+	// Wide draws the eyes a little larger, as when it is listening.
+	Wide bool
+	// Lift raises the stone off its shadow, in units of the side.
+	Lift float64
+	// Worry draws brows raised in the middle, a little worried.
+	Worry bool
+	// Asleep shuts its eyes to curves and dims the stone into its ground.
+	Asleep bool
+}
+
+// Rest is the face at rest: eyes open, looking a little up and right.
+var Rest = Pose{Open: 1, LookX: .012, LookY: -.008}
+
+// DrawPose paints the face in a pose, size pixels square, on the ground
+// Draw (or, dark, DrawDark) paints it on.
+func DrawPose(f Face, size int, dark bool, ps Pose) *image.RGBA {
 	sh, co := shapeOf(f.Shape), colourOf(f.Colour)
 	if sh == nil {
 		sh = &Shapes[0]
@@ -132,25 +164,63 @@ func Draw(f Face, size int) *image.RGBA {
 	}
 	base := co.RGB
 	dst := image.NewRGBA(image.Rect(0, 0, size, size))
-	draw.Draw(dst, dst.Bounds(), image.NewUniform(mix(base, white, .84)), image.Point{}, draw.Src)
+	ground, under := mix(base, white, .84), mix(base, white, .66)
+	if dark {
+		ground, under = mix(base, deep, .78), mix(base, deep, .6)
+	}
+	draw.Draw(dst, dst.Bounds(), image.NewUniform(ground), image.Point{}, draw.Src)
 	s := float64(size)
+	lift := -ps.Lift
 	fill := func(c color.RGBA, dx, dy float64, build func(p *pen)) {
 		p := &pen{r: vector.NewRasterizer(size, size), s: s, dx: dx, dy: dy}
 		build(p)
 		p.r.Draw(dst, dst.Bounds(), image.NewUniform(c), image.Point{})
 	}
-	// The shadow it sits on, its underside, its face, a shine.
-	fill(mix(base, white, .66), 0, 0, func(p *pen) { p.ellipse(.5, .84, .31, .045) })
-	fill(mix(base, black, .28), 0, .035, sh.body)
-	fill(base, 0, 0, sh.body)
-	fill(mix(base, white, .42), 0, 0, sh.shine)
-	// The eyes: white, a dark pupil looking a little up and right, a glint.
+	// The shadow it sits on (smaller as it rises), its underside, its
+	// face, a shine.
+	fill(under, 0, 0, func(p *pen) { p.ellipse(.5, .84, .31-ps.Lift*1.5, .045-ps.Lift*.4) })
+	fill(mix(base, black, .28), 0, .035+lift, sh.body)
+	fill(base, 0, lift, sh.body)
+	fill(mix(base, white, .42), 0, lift, sh.shine)
+	// The eyes: white, a dark pupil, a glint; the lids come down over them
+	// as they close, and shut they are a line.
 	ink := mix(base, black, .78)
-	for _, x := range []float64{.415, .585} {
+	rx, ry := .062, .075
+	if ps.Wide {
+		rx, ry = .068, .083
+	}
+	for i, x := range []float64{.415, .585} {
 		y := sh.eyeY
-		fill(white, 0, 0, func(p *pen) { p.ellipse(x, y, .062, .075) })
-		fill(ink, 0, 0, func(p *pen) { p.ellipse(x+.012, y-.008, .036, .046) })
-		fill(white, 0, 0, func(p *pen) { p.ellipse(x+.024, y-.026, .012, .012) })
+		if ps.Worry {
+			// Brows lifted toward the middle.
+			in := float64(1 - 2*i) // toward the middle: + for the left eye
+			fill(ink, 0, lift, func(p *pen) {
+				p.stroke(x-in*.05, y-ry-.026, x+in*.032, y-ry-.05, .022)
+			})
+		}
+		switch {
+		case ps.Asleep:
+			fill(ink, 0, lift, func(p *pen) { p.arc(x, y-.012, .048, .03, 20, 160, .022) })
+			continue
+		case ps.Open < .15:
+			fill(ink, 0, lift, func(p *pen) { p.arc(x, y-.018, .058, .022, 15, 165, .02) })
+			continue
+		}
+		fill(white, 0, lift, func(p *pen) { p.ellipse(x, y, rx, ry) })
+		fill(ink, 0, lift, func(p *pen) { p.ellipse(x+ps.LookX, y+ps.LookY, .036, .046) })
+		fill(white, 0, lift, func(p *pen) { p.ellipse(x+ps.LookX+.012, y+ps.LookY-.018, .012, .012) })
+		if ps.Open < 1 {
+			// The lid, the stone's own colour, down to its edge, and the
+			// edge a line of ink across the eye.
+			edge := y - ry + 2*ry*(1-ps.Open)
+			fill(base, 0, lift, func(p *pen) { p.rect(x-rx-.01, y-ry-.012, x+rx+.01, edge) })
+			half := rx * math.Sqrt(max(0, 1-math.Pow((edge-y)/ry, 2)))
+			fill(mix(base, black, .5), 0, lift, func(p *pen) { p.stroke(x-half, edge, x+half, edge, .012) })
+		}
+	}
+	if ps.Asleep {
+		// Dimmed: half the way into its ground.
+		draw.Draw(dst, dst.Bounds(), image.NewUniform(color.NRGBA{ground.R, ground.G, ground.B, 0x80}), image.Point{}, draw.Over)
 	}
 	return dst
 }
@@ -158,6 +228,8 @@ func Draw(f Face, size int) *image.RGBA {
 var (
 	white = color.RGBA{0xff, 0xff, 0xff, 0xff}
 	black = color.RGBA{0x10, 0x12, 0x18, 0xff}
+	// deep is the dark window's paper the dark ground leans to.
+	deep = color.RGBA{0x16, 0x1b, 0x1f, 0xff}
 )
 
 // mix is a moved t of the way to b.
@@ -249,6 +321,22 @@ func (p *pen) arc(cx, cy, rx, ry, a0, a1, width float64) {
 		x, y := at(a, 0)
 		p.ellipse(x, y, h, h)
 	}
+}
+
+func (p *pen) rect(x0, y0, x1, y1 float64) { p.poly(x0, y0, x1, y0, x1, y1, x0, y1) }
+
+// stroke is a line width wide from one point to another, with round ends.
+func (p *pen) stroke(x0, y0, x1, y1, width float64) {
+	dx, dy := x1-x0, y1-y0
+	l := math.Hypot(dx, dy)
+	if l == 0 {
+		p.ellipse(x0, y0, width/2, width/2)
+		return
+	}
+	nx, ny := -dy/l*width/2, dx/l*width/2
+	p.poly(x0+nx, y0+ny, x1+nx, y1+ny, x1-nx, y1-ny, x0-nx, y0-ny)
+	p.ellipse(x0, y0, width/2, width/2)
+	p.ellipse(x1, y1, width/2, width/2)
 }
 
 func (p *pen) roundRect(x0, y0, x1, y1, r float64) {

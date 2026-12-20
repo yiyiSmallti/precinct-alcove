@@ -32,6 +32,7 @@ type pluginSession struct {
 	plugin, ws, id string
 	runtime        string
 	view           *events.Session
+	starting       int // prompt in flight before acknowledgement
 	waiting        bool
 	gen            int // prompts sent; a watcher waits again when it moved
 	queueSlots     []*queueSlot
@@ -40,6 +41,7 @@ type pluginSession struct {
 type runtimeGrant struct{ plugin, id string }
 
 type pluginSessions struct {
+	parents map[reviewKey]string // child -> parent, only while the child is live
 	handles map[runtimeGrant]*alrt.Process
 	mu      sync.Mutex
 	byID    map[string]*pluginSession // ws + "\x00" + session id
@@ -69,7 +71,7 @@ func (a *App) mayRun(plugin, wsID, session string) (granted bool, rtKind string,
 		}
 		return false, kind, nil
 	}
-	if g, ok := a.grantFor(plugin, session); ok && g.Workspace == wsID && (w.OwnerName() == workspace.Personal || a.orgCodeHand(plugin)) {
+	if g, ok := a.grantFor(plugin, session); ok && g.Workspace == wsID && (w.OwnerName() == workspace.Personal || a.orgIssueHand(plugin, wsID)) {
 		if meta, ok := a.Tasks.Get(wsID, session); ok {
 			return true, meta.RuntimeKind(), nil
 		}
@@ -78,20 +80,14 @@ func (a *App) mayRun(plugin, wsID, session string) (granted bool, rtKind string,
 	return false, "", fmt.Errorf("%w: workspace %s does not belong to %s", sidecar.ErrNotPermitted, wsID, plugin)
 }
 
-// orgCodeHand reports whether plugin is the hand of this device's coding
-// bot's organisation instance (ADR 0011 C5): its card's task runs in the
-// organisation's repository workspace.
-func (a *App) orgCodeHand(plugin string) bool {
-	home, bot, ok := splitHandPlugin(plugin)
-	return ok && bot == OrgCodeID && home == a.Identity.ID
-}
-
 // grantedOwner is the route a granted task of plugin runs on in wsID: none
 // (the person's) in their own workspaces; the owning organisation plugin's
-// for the coding bot's organisation instance, so its executors reach the
-// model only through the organisation's gateway.
+// for a hand working an organisation code Issue there (orgIssueHand: the
+// coding bot's organisation instance, or a member's own bot holding the
+// Issue's card), so its executors reach the model only through the
+// organisation's gateway.
 func (a *App) grantedOwner(plugin, wsID string) string {
-	if !a.orgCodeHand(plugin) {
+	if !a.orgIssueHand(plugin, wsID) {
 		return ""
 	}
 	if w, err := a.Workspaces.Find(wsID); err == nil && w.OwnerName() != workspace.Personal {
@@ -107,8 +103,8 @@ func (a *App) promptForPlugin(ctx context.Context, plugin, wsID, sessionID, text
 	return a.promptPluginSession(ctx, entry, nil)
 }
 
-func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *queueSlot) (string, error) {
-	defer func() { a.queueRelease(slot) }()
+func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *queueSlot) (message string, startErr error) {
+	defer func() { a.queueRelease(slot, startErr, "") }()
 	plugin, wsID, sessionID := entry.plugin, entry.ws, entry.session
 	// A task another device runs takes its follow-ups there (ADR 0019).
 	if msg, ok, err := a.dispatchedPrompt(ctx, plugin, wsID, sessionID, entry.prompt); ok {
@@ -126,14 +122,14 @@ func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *q
 		// queued (ADR 0011「在终端里接手」).
 		return "", err
 	}
-	layered := false
+	key, layered := a.queueKey(plugin, wsID, sessionID)
 	if slot == nil {
-		var key string
-		if key, layered = a.queueKey(plugin, wsID, sessionID); key != "" {
-			slot = a.queueAcquire(key, entry)
-			if slot == nil {
-				return queuedMsgID(), nil
-			}
+		slot, err = a.queueAcquire(key, entry, rtKind)
+		if err != nil {
+			return "", err
+		}
+		if slot == nil {
+			return queuedMsgID(), nil
 		}
 	}
 	var p *alrt.Process
@@ -148,12 +144,17 @@ func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *q
 		p, err = a.OpenSessionRuntime(ctx, wsID, sessionID, rtKind)
 	}
 	if err != nil {
+		a.runtimeFailed(slot)
 		return "", err
 	}
 	if layered && a.LayerStatus(wsID, sessionID).Fallback != "" {
 		// The layer did not open: the session shares the folder, so it
 		// waits its turn there as before layers.
-		if slot = a.queueAcquire(nongitKey(wsID), entry); slot == nil {
+		slot, err = a.queueFallback(slot)
+		if err != nil {
+			return "", err
+		}
+		if slot == nil {
 			return queuedMsgID(), nil
 		}
 	}
@@ -171,15 +172,29 @@ func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *q
 		a.sessions.byID[wsID+"\x00"+sessionID] = s
 	}
 	a.sessions.mu.Unlock()
+	a.hostedStarted(wsID, sessionID, p)
 	if fresh {
 		// A session persisted by an earlier runtime continues; a new one is
 		// created by the prompt.
 		p.Resume(ctx, sessionID)
 	}
+	// Asked as it goes out, so that a queued prompt is asked about once.
+	prompt, err := a.hookPrompt(ctx, wsID, sessionID, alrt.NormalizeKind(p.Spec.Kind), "orchestration", entry.prompt)
+	if err != nil {
+		return "", err
+	}
 	// Only the acceptance is waited for, and not forever: callers may
 	// hold a card's or a task's lock meanwhile.
 	pctx, cancel := context.WithTimeout(ctx, a.promptAckWait())
-	msg, err := a.promptTask(pctx, p, wsID, sessionID, entry.prompt)
+	a.sessions.mu.Lock()
+	s.starting++
+	a.sessions.mu.Unlock()
+	defer func() { a.sessions.mu.Lock(); s.starting--; a.sessions.mu.Unlock() }()
+	if err := a.queueSend(slot); err != nil {
+		cancel()
+		return "", err
+	}
+	msg, err := a.promptTaskFrom(pctx, p, wsID, sessionID, prompt, plugin)
 	timedOut := err != nil && errors.Is(pctx.Err(), context.DeadlineExceeded)
 	cancel()
 	if timedOut {
@@ -219,12 +234,17 @@ func (a *App) livePluginRuntime(p *alrt.Process) bool {
 		return false
 	default:
 	}
-	return a.Runtimes.Get(alrt.Key{Profile: p.Spec.Profile, Cwd: p.Spec.Cwd, Kind: p.Spec.Kind, Permission: p.Spec.Permission}) == p
+	return a.Runtimes.Get(p.Spec.Key()) == p
 }
 
 func (a *App) forgetPluginRuntime(id string) {
 	a.sessions.mu.Lock()
 	defer a.sessions.mu.Unlock()
+	for child := range a.sessions.parents {
+		if child.runtime == id {
+			delete(a.sessions.parents, child)
+		}
+	}
 	for g := range a.sessions.handles {
 		if g.id == id {
 			delete(a.sessions.handles, g)
@@ -323,6 +343,9 @@ func (a *App) watchSession(p *alrt.Process, s *pluginSession) {
 		s.queueSlots = nil
 		text, failed := lastAnswer(s.view)
 		a.sessions.mu.Unlock()
+		if why := a.timedOut(slots); why != "" {
+			failed, err = why, nil
+		}
 		ev := map[string]any{"sessionId": s.id, "text": text}
 		if s.ws == "" {
 			ev["runtimeId"] = s.runtime
@@ -334,6 +357,9 @@ func (a *App) watchSession(p *alrt.Process, s *pluginSession) {
 			ev["error"] = "the session did not finish: " + err.Error()
 		case failed != "":
 			ev["error"] = failed
+			if strings.HasPrefix(failed, events.StoppedByUser) {
+				ev["stopped"] = true
+			}
 		}
 		if s.ws == "" {
 			a.Sidecars.NotifyGranted(s.plugin, "background", "onSessionIdle", ev)
@@ -341,7 +367,7 @@ func (a *App) watchSession(p *alrt.Process, s *pluginSession) {
 			a.notifySessionIdle(s.plugin, ev)
 		}
 		for _, slot := range slots {
-			a.queueRelease(slot)
+			a.queueRelease(slot, err, failed)
 		}
 		return
 	}
@@ -390,13 +416,17 @@ func lastAnswer(v *events.Session) (text, failed string) {
 }
 
 // cancelForPlugin cancels the plugin session's running turn (and drops what
-// is queued). A session that is not running is fine.
+// is queued). A session that is not running is fine, also once the plugin
+// may no longer run it: refusing would have it ask again for ever.
 func (a *App) cancelForPlugin(ctx context.Context, plugin, wsID, sessionID string) (bool, error) {
 	// A task another device runs is stopped there (ADR 0019).
 	if cancelled, ok, err := a.dispatchedCancel(ctx, plugin, wsID, sessionID); ok {
 		return cancelled, err
 	}
 	if _, _, err := a.mayRun(plugin, wsID, sessionID); err != nil {
+		if taskOf(plugin, sessionID) && !a.taskRunning(sessionID) && !a.TaskQueued(wsID, sessionID) {
+			return false, nil
+		}
 		return false, err
 	}
 	removed := a.queueCancel(queueSession{plugin: plugin, ws: wsID, session: sessionID})

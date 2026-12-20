@@ -14,9 +14,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	goruntime "runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -51,8 +53,10 @@ func NormalizeKind(kind string) string {
 
 // LaunchSpec says what to start.
 type LaunchSpec struct {
+	Workspace       string // desktop task owner, empty for local-only launches
 	RouteGeneration string // optional plugin route generation for runtime.ensure
 	Kind            string // "" defaults to Index; other kinds are plugin providers
+	Plugin          string // what registered Kind, "" for the built-in runtime
 	Profile         string
 	Node            string // host-owned Node executable
 	DataDir         string // host-owned Alcove data directory
@@ -69,7 +73,10 @@ type LaunchSpec struct {
 	// Cwd keeps it grouped under the workspace.
 	Dir string
 	// Worktree is the task worktree name; "" is the workspace itself.
-	Worktree string
+	Worktree  string
+	BotMemory BotMemoryPolicy
+	// Session gives one task a process of its own (Key.Session).
+	Session string
 	// Env holds KEY=VALUE pairs injected into this process only: API keys
 	// resolved from the keychain, bridge endpoint and token, and whatever
 	// launch hooks add. Never written to disk.
@@ -83,6 +90,9 @@ type LaunchSpec struct {
 	ClearProxyEnv bool
 	// Provider and Model select the SDK route at initialize.
 	Provider, Model string
+	// Pick names the model when the tasks chose it themselves rather than
+	// follow the settings; "" follows them.
+	Pick string
 	// ReasoningEffort is optional.
 	ReasoningEffort string
 	// Owner records whose route this launch uses (the workspace owner, or
@@ -101,20 +111,27 @@ type LaunchSpec struct {
 	// Credential records the credential the route came from; Launch ignores
 	// it, callers compare it: two custom endpoints can share route and model.
 	Credential string
+	// ChatGPTCredential is set by the host for a personal Index main or tool model.
+	ChatGPTCredential string
+	// ZCodeCredential is set by the host for a personal Index ZCode 4.0 PAT main or tool model.
+	ZCodeCredential string
 	// Tuning records the settings the launch was made with besides the
 	// route (reasoning effort, compaction, SOUL hash); Launch ignores it,
 	// callers compare it to restart a runtime the user retuned.
 	Tuning string
+	// Redact masks secrets in logs read back from this launch (stderr and
+	// launch errors). Nil means only proxy addresses are masked.
+	Redact func(string) string `json:"-"`
 	// Bridge, when set, lets the alcove-bridge bundle in this process connect
 	// back for approvals and questions.
-	Bridge       *Bridge
+	Bridge       *Bridge `json:"-"`
 	ReadyTimeout time.Duration
 	IdleTimeout  time.Duration // <0 disables idle exit
 	// OnCleanup runs after the process exits (e.g. removing temporary soul file).
-	OnCleanup func()
+	OnCleanup func() `json:"-"`
 	// OnStarted gets the process's pid as soon as it started, before it
 	// answered initialize.
-	OnStarted func(pid int)
+	OnStarted func(pid int) `json:"-"`
 }
 
 // Event is one notification from the runtime.
@@ -125,18 +142,22 @@ type Event struct {
 
 // Process is a running runtime.
 type Process struct {
-	Spec LaunchSpec
+	remote *taskClient
+	Spec   LaunchSpec
 	// ID names this launch (bridge token target, audit records).
 	ID string
 	// Started is when the runtime became ready.
 	Started time.Time
 
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	stdout io.ReadCloser
-	conn   *jsonrpc.Conn
-	stderr *tailBuffer
-	events chan Event
+	cmd      *exec.Cmd
+	stdin    io.WriteCloser
+	stdout   io.ReadCloser
+	conn     *jsonrpc.Conn
+	stderr   *tailBuffer
+	events   chan Event
+	killed   chan struct{} // releases a reader waiting to deliver a durable event
+	killOnce sync.Once
+	treeOnce sync.Once
 
 	mu     sync.Mutex
 	pinned bool
@@ -145,11 +166,13 @@ type Process struct {
 	held      bool
 	prompting int             // session/prompt requests awaiting acknowledgement
 	busy      map[string]bool // sessions currently running
+	worked    map[string]bool // sessions that ran a turn in this process
 	inflight  int             // requests Alcove is waiting on (prompts included)
 	idle      *time.Timer
 	idleGen   int       // bumps whenever the idle timer is reset or dropped
 	idleExit  time.Time // when the idle timer fires
 	stopping  bool
+	detached  map[int]string // descendants outside the process group, pid to start time
 	exited    chan struct{}
 	exitErr   error
 
@@ -163,6 +186,25 @@ type Process struct {
 
 // ErrNotReady wraps a launch that did not answer initialize in time.
 var ErrNotReady = errors.New("runtime did not become ready")
+
+// NotReady says why a launch is ErrNotReady. ExitCode is the runtime's own
+// exit status, or -1 when it was still running and was ended; Stderr is the
+// last of what it wrote.
+type NotReady struct {
+	Cause    string
+	ExitCode int
+	Stderr   string
+}
+
+func (e *NotReady) Error() string {
+	s := e.Hint() + " · " + ErrNotReady.Error() + ": " + e.Cause
+	if e.ExitCode >= 0 {
+		s += fmt.Sprintf("; exit status %d", e.ExitCode)
+	}
+	return s + "; stderr: " + e.Stderr
+}
+
+func (e *NotReady) Unwrap() error { return ErrNotReady }
 
 // Launch starts the runtime process for spec and waits until it is ready.
 func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
@@ -179,7 +221,13 @@ func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
 		}
 		return nil, errors.New("runtime command is required")
 	}
-	cmd := exec.Command(spec.Command, spec.Args...)
+	cmd, err := runtimeCommand(spec)
+	if err != nil {
+		if spec.OnCleanup != nil {
+			spec.OnCleanup()
+		}
+		return nil, err
+	}
 	cmd.Dir = spec.Dir
 	if cmd.Dir == "" {
 		cmd.Dir = spec.Cwd
@@ -190,8 +238,14 @@ func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
 	cmd.WaitDelay = 2 * time.Second
 	id := randomID()
 	cmd.Env = launchEnv(spec)
+	started := false
 	if spec.Bridge != nil {
 		cmd.Env = append(cmd.Env, spec.Bridge.launchEnv(id)...)
+		defer func() {
+			if !started {
+				spec.Bridge.srv.Revoke(id)
+			}
+		}()
 	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -200,28 +254,38 @@ func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
 		}
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
+	// Own the read end independently of Wait. A child can inherit stdout
+	// after its parent crashes; waiting for EOF before Wait would then
+	// deadlock the watcher and prevent the group from being reaped.
+	stdout, writer, err := os.Pipe()
 	if err != nil {
+		stdin.Close()
 		if spec.OnCleanup != nil {
 			spec.OnCleanup()
 		}
 		return nil, err
 	}
+	cmd.Stdout = writer
 	p := &Process{
 		Spec: spec, ID: id, cmd: cmd, stdin: stdin, stdout: stdout,
 		stderr: &tailBuffer{max: 16 << 10},
 		events: make(chan Event, 1024),
+		killed: make(chan struct{}),
 		busy:   map[string]bool{},
 		exited: make(chan struct{}),
 	}
 	cmd.Stderr = p.stderr
-	if err := cmd.Start(); err != nil {
+	if err := proctree.StartContained(cmd); err != nil {
+		writer.Close()
+		stdout.Close()
+		stdin.Close()
 		if spec.OnCleanup != nil {
 			spec.OnCleanup()
 		}
-		return nil, fmt.Errorf("start %s: %w", spec.Kind, err)
+		return nil, launchFailure(cmd.Dir, err)
 	}
-	proctree.Contain(cmd)
+	started = true
+	writer.Close()
 	if spec.OnStarted != nil {
 		spec.OnStarted(cmd.Process.Pid)
 	}
@@ -242,12 +306,20 @@ func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
 		}
 	}()
 	go func() {
-		// Wait must follow the last read from stdout; Serve returns at EOF.
-		<-p.conn.Done()
 		p.exitErr = cmd.Wait()
 		// End what the runtime left running (tool subprocesses), and on Windows
 		// release its job object.
-		proctree.KillTree(cmd)
+		p.endTree()
+		p.endDetached()
+		// Drain final records before OnExit. Bound the wait even when an
+		// escaped child inherited the pipe or the consumer stopped reading.
+		select {
+		case <-p.conn.Done():
+		case <-time.After(DefaultStopGrace):
+			p.kill()
+			<-p.conn.Done()
+		}
+		stdout.Close()
 		p.mu.Lock()
 		if p.idle != nil {
 			p.idle.Stop()
@@ -279,7 +351,11 @@ func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
 	if err := p.conn.Call(rctx, "initialize", params, &res); err != nil {
 		p.kill()
 		<-p.exited
-		return nil, fmt.Errorf("%w: %v; stderr: %s", ErrNotReady, netproxy.Redact(err.Error()), p.Stderr(10))
+		cause := netproxy.Redact(err.Error())
+		if spec.Redact != nil {
+			cause = spec.Redact(cause)
+		}
+		return nil, &NotReady{Cause: cause, ExitCode: cmd.ProcessState.ExitCode(), Stderr: p.Stderr(10)}
 	}
 	p.Started = time.Now()
 	p.touch()
@@ -322,7 +398,7 @@ func launchEnv(spec LaunchSpec) []string {
 	}
 	for _, kv := range base {
 		key, _, _ := strings.Cut(kv, "=")
-		if !roots(key) {
+		if !roots(key) && !botMemoryEnv(key) {
 			add(kv)
 		}
 	}
@@ -331,7 +407,7 @@ func launchEnv(spec LaunchSpec) []string {
 		// The package roots a native executor may read are the host's
 		// alone; so is every root of a native one (a provider's own value
 		// must not reach it).
-		if strings.EqualFold(key, "ALCOVE_PLUGIN_PACKAGES") || strings.EqualFold(key, "ALCOVE_PLUGIN_READ_DIRS") || (spec.Mode == "native" && roots(key)) {
+		if botMemoryEnv(key) || strings.EqualFold(key, "ALCOVE_PLUGIN_PACKAGES") || strings.EqualFold(key, "ALCOVE_PLUGIN_READ_DIRS") || (spec.Mode == "native" && roots(key)) {
 			continue
 		}
 		add(kv)
@@ -341,8 +417,16 @@ func launchEnv(spec LaunchSpec) []string {
 		// A native executor gets the enabled plugins' skill folders and their
 		// packages to read (Charter ADR 0011 决定 7), never the package list
 		// a managed runtime loads plugins from.
-		if spec.Mode != "native" || !strings.EqualFold(key, "ALCOVE_PLUGIN_PACKAGES") {
+		if !botMemoryEnv(key) && (spec.Mode != "native" || !strings.EqualFold(key, "ALCOVE_PLUGIN_PACKAGES")) {
 			add(kv)
+		}
+	}
+	if spec.BotMemory.Enabled() {
+		for _, kv := range spec.BotMemory.env() {
+			add(kv)
+		}
+		if spec.Kind != KindIndex && (goruntime.GOOS == "darwin" || goruntime.GOOS == "linux") {
+			add(memoryOSEnv + "=1")
 		}
 	}
 	for _, kv := range []string{
@@ -366,7 +450,13 @@ func (p *Process) Exited() <-chan struct{} { return p.exited }
 func (p *Process) ExitErr() error { return p.exitErr }
 
 // Stderr returns the last lines the runtime wrote to stderr.
-func (p *Process) Stderr(lines int) string { return netproxy.Redact(p.stderr.Tail(lines)) }
+func (p *Process) Stderr(lines int) string {
+	out := netproxy.Redact(p.stderr.Tail(lines))
+	if p.Spec.Redact != nil {
+		return p.Spec.Redact(out)
+	}
+	return out
+}
 
 // Busy reports whether a session of the process is running.
 func (p *Process) Busy() bool {
@@ -388,6 +478,14 @@ func (p *Process) Running() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// Worked lists the sessions that ran a turn in this process, running or
+// not: the ones it holds open.
+func (p *Process) Worked() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Sorted(maps.Keys(p.worked))
 }
 
 // IdleExit is when the process exits unless something happens first;
@@ -469,7 +567,7 @@ func (p *Process) PromptWith(ctx context.Context, sessionID string, blocks []any
 		PromptOptions
 	}{sessionID, blocks, opts}
 	var res PromptResult
-	err := p.conn.Call(ctx, "session/prompt", params, &res)
+	err := p.link().Call(ctx, "session/prompt", params, &res)
 	p.mu.Lock()
 	p.prompting--
 	p.inflight--
@@ -582,9 +680,14 @@ func (p *Process) shutdown(grace time.Duration) error {
 		return nil
 	default:
 	}
+	p.captureDetached()
 	ctx, cancel := context.WithTimeout(context.Background(), grace)
 	defer cancel()
-	_ = p.conn.Call(ctx, "shutdown", nil, nil)
+	method := "shutdown"
+	if p.remote != nil {
+		method = "task.stop"
+	}
+	_ = p.link().Call(ctx, method, nil, nil)
 	select {
 	case <-p.exited:
 		return nil
@@ -604,14 +707,25 @@ func (p *Process) Stop(grace time.Duration) error {
 	return p.shutdown(grace)
 }
 
+func (p *Process) endTree() {
+	p.treeOnce.Do(func() { proctree.EndContained(p.cmd) })
+}
+
 // kill ends the runtime and its descendants, and closes our pipe ends so the
 // reader stops even if a descendant that escaped the tree still holds them.
 func (p *Process) kill() {
-	if p.cmd.Process != nil {
-		proctree.KillTree(p.cmd)
-	}
-	p.stdin.Close()
-	p.stdout.Close()
+	p.killOnce.Do(func() {
+		close(p.killed)
+		if p.remote != nil {
+			p.remote.kill()
+			return
+		}
+		if p.cmd.Process != nil {
+			p.endTree()
+		}
+		p.stdin.Close()
+		p.stdout.Close()
+	})
 }
 
 // call is a request Alcove waits on; while it is out the process does not
@@ -621,7 +735,7 @@ func (p *Process) call(ctx context.Context, method string, params, out any) erro
 	p.inflight++
 	p.touchLocked()
 	p.mu.Unlock()
-	err := p.conn.Call(ctx, method, params, out)
+	err := p.link().Call(ctx, method, params, out)
 	p.mu.Lock()
 	p.inflight--
 	p.touchLocked()
@@ -634,7 +748,7 @@ func (p *Process) call(ctx context.Context, method string, params, out any) erro
 // activity, so p serves the caller for at least an idle period.
 func (p *Process) reuse() bool {
 	select {
-	case <-p.conn.Done():
+	case <-p.link().Done():
 		return false
 	default:
 	}
@@ -650,7 +764,7 @@ func (p *Process) reuse() bool {
 // alive reports whether p is neither stopping nor cut off.
 func (p *Process) alive() bool {
 	select {
-	case <-p.conn.Done():
+	case <-p.link().Done():
 		return false
 	default:
 	}
@@ -679,6 +793,20 @@ func (p *Process) touchLocked() {
 	p.idle = time.AfterFunc(p.Spec.IdleTimeout, func() { p.idleStop(gen) })
 }
 
+// SetIdleTimeout changes how long p may sit idle (0 the default, below 0
+// forever), counted anew from now if the limit is another one.
+func (p *Process) SetIdleTimeout(d time.Duration) {
+	if d == 0 {
+		d = DefaultIdleTimeout
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.Spec.IdleTimeout != d {
+		p.Spec.IdleTimeout = d
+		p.touchLocked()
+	}
+}
+
 // idleStop is the idle timer firing: it stops p only if nothing reset or
 // dropped the timer since (Stop on a timer that already fired cannot hold
 // it back), deciding under p.mu as reuse does.
@@ -700,31 +828,53 @@ func (p *Process) Request(ctx context.Context, method string, params json.RawMes
 	return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "alcove answers no runtime requests: " + method}
 }
 
+// preview reports only deltas replaced by a final message.
+// Unknown notifications, and in particular turn/end, must survive a burst.
+func preview(method string, params json.RawMessage) bool {
+	if method != "session.event" {
+		return false
+	}
+	var env struct {
+		Event struct{ Type string }
+	}
+	return json.Unmarshal(params, &env) == nil && env.Event.Type == "assistant/live-chunk"
+}
+
 // Notify implements jsonrpc.Handler.
 func (p *Process) Notify(method string, params json.RawMessage) {
-	if method == "session.status" {
-		var st struct {
-			SessionID string `json:"sessionId"`
-			Status    string `json:"status"`
-		}
-		if json.Unmarshal(params, &st) == nil {
-			p.mu.Lock()
-			key := st.SessionID
-			if st.Status == "running" {
-				p.busy[key] = true
-			} else {
-				delete(p.busy, key)
-			}
-			p.mu.Unlock()
-		}
+	var st struct {
+		SessionID string `json:"sessionId"`
+		Status    string `json:"status"`
 	}
-	p.touch()
+	if method == "session.status" && json.Unmarshal(params, &st) == nil {
+		// Invalidate the previous idle timer under the same lock as the
+		// transition to running. Its callback may already be waiting.
+		p.mu.Lock()
+		if st.Status == "running" {
+			p.busy[st.SessionID] = true
+			if p.worked == nil {
+				p.worked = map[string]bool{}
+			}
+			p.worked[st.SessionID] = true
+		} else {
+			delete(p.busy, st.SessionID)
+		}
+		p.touchLocked()
+		p.mu.Unlock()
+	} else {
+		p.touch()
+	}
+	// Reserve room for the turn's final events even when the consumer is
+	// behind by thousands of tokens. If durable events alone fill the
+	// buffer, apply backpressure in wire order. Forced shutdown must still
+	// unblock Serve (which closes conn.Done before the process is reaped).
+	if len(p.events) >= cap(p.events)-min(64, cap(p.events)/2) && preview(method, params) {
+		return
+	}
 	select {
 	case p.events <- Event{Method: method, Params: params}:
 		p.queued.Add(1)
-	default:
-		// A UI that stops reading must not stall the runtime; the session
-		// log on disk stays complete.
+	case <-p.killed:
 	}
 }
 
@@ -796,6 +946,9 @@ func (t *tailBuffer) Tail(lines int) string {
 
 // Pid is the runtime process's id, 0 before it started.
 func (p *Process) Pid() int {
+	if p.remote != nil {
+		return p.remote.pid
+	}
 	if p.cmd == nil || p.cmd.Process == nil {
 		return 0
 	}

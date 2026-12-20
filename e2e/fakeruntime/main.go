@@ -7,6 +7,8 @@
 // "prompt <session> <unix-nano>" in FAKE_RUNTIME_LOG, and the session is
 // busy for FAKE_RUNTIME_BUSY_MS; session/wait answers when it goes idle.
 // FAKE_RUNTIME_STATUS reports session.status running and idle as dsh does.
+// FAKE_RUNTIME_BRIDGE connects to Alcove's bridge as the executors' bundle
+// does, which is how a session.cancel gets here.
 // FAKE_RUNTIME_PROMPT_HANG makes session/prompt never answer (an executor
 // that stopped responding).
 // With FAKE_RUNTIME_WRITE set, each prompt also writes out-<session>.txt
@@ -21,7 +23,9 @@
 // session/release lets it go; both are noted in FAKE_RUNTIME_LOG. A
 // prompt to a session with an agent session runs FAKE_RUNTIME_AGENT
 // -p --resume <agent session> <text> in the working directory, as the
-// claude-code adapter runs claude.
+// claude-code adapter runs claude. With FAKE_RUNTIME_FORK set it answers
+// session/fork too, noting "fork <old> <new> <keep> <drop>"; without, the
+// method is not found, as for an executor that cannot fork.
 package main
 
 import (
@@ -36,8 +40,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/hostipc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/netproxy"
+	"github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
 type handler struct {
@@ -153,7 +159,7 @@ func (h *handler) Request(_ context.Context, method string, params json.RawMessa
 			h.mu.Unlock()
 			h.conn.Notify(context.Background(), "session.event", map[string]any{"sessionId": req.SessionID, "event": map[string]any{
 				"type": "assistant/message", "seq": turn,
-				"data": map[string]any{"turn": turn, "step": 0, "message": map[string]any{"role": "assistant", "content": []map[string]string{{"type": "text", "text": reply}}}},
+				"data": map[string]any{"turn": turn, "step": 0, "usage": map[string]int{"outputTokens": envInt("FAKE_RUNTIME_TOKENS")}, "message": map[string]any{"role": "assistant", "content": []map[string]string{{"type": "text", "text": reply}}}},
 			}})
 		}
 		if os.Getenv("FAKE_RUNTIME_STATUS") != "" {
@@ -199,6 +205,28 @@ func (h *handler) Request(_ context.Context, method string, params json.RawMessa
 			return map[string]any{"sessionId": req.SessionID}, nil
 		}
 		return map[string]any{"sessionId": req.SessionID, "agentSessionId": got}, nil
+	case "session/fork":
+		// Only with FAKE_RUNTIME_FORK: an executor whose agent can fork a
+		// session at a turn (Claude's forkSession, Codex's thread/fork).
+		if os.Getenv("FAKE_RUNTIME_FORK") == "" {
+			break
+		}
+		var req struct {
+			SessionID    string `json:"sessionId"`
+			NewSessionID string `json:"newSessionId"`
+			KeepTurns    int    `json:"keepTurns"`
+			DropTurns    int    `json:"dropTurns"`
+		}
+		json.Unmarshal(params, &req)
+		agent := "agent-" + req.NewSessionID
+		h.mu.Lock()
+		if h.agent == nil {
+			h.agent = map[string]string{}
+		}
+		h.agent[req.NewSessionID] = agent
+		h.mu.Unlock()
+		h.log(fmt.Sprintf("fork %s %s %d %d", req.SessionID, req.NewSessionID, req.KeepTurns, req.DropTurns))
+		return map[string]any{"sessionId": req.NewSessionID, "agentSessionId": agent}, nil
 	case "session/release":
 		var req struct {
 			SessionID string `json:"sessionId"`
@@ -209,16 +237,20 @@ func (h *handler) Request(_ context.Context, method string, params json.RawMessa
 		h.mu.Unlock()
 		h.log(fmt.Sprintf("release %s %s %d", req.SessionID, got, time.Now().UnixNano()))
 		return map[string]any{}, nil
-	case "session/cancel":
+	case "session/cancel", "session.cancel": // the second over the bridge
 		// A cancelled turn ends now, as a real runtime's does.
 		var req struct {
 			SessionID string `json:"sessionId"`
 		}
 		json.Unmarshal(params, &req)
 		h.mu.Lock()
+		was := time.Now().Before(h.busy[req.SessionID])
 		delete(h.busy, req.SessionID)
 		h.mu.Unlock()
-		return map[string]any{}, nil
+		if os.Getenv("FAKE_RUNTIME_STATUS") != "" {
+			h.conn.Notify(context.Background(), "session.status", map[string]string{"sessionId": req.SessionID, "status": "idle"})
+		}
+		return map[string]any{"cancelled": was}, nil
 	case "session/working-directory/set":
 		var req struct {
 			Path string `json:"path"`
@@ -232,7 +264,23 @@ func (h *handler) Request(_ context.Context, method string, params json.RawMessa
 	return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: method}
 }
 
+func envInt(name string) int {
+	n, _ := strconv.Atoi(os.Getenv(name))
+	return n
+}
+
 func (*handler) Notify(string, json.RawMessage) {}
+
+// attach connects to the bridge Alcove gave this process.
+func (h *handler) attach(ctx context.Context) error {
+	nc, err := hostipc.Dial(ctx, os.Getenv("ALCOVE_BRIDGE_HOST"))
+	if err != nil {
+		return err
+	}
+	bridge := jsonrpc.New(nc, nc, h)
+	go bridge.Serve(ctx)
+	return bridge.Call(ctx, "host.hello", hostipc.Hello{Protocol: runtime.BridgeProtocol + "/1", Token: os.Getenv("ALCOVE_BRIDGE_HOST_TOKEN"), PID: os.Getpid()}, nil)
+}
 
 // scriptedReply is the answer FAKE_RUNTIME_REPLIES (a JSON array of
 // [substring, reply] pairs) gives a prompt: the first pair whose substring
@@ -273,6 +321,12 @@ func main() {
 	h := &handler{}
 	conn := jsonrpc.New(os.Stdin, os.Stdout, h)
 	h.conn = conn
+	if os.Getenv("FAKE_RUNTIME_BRIDGE") != "" {
+		if err := h.attach(context.Background()); err != nil {
+			fmt.Fprintln(os.Stderr, "bridge:", err)
+			os.Exit(1)
+		}
+	}
 	if err := conn.Serve(context.Background()); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

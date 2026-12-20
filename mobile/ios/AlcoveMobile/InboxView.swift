@@ -4,26 +4,26 @@ import SwiftUI
 /// 待办: what waits on you, what runs, and what ended, across the desktop.
 struct InboxTab: View {
     enum Filter: Hashable, CaseIterable {
-        case waiting, running, ended
+        case waiting, running, ended, alerts
         var title: String {
             switch self {
             case .waiting: "待处理"
             case .running: "进行中"
             case .ended: "已结束"
+            case .alerts: "通知"
             }
         }
     }
 
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
-    @State private var filter: Filter = .waiting
 
     var body: some View {
         @Bindable var nav = nav
         NavigationStack(path: $nav.inbox) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    Picker("显示", selection: $filter) {
+                    Picker("显示", selection: $nav.inboxFilter) {
                         ForEach(Filter.allCases, id: \.self) { f in
                             Text(label(f)).tag(f)
                         }
@@ -31,15 +31,26 @@ struct InboxTab: View {
                     .pickerStyle(.segmented)
                     .padding(.top, 4)
                     .accessibilityIdentifier("inbox-filter")
-                    switch filter {
+                    switch nav.inboxFilter {
                     case .waiting: waiting
                     case .running: running
                     case .ended: ended
+                    case .alerts:
+                        let alerts = model.snapshot?.taskAlerts ?? []
+                        if alerts.isEmpty { Text("还没有通知").foregroundStyle(.secondary).padding(.vertical) }
+                        ForEach(alerts) { item in
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(item.message)
+                                Text(Date(timeIntervalSince1970: Double(item.at) / 1000), format: .dateTime.month().day().hour().minute())
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }.padding(.vertical, 12)
+                            Divider()
+                        }
                     }
                 }
                 .padding(.horizontal, 18)
                 .padding(.bottom, 24)
-                .animation(.snappy(duration: 0.22), value: filter)
+                .animation(.snappy(duration: 0.22), value: nav.inboxFilter)
             }
             .background(Pc.paper.ignoresSafeArea())
             .navigationTitle("待办")
@@ -54,7 +65,7 @@ struct InboxTab: View {
         switch f {
         case .waiting: n = model.waitingCount
         case .running: n = model.runningConversations.count + activePanel.count
-        case .ended: n = 0
+        case .ended, .alerts: n = 0
         }
         return n > 0 ? "\(f.title) \(n)" : f.title
     }

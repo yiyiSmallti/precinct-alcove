@@ -8,7 +8,7 @@ import (
 )
 
 // Index's moods: how the task is going (ready for one, at work, waiting on
-// the user, done, or stuck), the word for each and what is going on now.
+// the user, done, or stuck) and what is going on now.
 // The foot of a conversation shows them beside her ring.
 type mood string
 
@@ -19,20 +19,6 @@ const (
 	moodDone    mood = "done"
 	moodOops    mood = "oops"
 )
-
-// moodNames are the words for each mood, after Index's name.
-var moodNames = map[mood]string{
-	moodIdle: "待命", moodWorking: "工作中", moodAsking: "等你确认", moodDone: "完成了", moodOops: "出错了",
-}
-
-// moodWord is the word for how a task is going: waiting on the user says
-// for what, an approval or an answer.
-func moodWord(v *wsView, tk *taskView, m mood) string {
-	if m == moodAsking && tk != nil {
-		return "等你" + v.waitWord(tk)
-	}
-	return moodNames[m]
-}
 
 // moodOf is how a task is going, as its header says; no task is the
 // workspace's home.
@@ -66,33 +52,37 @@ func (s *Shell) moodOf(v *wsView, tk *taskView) mood {
 // nowLine says what a task is about, after the mood's word.
 func nowLine(v *wsView, tk *taskView, m mood) string {
 	if tk == nil {
-		return "在「" + v.ws.Name + "」里，说一件要做的事"
+		return tx("在「") + v.ws.Name + tx("」里，说一件要做的事")
 	}
 	switch m {
 	case moodAsking:
 		as, _ := v.pending(tk)
 		if len(as) > 0 {
-			return toolVerb(as[0].req.ToolName) + "要你点头才能继续"
+			// The step group says how many steps ran already; this says
+			// what it waits for, in the words a person uses.
+			return tx(wordWaits) + tx(toolVerb(as[0].req.ToolName))
 		}
-		return "有个问题要你回答"
+		return tx("有个问题要你回答")
 	case moodWorking:
+		// Waiting on the user is not work: it says what it waits for, not
+		// that it is still on it.
+		if as, qs := v.pending(tk); len(as)+len(qs) > 0 {
+			return nowLine(v, tk, moodAsking)
+		}
 		for i := len(tk.session.Entries) - 1; i >= 0; i-- {
 			e := tk.session.Entries[i]
 			switch {
-			case e.Busy() && e.Agent != "":
-				return "子代理在" + strings.TrimPrefix(agentProgress(*e), "正在")
-			case e.Busy():
-				return strings.TrimSpace("正在" + toolVerb(e.ToolName) + " " + clip(entrySummary(*e), 60))
-			case e.Kind == events.Reasoning && e.Streaming:
-				return "正在想下一步"
+			case e.Streaming && (e.Kind == events.Reasoning || e.Kind == events.Tool):
+				// Thinking and writing the next call are one phrase.
+				return tx(wordThinking)
+			case e.Busy() && e.Agent == "":
+				return tx("正在") + stepDoing(e)
 			case e.Kind == events.Assistant && e.Streaming:
-				return "正在写回复"
+				return tx("正在写回复")
 			}
 		}
-		if tk.starting {
-			return "正在启动"
-		}
-		return "在处理你的要求"
+		// Starting reads as the thinking that follows it.
+		return tx(wordThinking)
 	case moodDone:
 		calls := 0
 		for _, e := range tk.session.Entries {
@@ -102,12 +92,12 @@ func nowLine(v *wsView, tk *taskView, m mood) string {
 		}
 		paths, _ := changedFiles(tk.session)
 		if calls == 0 {
-			return "回答完了"
+			return tx("回答完了")
 		}
 		if len(paths) == 0 {
-			return fmt.Sprintf("做了 %d 步", calls)
+			return txn("做了 %d 步", calls)
 		}
-		return fmt.Sprintf("做了 %d 步，改了 %d 个文件", calls, len(paths))
+		return fmt.Sprintf(tx("做了 %d 步，改了 %d 个文件"), calls, len(paths))
 	case moodOops:
 		why := tk.err
 		if e := endedShort(tk.session); why == "" && e != nil {

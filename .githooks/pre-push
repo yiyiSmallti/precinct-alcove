@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# 推送前跑 tools/precheck.sh。启用：git config core.hooksPath .githooks
+# 临时跳过：git push --no-verify
+exec "$(git rev-parse --show-toplevel)/tools/precheck.sh"

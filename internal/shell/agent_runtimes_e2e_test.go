@@ -135,7 +135,7 @@ func TestAgentRuntimesUnifiedEndToEnd(t *testing.T) {
 	until(t, tt, s, func() bool { return s.agents.report != nil && !s.agents.detecting })
 	tt.Frame()
 	shot("pi-not-ready")
-	for _, want := range []string{"Pi", "运行时未就绪", "Pi 的运行时就绪后才能选，见下方 Agent 列表"} {
+	for _, want := range []string{"Pi", "运行时未就绪", "Pi 就绪后才能选，见下方执行者列表"} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing %q: %v", want, tt.Texts())
 		}
@@ -170,7 +170,7 @@ func TestAgentRuntimesUnifiedEndToEnd(t *testing.T) {
 	until(t, tt, s, func() bool { return s.runtimeKindReady("pi") })
 	openAgents()
 	shot("pi-ready")
-	if !tt.HasText("运行时已就绪") || tt.HasText("运行时未就绪") || tt.HasText("的运行时就绪后才能选") {
+	if !tt.HasText("运行时已就绪") || tt.HasText("运行时未就绪") || tt.HasText("Pi 就绪后才能选") {
 		t.Fatalf("row did not follow registration: %v", tt.Texts())
 	}
 	s.mu.Lock()

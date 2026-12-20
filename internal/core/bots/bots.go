@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -32,6 +33,7 @@ const (
 	SourceOrg        = "org"
 	SourceSelf       = "self"
 	SourceImported   = "imported"
+	SourceLocalAgent = "local-agent"
 )
 
 // MaxSoul caps SOUL.md (design 9).
@@ -51,11 +53,52 @@ type Def struct {
 	Home        string      `json:"home"`
 	Brain       Brain       `json:"brain"`
 	Skills      []string    `json:"skills,omitempty"`
+	MCPOff      []string    `json:"mcpOff,omitempty"`
 	Tools       []string    `json:"tools,omitempty"`
 	Requires    Requires    `json:"requires,omitempty"`
 	Triggers    []Trigger   `json:"triggers,omitempty"`
 	Hands       Hands       `json:"hands"`
 	Permissions Permissions `json:"permissions"`
+	// OrgIssues are the organisation's code Issues the member's own bot asks
+	// to take on its home device; it gets them only while the organisation's
+	// policy says alcove_bots.member_bots_take_code_issues.
+	OrgIssues *OrgIssues `json:"orgIssues,omitempty"`
+}
+
+// OrgIssues names, by repository, the organisation's code Issues a bot
+// takes: each pattern is matched with path.Match, against the repository's
+// name when it has no "/", else against owner/name.
+type OrgIssues struct {
+	Repos []string `json:"repos"`
+}
+
+// MaxOrgIssueRepos caps orgIssues.repos.
+const MaxOrgIssueRepos = 16
+
+var orgRepoRe = regexp.MustCompile(`^[A-Za-z0-9._*?/-]{1,64}$`)
+
+// MatchRepo reports whether one of patterns names repo (owner/name), as
+// path.Match: a pattern without "/" against the name, one with "/" against
+// owner/name; a pattern out of shape matches nothing. The daily plugin and
+// its engine match the same way (Dovetail's conformance/repo-patterns.json).
+func MatchRepo(patterns []string, repo string) bool {
+	_, name, ok := strings.Cut(repo, "/")
+	if !ok {
+		name = repo
+	}
+	for _, p := range patterns {
+		if !orgRepoRe.MatchString(p) {
+			continue
+		}
+		subject := name
+		if strings.Contains(p, "/") {
+			subject = repo
+		}
+		if ok, err := path.Match(p, subject); err == nil && ok {
+			return true
+		}
+	}
+	return false
 }
 
 // Brain is which runtime, credential and model the bot thinks with.
@@ -87,7 +130,8 @@ type Trigger struct {
 	// Workspace is the workspace the run works in ("" lets the bot pick).
 	Workspace string `json:"workspace,omitempty"`
 	// Paused keeps the schedule from firing until the owner turns it on.
-	Paused bool `json:"paused,omitempty"`
+	Paused    bool   `json:"paused,omitempty"`
+	LocalRule string `json:"localRule,omitempty"` // device-local automation revision, never a command or secret
 }
 
 // Hands is where and with what the bot may act.
@@ -165,7 +209,7 @@ func Validate(d Def) error {
 		return fmt.Errorf("bot %s: the signature is at most 80 characters", d.ID)
 	}
 	switch d.Source {
-	case SourceFirstParty, SourceOrg, SourceSelf, SourceImported:
+	case SourceFirstParty, SourceOrg, SourceSelf, SourceImported, SourceLocalAgent:
 	default:
 		return fmt.Errorf("bot %s: unknown source %q", d.ID, d.Source)
 	}
@@ -182,7 +226,7 @@ func Validate(d Def) error {
 				return fmt.Errorf("bot %s: a file trigger needs extensions", d.ID)
 			}
 		case "schedule":
-			if _, err := ParseCron(tr.Cron, tr.TZ); err != nil {
+			if _, err := ParseCron(tr.Cron, tr.TZ); err != nil && (tr.LocalRule == "" || tr.Cron != "") {
 				return fmt.Errorf("bot %s: %w", d.ID, err)
 			}
 			if strings.TrimSpace(tr.Card) == "" {
@@ -195,6 +239,16 @@ func Validate(d Def) error {
 	for _, a := range d.Permissions.Assign {
 		if a != "*" && a != IndexID && !idRe.MatchString(a) {
 			return fmt.Errorf("bot %s: may assign to %q", d.ID, a)
+		}
+	}
+	if d.OrgIssues != nil {
+		if len(d.OrgIssues.Repos) > MaxOrgIssueRepos {
+			return fmt.Errorf("bot %s: orgIssues.repos has at most %d patterns", d.ID, MaxOrgIssueRepos)
+		}
+		for _, p := range d.OrgIssues.Repos {
+			if _, err := path.Match(p, ""); err != nil || !orgRepoRe.MatchString(p) {
+				return fmt.Errorf("bot %s: orgIssues.repos %q: 1 to 64 of letters, digits and . _ - / * ?", d.ID, p)
+			}
 		}
 	}
 	return nil
@@ -285,19 +339,7 @@ func (s *Store) Put(d Def, soul string) (Bot, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	dir := s.dir(d.ID)
-	if err := os.MkdirAll(filepath.Join(dir, "memory"), 0o700); err != nil {
-		return Bot{}, err
-	}
-	if soul != "" {
-		if err := fsutil.WriteFile(filepath.Join(dir, "SOUL.md"), []byte(soul), 0o600); err != nil {
-			return Bot{}, err
-		}
-	}
-	if err := fsutil.WriteJSON(filepath.Join(dir, "bot.json"), d, 0o600); err != nil {
-		return Bot{}, err
-	}
-	return s.Get(d.ID)
+	return s.putLocked(d, soul)
 }
 
 // SetSoul replaces a bot's SOUL.md.

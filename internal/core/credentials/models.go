@@ -59,7 +59,12 @@ func (s *Store) RemoteModels(ctx context.Context, id string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	key, err := s.keyOf(c)
+	var key string
+	if c.Provider == ZaiCodingCN && c.ZCode {
+		key, err = s.ZCodeAccess(ctx, c.ID, nil)
+	} else {
+		key, err = s.keyOf(c)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -67,6 +72,34 @@ func (s *Store) RemoteModels(ctx context.Context, id string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	return s.saveModelInfo(id, models, nil)
+}
+
+// SaveChatGPTModels retains the account's visible models in service order.
+// An incomplete response must not replace a working offline catalog.
+func (s *Store) SaveChatGPTModels(id string, data []byte) ([]string, error) {
+	var cards []modelCard
+	if json.Unmarshal(data, &cards) != nil {
+		return nil, errors.New("无法解析 ChatGPT 模型列表")
+	}
+	var ids []string
+	models := make(map[string]remoteModelInfo)
+	for _, m := range cards {
+		name := strings.TrimSpace(m.ID)
+		if _, seen := models[name]; name == "" || seen {
+			continue
+		}
+		ids = append(ids, name)
+		eff, has := parseCardEfforts(m)
+		models[name] = remoteModelInfo{window: tokenLimit(m.ContextWindow), efforts: eff, hasEfforts: has}
+	}
+	if len(ids) == 0 {
+		return nil, errors.New("ChatGPT 未返回可见模型")
+	}
+	return s.saveModelInfo(id, models, ids)
+}
+
+func (s *Store) saveModelInfo(id string, models map[string]remoteModelInfo, chatGPTIDs []string) ([]string, error) {
 	windows := map[string]int{}
 	efforts := map[string][]string{}
 	for m, info := range models {
@@ -100,6 +133,19 @@ func (s *Store) RemoteModels(ctx context.Context, id string) ([]string, error) {
 		return nil, fmt.Errorf("no credential %s", id)
 	}
 	changed := false
+	if chatGPTIDs != nil {
+		if all[i].Provider != ChatGPT {
+			return nil, errors.New("当前连接不是 ChatGPT")
+		}
+		if !slices.Equal(all[i].ReportedModels, chatGPTIDs) {
+			all[i].ReportedModels = chatGPTIDs
+			changed = true
+		}
+	}
+	if all[i].ReportedTotal != len(models) {
+		all[i].ReportedTotal = len(models)
+		changed = true
+	}
 	if !maps.Equal(all[i].ReportedContext, windows) {
 		all[i].ReportedContext = windows
 		changed = true
@@ -112,6 +158,9 @@ func (s *Store) RemoteModels(ctx context.Context, id string) ([]string, error) {
 		if err := fsutil.WriteJSON(s.Path, all, 0o600); err != nil {
 			return nil, err
 		}
+	}
+	if chatGPTIDs != nil {
+		return chatGPTIDs, nil
 	}
 	return slices.Sorted(maps.Keys(models)), nil
 }

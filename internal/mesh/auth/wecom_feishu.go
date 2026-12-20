@@ -150,6 +150,9 @@ func loginFeishuBrowser(ctx context.Context, client *http.Client, req LoginReque
 	if tok.AccessToken == "" {
 		return nil, fmt.Errorf("飞书令牌响应异常（code=%d, error=%s）", tok.Code, tok.Error)
 	}
+	if req.UseAccountIssuer {
+		return verifyFederated(ctx, req, tok.AccessToken, "")
+	}
 	return verifyFeishuToken(ctx, client, apiBase, tok.AccessToken)
 }
 
@@ -277,8 +280,8 @@ func loginWeComBrowser(ctx context.Context, client *http.Client, req LoginReques
 	corpID := strings.TrimSpace(req.ClientID)
 	corpSecret := strings.TrimSpace(req.ClientSecret)
 	agentID := strings.TrimSpace(req.AgentID)
-	if corpID == "" || corpSecret == "" {
-		return nil, errors.New("企业微信浏览器登录需要填写 CorpID 和 CorpSecret")
+	if corpID == "" || (!req.UseAccountIssuer && corpSecret == "") {
+		return nil, errors.New("企业微信浏览器登录缺少企业配置")
 	}
 	apiBase := strings.TrimRight(strings.TrimSpace(req.Issuer), "/")
 	if apiBase == "" {
@@ -318,6 +321,10 @@ func loginWeComBrowser(ctx context.Context, client *http.Client, req LoginReques
 		return nil, err
 	}
 
+	if req.UseAccountIssuer && corpSecret == "" {
+		return verifyFederated(ctx, req, "", code)
+	}
+
 	// Exchange CorpID + CorpSecret for corp access_token.
 	tokURL, err := url.Parse(apiBase + "/cgi-bin/gettoken")
 	if err != nil {
@@ -350,6 +357,9 @@ func loginWeComBrowser(ctx context.Context, client *http.Client, req LoginReques
 	}
 	if tok.ErrCode != 0 || tok.AccessToken == "" {
 		return nil, fmt.Errorf("获取企业微信 access_token 失败（errcode=%d）：%s", tok.ErrCode, tok.ErrMsg)
+	}
+	if req.UseAccountIssuer {
+		return verifyFederated(ctx, req, tok.AccessToken, code)
 	}
 	return verifyWeComToken(ctx, client, apiBase, corpID, tok.AccessToken, code)
 }
