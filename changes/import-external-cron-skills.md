@@ -1,1 +1,0 @@
-- 优化：从 OpenClaw、Hermes 导入 bot 时，支持一并导入 `cron/jobs.json` 定时任务（自动转为 Alcove 定时触发器并同步暂停状态）以及共享 `skills/` 目录下的技能。
