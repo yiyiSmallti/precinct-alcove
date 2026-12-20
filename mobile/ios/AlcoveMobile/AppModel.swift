@@ -257,8 +257,6 @@ final class AppModel {
     private var buffers: [String: [(String, JSONValue)]] = [:]
     private var generation = 0
     private var connectTask: Task<Void, Never>?
-    /// Looks for a direct way while the session is relayed.
-    private var seeking: Task<Void, Never>?
     private var retry: Task<Void, Never>?
     private var retryDelay: Double = 1
     private var refreshing: Task<Void, Never>?
@@ -522,8 +520,6 @@ final class AppModel {
     /// Drops the session; the next connect starts a new generation so late
     /// callbacks of the old one are ignored.
     func disconnect() {
-        seeking?.cancel()
-        seeking = nil
         alertTimer?.cancel()
         taskAlert = nil
         generation += 1
@@ -639,44 +635,13 @@ final class AppModel {
             for t in transcripts.values { Task { await load(t) } }
         }
         Task { await syncAccount(s, desk: desk, generation: gen) }
-        if s.transport.isRelayed { seekDirect(s, generation: gen) }
-    }
-
-    /// Tries in the background to replace the relayed session s by a direct
-    /// one. The relay keeps working until the direct session is open and
-    /// nothing sent over the relay waits for its answer, so no action is cut
-    /// off; then the views reload as after a reconnect.
-    private func seekDirect(_ s: RemoteSession, generation gen: Int) {
-        seeking?.cancel()
-        seeking = Task { [weak self] in
-            for delay in Connector.directRetries {
-                try? await Task.sleep(for: .seconds(delay))
-                guard let self, !Task.isCancelled, gen == self.generation,
-                      let local = self.identity, let desk = self.active else { return }
-                let direct: RemoteSession
-                do {
-                    direct = try await Connector.connectDirectOnly(local: local, to: desk)
-                } catch {
-                    if case AlcoveError.rejected = error { return }
-                    continue
-                }
-                while !Task.isCancelled, gen == self.generation, direct.isOpen, !s.isIdle {
-                    try? await Task.sleep(for: .milliseconds(100))
-                }
-                guard !Task.isCancelled, gen == self.generation, var kept = self.active else {
-                    direct.close()
-                    return
-                }
-                guard direct.isOpen else { continue }
-                if !direct.peer.directAddrs.isEmpty { kept.directAddrs = direct.peer.directAddrs }
-                self.remember(kept)
-                // Late callbacks of the relayed session are ignored.
-                self.generation += 1
-                self.attach(direct, desk: kept, generation: self.generation)
-                s.retire()
-                return
-            }
-        }
+        // Keep a working relay session in place. A direct session can pass
+        // the E2EE handshake and still fail as soon as the first sustained
+        // traffic reaches the NAT mapping. Replacing the relay in the
+        // background turns that transient failure into a full reconnect loop.
+        // Direct-only connections are still selected by Connector.open when
+        // they win the initial race, and the explicit direct action remains
+        // available to callers that require it.
     }
 
     // MARK: the account
@@ -759,8 +724,6 @@ final class AppModel {
 
     private func closed(_ err: Error?, generation gen: Int) {
         guard gen == generation else { return }
-        seeking?.cancel()
-        seeking = nil
         connectionIssue = ConnectionIssue(err, phase: .connected, transport: session?.transport)
         session = nil
         synced = false
