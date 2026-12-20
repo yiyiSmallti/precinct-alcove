@@ -2,7 +2,9 @@ package app
 
 import (
 	"errors"
+	"log"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
@@ -105,7 +107,21 @@ func (a *App) DeleteTask(w *workspace.Workspace, task *tasks.Task, discard bool)
 	}
 	a.live.drop(w.ID, task.ID)
 	a.exportEnd(w, task)
+	a.removeIndexSession(task)
 	return nil
+}
+
+// removeIndexSession removes the conversation Index kept for the task:
+// its session folder under the Index home is named by the task's id, and
+// nothing reads it once the task is gone. The task is already removed, so
+// a folder that cannot go is only logged.
+func (a *App) removeIndexSession(task *tasks.Task) {
+	if task.RuntimeKind() != "index" || !filepath.IsLocal(task.ID) || filepath.Base(task.ID) != task.ID {
+		return
+	}
+	if err := os.RemoveAll(filepath.Join(a.Layout.IndexHome(), "sessions", task.ID)); err != nil {
+		log.Printf("alcove: removing Index session of deleted task %s: %v", task.ID, err)
+	}
 }
 
 func (a *App) deleteTask(w *workspace.Workspace, task *tasks.Task, discard bool) error {
