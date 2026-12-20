@@ -1558,6 +1558,9 @@ func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (
 	if req.Action == "stop" || req.Action == "switch" {
 		return a.handAction(ctx, req)
 	}
+	if req.Action == "delete" {
+		return a.deleteCard(ctx, req.ID)
+	}
 	var stop, deliver bool
 	var oldAssignee, oldJob string
 	var answer *board.Answer
@@ -1688,6 +1691,41 @@ func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (
 		}
 	}()
 	return out, nil
+}
+
+// deleteCard takes a card kept here off its board for good (the owner's
+// 删除). One not yet ended is cancelled first, by 取消's own path, so its
+// job, automation and bot stop with it. Its hand must be stopped before the
+// card goes: the stop finds the hand on the card, and one left without its
+// card would run on unseen. The cards it handed on stay, each its own row.
+func (a *App) deleteCard(ctx context.Context, id string) (board.Card, error) {
+	_, c, ok := a.cardStore(id)
+	if !ok {
+		return board.Card{}, board.ErrNotFound
+	}
+	if !board.Terminal(c.State) {
+		var err error
+		if c, err = a.applyCardAction(ctx, mesh.CardUpdateRequest{ID: id, Action: "cancel"}); err != nil {
+			return c, err
+		}
+	}
+	if c.Hand != nil {
+		a.stopHand(ctx, id, "卡片已删除")
+	}
+	unlock := a.lockCard(id)
+	defer unlock()
+	store, c, ok := a.cardStore(id)
+	if !ok {
+		return board.Card{}, board.ErrNotFound
+	}
+	if c.Hand != nil {
+		return c, errCard("「%s」的执行者还没停下（%s），停下后再删", c.Title, c.Note)
+	}
+	if err := store.Delete(id); err != nil {
+		return c, err
+	}
+	a.boardChanged()
+	return c, nil
 }
 
 // cardsUpdate is the brain moving a card it holds: its Ticket's state, an

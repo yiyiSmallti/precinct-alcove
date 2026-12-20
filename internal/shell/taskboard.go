@@ -54,9 +54,11 @@ type taskRow struct {
 	program string
 	// v and tk are a session's own: its preview and its input draw on them.
 	// card body is a bot's card's note.
-	body  string
-	open  func()
-	bot   *app.Contact // exact recipient for a card's follow-up
+	body string
+	open func()
+	bot  *app.Contact // exact recipient for a card's follow-up
+	// card is set on a bot's card's row: its head offers 删除.
+	card  bool
 	panel *app.PanelTask
 	v     *wsView
 	tk    *taskView
@@ -168,7 +170,7 @@ func (s *Shell) taskRows() []taskRow {
 		}
 		cards[it.ID] = len(out)
 		out = append(out, taskRow{
-			handoff: s.cardRoute(it), key: "b:" + it.ID, id: it.ID, ws: ws, title: it.Title, botName: name, face: face, bot: recipient, wsName: workspaceName(ws),
+			handoff: s.cardRoute(it), key: "b:" + it.ID, id: it.ID, ws: ws, title: it.Title, botName: name, face: face, bot: recipient, card: true, wsName: workspaceName(ws),
 			mark: m, state: word, updated: it.UpdatedAt,
 			group: groupOf(m, state), body: cardNote(it), open: open,
 		})
@@ -925,6 +927,20 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 			if !r.term && r.v != nil && r.tk != nil && r.tk.session.Running() && !s.previewTakesText(r) {
 				if smallButton(c, btnGhost, tx("停止")).Clicked() {
 					s.stop(r.v, r.tk)
+				}
+			}
+			if r.card {
+				// 删除 asks once: nothing brings the card back.
+				key := "card-delete:" + r.id
+				if s.danger.waiting(key) {
+					if smallButton(c, btnGhost, tx("返回")).Key("card-delete-back").Clicked() {
+						s.danger.close()
+					}
+					if smallButton(c, btnDanger, tx("确认删除")).Label(tx("确认删除 ")+r.title).Clicked() && s.danger.press(key) {
+						s.deleteCard(r.id)
+					}
+				} else if smallButton(c, btnGhost, tx("删除")).Label(tx("删除卡片 ") + r.title).Clicked() {
+					s.danger.press(key)
 				}
 			}
 			if r.open != nil {

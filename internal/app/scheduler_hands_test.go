@@ -34,7 +34,9 @@ type handsApp struct {
 	log string
 }
 
-func startHands(t *testing.T) *handsApp {
+// env is added to the fake runtime's: FAKE_RUNTIME_BRIDGE=1 lets a stop
+// cancel one session over the bridge rather than end the shared process.
+func startHands(t *testing.T, env ...string) *handsApp {
 	t.Helper()
 	work := t.TempDir()
 	bin := filepath.Join(work, "fakeruntime")
@@ -60,7 +62,7 @@ func startHands(t *testing.T) *handsApp {
 	}
 	a.Creds.Add("假模型", "deepseek-official", "http://127.0.0.1:9", "sk-e2e", "")
 	if err = a.Runtimes.RegisterProvider(alrt.ProviderSpec{Kind: "fake", Title: "假", Plugin: "@precinct/e2e", Command: bin,
-		Env: []string{"FAKE_RUNTIME_LOG=" + h.log, "FAKE_RUNTIME_BUSY_MS=600000", "FAKE_RUNTIME_STATUS=1"}}); err != nil {
+		Env: append([]string{"FAKE_RUNTIME_LOG=" + h.log, "FAKE_RUNTIME_BUSY_MS=600000", "FAKE_RUNTIME_STATUS=1"}, env...)}); err != nil {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(work, "ws")
