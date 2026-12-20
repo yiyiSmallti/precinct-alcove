@@ -58,6 +58,7 @@ func (s *Shell) View(c *ui.Context) {
 		s.voiceToast(c, pal)
 		s.portToast(c, pal)
 		s.planDialog(c, pal)
+		s.botImportDialog(c, pal)
 		s.paletteView(c, pal)
 		s.workspaceFoldersDialog(c, pal)
 		s.spaceDialog(c, pal)

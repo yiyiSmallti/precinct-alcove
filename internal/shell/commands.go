@@ -280,6 +280,9 @@ func (s *Shell) commands() []command {
 	s.voiceCommands(add)
 	add(command{key: "skills", icon: icSparkle, title: tx("技能"), sub: tx("技能列表与文件"), run: s.openSkills})
 	add(command{key: "mcp", icon: icPuzzle, title: tx("MCP"), sub: tx("插件声明的和自加的 MCP 服务"), run: s.openMCP})
+	if s.App != nil && !s.isRemote() {
+		add(command{key: "import-bot", icon: icPlus, title: tx("从外部 Agent 配置导入 bot…"), sub: tx("OpenClaw、Hermes、Claude Code、SOUL.md 等"), run: s.openBotImport})
+	}
 	add(command{key: "add-ws", icon: icFolder, title: tx("添加工作区…"), run: s.createWorkspace})
 	s.appendGuidanceCommands(add)
 	if v := s.pageView(); v != nil && s.page == pageWS+v.ws.ID {

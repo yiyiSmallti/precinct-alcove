@@ -1205,6 +1205,7 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 	list := s.otherContacts()
 	_, canMake := s.maker()
 	canImport := s.App != nil && s.PickBotFile != nil
+	canImportExternal := s.App != nil && !s.isRemote()
 	pendingImports := len(s.bots.imports)
 	folded := s.deviceSettings().Interface.BotsFolded
 	ui.Row(c).Height(28).Gap(4).AlignItems(ui.Center).Children(func() {
@@ -1225,26 +1226,43 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 				s.loadContacts()
 			}
 		}
-		// One plus for every way to get a bot: a menu where there are two,
+		// One plus for every way to get a bot: a menu where there are multiple,
 		// else the one there is.
 		pickFile := func() {
 			if !s.bots.importing {
 				s.importBotFile()
 			}
 		}
+		ways := 0
+		if canMake {
+			ways++
+		}
+		if canImportExternal {
+			ways++
+		}
+		if canImport {
+			ways++
+		}
 		switch {
-		case canMake && canImport:
+		case ways > 1:
 			smallIconButton(c, pal, icPlus, tx("添加 Bot")).PopoverMenuButton(func(m *ui.Menu) {
-				if m.Item(tx("新 Bot")).Chosen() {
+				if canMake && m.Item(tx("新 Bot")).Chosen() {
 					s.newBot()
 				}
-				if m.Item(tx("从 .alcovebot 文件导入 Bot")).Chosen() {
+				if canImportExternal && m.Item(tx("从外部 Agent 配置导入…")).Chosen() {
+					s.openBotImport()
+				}
+				if canImport && m.Item(tx("从 .alcovebot 文件导入 Bot")).Chosen() {
 					pickFile()
 				}
 			})
 		case canMake:
 			if smallIconButton(c, pal, icPlus, tx("新 Bot")).Clicked() {
 				s.newBot()
+			}
+		case canImportExternal:
+			if smallIconButton(c, pal, icPlus, tx("从外部 Agent 配置导入…")).Clicked() {
+				s.openBotImport()
 			}
 		case canImport:
 			if smallIconButton(c, pal, icPlus, tx("导入 Bot")).Tooltip(tx("从 .alcovebot 文件导入 Bot")).Clicked() {
