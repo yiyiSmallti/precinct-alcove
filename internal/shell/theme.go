@@ -119,7 +119,7 @@ type institution struct{ name, hex string }
 
 // institutions are the presets; the first is the default, stored as "".
 var institutions = []institution{
-	{"石青", defaultInstitution}, {"铜青", "#0F6E73"}, {"黛紫", "#5A3F8E"}, {"胭脂", "#9E2F4D"}, {"松烟", "#172027"},
+	{"石青", defaultInstitution}, {"铜青", "#0F6E73"}, {"雾青", "#2B7A78"}, {"黛紫", "#5A3F8E"}, {"胭脂", "#9E2F4D"}, {"松烟", "#172027"},
 }
 
 // institutionHex is the institution color an appearance shows: its own
@@ -417,6 +417,13 @@ func useTheme(c *ui.Context, ap app.Appearance) *palette {
 	pal.vibrant = c.Vibrancy() && dark == system
 	if pal.vibrant {
 		c.Root().Background(ui.Transparent)
+		// Keep the side columns legible while allowing Liquid Glass or Mica
+		// to show through the sidebar surface.
+		pal.sidebar = pal.canvas.Alpha(0.56)
+	} else {
+		// The solid page remains the reading surface. The side columns use
+		// a lighter translucent layer over the same ground.
+		pal.sidebar = pal.canvas.Alpha(0.86)
 	}
 	return &pal
 }

@@ -100,6 +100,12 @@ type botChat struct {
 	// box, or on the 模型 row of the bot's settings (one at a time).
 	modelChip bool
 	modelRail bool
+	// railFolded hides the whole settings rail while keeping a one-click
+	// restore action in the conversation title bar.
+	railFolded bool
+	// railOpen keeps the low-frequency groups in the bot settings rail
+	// collapsed without changing the bot profile or the conversation data.
+	railOpen map[string]bool
 	// list keeps the virtualized conversation's scroll position and row heights.
 	list ui.ListState
 }
@@ -112,8 +118,9 @@ func (s *Shell) botChatState(page string) *botChat {
 	ch := s.bots.chats[page]
 	if ch == nil {
 		ch = &botChat{
-			busy: map[string]bool{},
-			list: ui.ListState{FollowEnd: true},
+			busy:     map[string]bool{},
+			railOpen: map[string]bool{},
+			list:     ui.ListState{FollowEnd: true},
 		}
 		s.bots.chats[page] = ch
 	}
@@ -409,6 +416,13 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 		pageTitle(c, ct.Name)
 		ui.Spacer(c)
 		status(c, pal, m, presence)
+		if ch.railFolded {
+			if smallButton(c, btnGhost, "显示设定").Clicked() {
+				ch.railFolded = false
+			}
+		} else if smallButton(c, btnGhost, "收起设定").Clicked() {
+			ch.railFolded = true
+		}
 	})
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
@@ -429,115 +443,192 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 					// files, and offers the one thing that is the owner's to
 					// pick, the model it thinks with.
 					picks := s.picksModel(ct)
-					messageBox(c, pal, &ch.input, "bot:"+ct.Home+"/"+ct.ID, "发给 "+ct.Name+"…", 1, ch.sending, func(text string) {
-						full, err := s.withAttachments(&ch.input, text)
-						if err != nil {
-							setDraft(&ch.input, text)
-							ch.err = err.Error()
-							return
-						}
-						s.sendBot(ct, ch, full)
-					}, nil, func(fit composerFit) {
-						b := composerSquare(c, pal, icPlus, "加到这条消息")
-						b.PopoverMenuButton(func(mn *ui.Menu) {
-							if s.canAttach() && mn.Item("添加附件…").Chosen() {
-								s.pickAttachments(&ch.input)
-							}
-							visualMenu(mn, &ch.input)
+					ui.Column(c).Gap(8).Children(func() {
+						ui.Row(c).Padding(0, 4).Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, "发给 "+ct.Name).FontSize(12.5).FontWeight(600)
+							ui.Text(c, "消息会进入这条 Bot 对话，并按它的设定执行").FontSize(11.5).TextColor(pal.subtle)
 						})
-						s.pendingAttachments(c, pal, &ch.input)
-						// Who runs this: the bot, as its settings say. The
-						// foot names it where a task's executor chip stands,
-						// and says why there is nothing to pick here.
-						// Named, as a task's executor chip is: a face
-						// alone reads as a button with no word.
-						lockedRun(c, pal, fit, ct.Name,
-							"这条消息交给「"+ct.Name+"」：它按自己的设定跑，执行者和权限都在它的设定里",
-							func() { s.botFace(c, ct, 16) })
-					}, func(fit composerFit) {
-						if picks {
-							s.botModelChip(c, pal, ct, ch, fit)
-						}
-					}, disabled, s.draftFiles(&ch.input))
+						messageBox(c, pal, &ch.input, "bot:"+ct.Home+"/"+ct.ID, "描述要交给 "+ct.Name+" 的任务…", 2, ch.sending, func(text string) {
+							full, err := s.withAttachments(&ch.input, text)
+							if err != nil {
+								setDraft(&ch.input, text)
+								ch.err = err.Error()
+								return
+							}
+							s.sendBot(ct, ch, full)
+						}, nil, func(fit composerFit) {
+							b := composerSquare(c, pal, icPlus, "加到这条消息")
+							b.PopoverMenuButton(func(mn *ui.Menu) {
+								if s.canAttach() && mn.Item("添加附件…").Chosen() {
+									s.pickAttachments(&ch.input)
+								}
+								visualMenu(mn, &ch.input)
+							})
+							s.pendingAttachments(c, pal, &ch.input)
+							// Who runs this: the bot, as its settings say. The
+							// foot names it where a task's executor chip stands,
+							// and says why there is nothing to pick here.
+							lockedRun(c, pal, fit, ct.Name,
+								"这条消息交给「"+ct.Name+"」：它按自己的设定跑，执行者和权限都在它的设定里",
+								func() { s.botFace(c, ct, 16) })
+						}, func(fit composerFit) {
+							if picks {
+								s.botModelChip(c, pal, ct, ch, fit)
+							}
+						}, disabled, s.draftFiles(&ch.input))
+					})
 				})
 			})
 		})
-		s.botRail(c, pal, ct, ch)
+		if !ch.railFolded {
+			s.botRail(c, pal, ct, ch)
+		}
 	})
 }
 
 // botRailW is the room a bot's own page takes beside its conversation.
 const botRailW float32 = 280
 
+// botRailSectionOpen reports whether a low-frequency section is visible in
+// the bot settings rail. The state belongs to the open conversation, so
+// folding a section never changes the bot profile or another bot's page.
+func (ch *botChat) botRailSectionOpen(key string, def bool) bool {
+	if ch.railOpen == nil {
+		ch.railOpen = map[string]bool{}
+	}
+	if open, ok := ch.railOpen[key]; ok {
+		return open
+	}
+	return def
+}
+
+// botRailSectionHeader is the shared disclosure row for the bot settings
+// rail. A short summary keeps a folded section useful without reopening it.
+func botRailSectionHeader(c *ui.Context, pal *palette, key, title, summary string, open bool) bool {
+	t := c.Theme()
+	head := ui.Row(c).Key("botrail:fold:"+key).Padding(8, 0).Gap(8).AlignItems(ui.Center).
+		Cursor(ui.CursorPointer).Focusable().Label(title).Radius(radM)
+	if head.Hovered() {
+		head.Background(pal.hover)
+	}
+	head.Children(func() {
+		arrow := ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
+		if !open {
+			arrow.Rotate(-90)
+		}
+		ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Shrink(0)
+		ui.Spacer(c)
+		if !open && summary != "" {
+			ui.Text(c, summary).FontSize(11).TextColor(pal.subtle).SingleLine().Ellipsis("…").MinWidth(0)
+		}
+	})
+	return head.Clicked()
+}
+
 // botRail is a bot's page beside its conversation: what it is set to do and
 // with what, the work it has in hand, and the way to give it a schedule.
 func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact, ch *botChat) {
 	prof := s.bots.profiles[ct.Home+"/"+ct.ID]
 	waiting, running := s.botWork(ct)
+	cards := append(append(append([]app.BoardItem{}, waiting...), running...), s.botQueued(ct)...)
 	ui.Column(c).Width(botRailW).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
 		ui.Scroll(c).Grow(1).Children(func() {
 			ui.Column(c).Padding(16, 16, 20).Gap(4).Children(func() {
-				serifTitle(c, ct.Name+" 的设定", titlePage).Padding(0, 0, 4)
-				railRow(c, pal, "负责", ct.Signature)
-				railRow(c, pal, "设备", deviceTitle(ct.HomeName))
-				if s.picksModel(ct) {
-					s.railModelRow(c, pal, ct, ch)
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(0, 0, 4).Children(func() {
+					serifTitle(c, ct.Name+" 的设定", titlePage).Grow(1)
+					if smallButton(c, btnGhost, "收起").Clicked() {
+						ch.railFolded = true
+					}
+				})
+				overviewOpen := ch.botRailSectionOpen("overview", true)
+				if botRailSectionHeader(c, pal, "overview", "概览", ct.Signature, overviewOpen) {
+					ch.railOpen["overview"] = !overviewOpen
+					overviewOpen = !overviewOpen
 				}
+				if overviewOpen {
+					railRow(c, pal, "负责", ct.Signature)
+					railRow(c, pal, "设备", deviceTitle(ct.HomeName))
+					if s.picksModel(ct) {
+						s.railModelRow(c, pal, ct, ch)
+					}
+				}
+
+				executorSummary := "未设置"
 				if prof.Runtime != "" {
-					railRow(c, pal, "执行者", s.panelExecutorLabel(prof.Runtime))
-				}
-				if prof.CanAutomate {
-					s.railExecutors(c, pal, ct, prof, ch)
+					executorSummary = s.panelExecutorLabel(prof.Runtime)
 				} else if len(prof.Executors) > 0 {
-					var names []string
-					for _, e := range prof.Executors {
-						names = append(names, s.panelExecutorLabel(e))
+					executorSummary = fmt.Sprintf("%d 个", len(prof.Executors))
+				}
+				executorsOpen := ch.botRailSectionOpen("executors", true)
+				if botRailSectionHeader(c, pal, "executors", "执行能力", executorSummary, executorsOpen) {
+					ch.railOpen["executors"] = !executorsOpen
+					executorsOpen = !executorsOpen
+				}
+				if executorsOpen {
+					if prof.Runtime != "" {
+						railRow(c, pal, "执行者", s.panelExecutorLabel(prof.Runtime))
 					}
-					railRow(c, pal, "可派给", strings.Join(names, "、"))
-				}
-				if prof.Runtime != "" || prof.CanAutomate || len(prof.Executors) > 0 {
-					// The two words are the app's own (设置 › 执行者): said
-					// once here, where a bot's page first shows them.
-					ui.Text(c, "执行者是替它干活的程序；可派给是它能把活转交出去的 Bot 和程序。").
-						FontSize(11.5).TextColor(pal.subtle).Padding(0, 0, 0, 48)
-				}
-				if len(prof.Skills) > 0 {
-					// The skills it brought are counted, not named: their
-					// names are the folders they live in, which say nothing
-					// to the person reading the panel.
-					railRow(c, pal, "技能", fmt.Sprintf("%d 个", len(prof.Skills)))
-				}
-				if len(prof.Plugins) > 0 {
-					var names []string
-					for _, p := range prof.Plugins {
-						names = append(names, s.packageTitle(p))
+					if prof.CanAutomate {
+						s.railExecutors(c, pal, ct, prof, ch)
+					} else if len(prof.Executors) > 0 {
+						var names []string
+						for _, e := range prof.Executors {
+							names = append(names, s.panelExecutorLabel(e))
+						}
+						railRow(c, pal, "可派给", strings.Join(names, "、"))
 					}
-					railRow(c, pal, "插件", strings.Join(names, "、"))
+					if prof.Runtime != "" || prof.CanAutomate || len(prof.Executors) > 0 {
+						ui.Text(c, "执行者是替它干活的程序；可派给是它能把活转交出去的 Bot 和程序。").
+							FontSize(11.5).TextColor(pal.subtle).Padding(0, 0, 0, 48)
+					}
+					if len(prof.Skills) > 0 {
+						railRow(c, pal, "技能", fmt.Sprintf("%d 个", len(prof.Skills)))
+					}
+					if len(prof.Plugins) > 0 {
+						var names []string
+						for _, p := range prof.Plugins {
+							names = append(names, s.packageTitle(p))
+						}
+						railRow(c, pal, "插件", strings.Join(names, "、"))
+					}
 				}
-				cards := append(append(append([]app.BoardItem{}, waiting...), running...), s.botQueued(ct)...)
+
 				if len(cards) > 0 {
 					ui.Box(c).Height(1).Background(pal.hairline).Margin(8, 0)
-					railGroup(c, pal, "手上的任务")
-					for _, it := range cards {
-						s.railCardRow(c, pal, ct, it)
+					tasksOpen := ch.botRailSectionOpen("tasks", true)
+					if botRailSectionHeader(c, pal, "tasks", "手上的任务", fmt.Sprintf("%d 项", len(cards)), tasksOpen) {
+						ch.railOpen["tasks"] = !tasksOpen
+						tasksOpen = !tasksOpen
+					}
+					if tasksOpen {
+						for _, it := range cards {
+							s.railCardRow(c, pal, ct, it)
+						}
 					}
 				}
+
 				ui.Box(c).Height(1).Background(pal.hairline).Margin(8, 0)
-				railGroup(c, pal, "自动化")
-				var sched []bots.Trigger
-				for _, tr := range prof.Triggers {
-					if tr.Kind == "schedule" {
-						sched = append(sched, tr)
+				autoOpen := ch.botRailSectionOpen("automation", true)
+				if botRailSectionHeader(c, pal, "automation", "自动化", "定时任务", autoOpen) {
+					ch.railOpen["automation"] = !autoOpen
+					autoOpen = !autoOpen
+				}
+				if autoOpen {
+					var sched []bots.Trigger
+					for _, tr := range prof.Triggers {
+						if tr.Kind == "schedule" {
+							sched = append(sched, tr)
+						}
 					}
-				}
-				for _, tr := range sched {
-					railRow(c, pal, "定时", cronText(tr.Cron, tr.TZ)+" · "+tr.Card)
-				}
-				if prof.CanAutomate {
-					if s.bots.auto.open {
-						s.botAutomationForm(c, pal, ct)
-					} else if usableButton(c, btnSecondary, "给它加自动化", true).Clicked() {
-						s.bots.auto = botAutomation{open: true, at: "09:00"}
+					for _, tr := range sched {
+						railRow(c, pal, "定时", cronText(tr.Cron, tr.TZ)+" · "+tr.Card)
+					}
+					if prof.CanAutomate {
+						if s.bots.auto.open {
+							s.botAutomationForm(c, pal, ct)
+						} else if usableButton(c, btnSecondary, "给它加自动化", true).Clicked() {
+							s.bots.auto = botAutomation{open: true, at: "09:00"}
+						}
 					}
 				}
 			})
@@ -1084,9 +1175,15 @@ func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 	}
 	var cd card
 	json.Unmarshal(msg.Card, &cd)
-	cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(12, 16).Children(func() {
+	cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(16, 16).Children(func() {
 		if cd.Title != "" {
-			ui.Text(c, cd.Title).FontSize(13.5).Bold()
+			ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
+				ui.Text(c, cd.Title).FontSize(13.5).Bold().Grow(1).MinWidth(0)
+				if len(cd.Actions) > 0 {
+					ui.Text(c, "任务").FontSize(10.5).FontWeight(600).TextColor(pal.subtle).
+						Background(pal.hover).Padding(2, 8).Radius(radS).Shrink(0)
+				}
+			})
 		}
 		if cd.Body != "" {
 			markdown.View(c, openUIMessage(cd.Body, false), md)
@@ -1107,7 +1204,8 @@ func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 			ui.Text(c, "这台设备还没装 "+s.panelExecutorLabel(k)+"，装好才能开始").FontSize(12).TextColor(t.TextMuted)
 		}
 		busy := ch.busy[msg.ID]
-		ui.Row(c).Gap(8).Padding(4, 0, 0).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(8).Padding(12, 0, 0).AlignItems(ui.Center).
+			BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 			for _, k := range missing {
 				if pushButton(c, btnPrimary, btnM, "安装 "+s.panelExecutorLabel(k), true, tintNone).Key("card-install:" + k).Clicked() {
 					s.railInstallExecutor(k)

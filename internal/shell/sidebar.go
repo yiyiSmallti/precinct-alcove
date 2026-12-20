@@ -708,10 +708,33 @@ func (s *Shell) botSection(c *ui.Context, pal *palette) {
 	if len(list) == 0 && !canMake {
 		return
 	}
-	// A heading says what the row of pictures is, the same word 新 bot uses.
-	ui.Row(c).Key("bots:head").Height(22).Padding(8, 4, 0, 8).AlignItems(ui.Center).Children(func() {
+	// The Bot list is useful context, but it should not push the task list
+	// below the fold. Its open state belongs to the sidebar for this window.
+	folded := s.botsFolded
+	head := ui.Row(c).Key("bots:head").Height(28).Padding(8, 4, 0, 8).Gap(8).AlignItems(ui.Center).
+		Cursor(ui.CursorPointer).Focusable().Label("Bot 列表")
+	if head.Hovered() {
+		head.Background(pal.hover)
+	}
+	head.Children(func() {
+		arrow := ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle)
+		if folded {
+			arrow.Rotate(-90)
+		}
 		ui.Text(c, "Bot").FontSize(11.5).FontWeight(600).TextColor(pal.subtle)
+		ui.Text(c, fmt.Sprintf("· %d", len(list))).FontSize(11).TextColor(pal.subtle)
+		ui.Spacer(c)
+		if canMake {
+			ui.Text(c, "新").FontSize(10.5).TextColor(pal.subtle)
+		}
 	})
+	if head.Clicked() {
+		s.botsFolded = !folded
+		folded = !folded
+	}
+	if folded {
+		return
+	}
 	// One row, whatever the number of bots: the row of pictures scrolls
 	// aside, so 新 bot stays on the line instead of wrapping under it alone.
 	// The row shows whole pictures only, as many as fit, with 新 bot right
@@ -952,6 +975,7 @@ func when(t time.Time) string {
 // rename a task row of 任务 carries.
 type sidebarState struct {
 	gtdToggled    [gtdGroupCount]bool // toggled from each group’s default visibility
+	botsFolded    bool                // the Bot picture row is folded in the sidebar
 	foldersOpen   bool
 	teamFolder    *teamFolderChoice
 	addedFolder   string
