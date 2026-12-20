@@ -129,6 +129,8 @@ func (s *Shell) bloubFace(c *ui.Context, ct app.Contact, f stoneface.Face, mood 
 		return
 	}
 	ui.Box(c).Size(size, size).Radius(size / 2).Clip().Shrink(0).Children(func() {
-		ui.Icon(c, face).Size(size, size)
+		// Image keeps Bloub's own fills and masks. Icon intentionally
+		// recolors SVG artwork with the surrounding text color.
+		ui.Image(c, face).Size(size, size)
 	})
 }
