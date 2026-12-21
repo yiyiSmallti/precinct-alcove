@@ -18,7 +18,7 @@ import (
 // They are sampled state frames so the native MyGo renderer can play the
 // library's visual language without embedding a React/WebView surface.
 //
-//go:embed bloub-assets/*.svg
+//go:embed bloub-assets/*.svg bloub-assets/plush/*.png
 var bloubAssets embed.FS
 
 var bloubSVGCache struct {
@@ -26,7 +26,14 @@ var bloubSVGCache struct {
 	items map[string]*ui.SVG
 }
 
+var bloubPlushCache struct {
+	sync.Mutex
+	items map[string]*ui.Bitmap
+}
+
 type bloubState string
+
+const bloubPlushPrefix = "bloub:plush/"
 
 type bloubChoice struct {
 	id, label, stone string
@@ -71,6 +78,11 @@ func bloubStateForMood(m faceMood) bloubState {
 	default:
 		return bloubIdle
 	}
+}
+
+func plushCharacterOf(avatar string) (string, bool) {
+	name, ok := strings.CutPrefix(avatar, bloubPlushPrefix)
+	return name, ok && name == "nexo"
 }
 
 func bloubCycleDuration(state bloubState) time.Duration {
@@ -153,6 +165,28 @@ func bloubSVG(shape string, state bloubState, frame int, color, paper string) *u
 	return svg
 }
 
+func bloubPlushBitmap(character string, state bloubState, frame int) *ui.Bitmap {
+	key := character + "|" + string(state) + "|" + strconv.Itoa(frame)
+	bloubPlushCache.Lock()
+	defer bloubPlushCache.Unlock()
+	if bloubPlushCache.items == nil {
+		bloubPlushCache.items = map[string]*ui.Bitmap{}
+	}
+	if b := bloubPlushCache.items[key]; b != nil {
+		return b
+	}
+	raw, err := bloubAssets.ReadFile("bloub-assets/plush/" + string(state) + "-" + strconv.Itoa(frame) + ".png")
+	if err != nil {
+		return nil
+	}
+	b, err := ui.DecodeBitmap(raw)
+	if err != nil {
+		return nil
+	}
+	bloubPlushCache.items[key] = b
+	return b
+}
+
 func (s *Shell) bloubFace(c *ui.Context, ct app.Contact, f stoneface.Face, mood faceMood, size float32) {
 	state := bloubStateForMood(mood)
 	still := s.faces.still || c.Preferences().ReduceMotion || s.settings.Appearance.ReduceMotion
@@ -181,4 +215,24 @@ func (s *Shell) bloubFace(c *ui.Context, ct app.Contact, f stoneface.Face, mood 
 		// recolors SVG artwork with the surrounding text color.
 		ui.Image(c, face).Size(size, size)
 	})
+}
+
+func (s *Shell) plushFace(c *ui.Context, ct app.Contact, character string, mood faceMood, size float32) {
+	state := bloubStateForMood(mood)
+	still := s.faces.still || c.Preferences().ReduceMotion || s.settings.Appearance.ReduceMotion
+	duration := bloubCycleDuration(state)
+	frame := 0
+	if !still {
+		step := duration / 8
+		phase := time.Duration(faceSeed(ct.ID) % uint64(duration.Nanoseconds()))
+		elapsed := time.Duration((time.Now().UnixNano() + int64(phase)) % duration.Nanoseconds())
+		frame = int(elapsed / step)
+		c.After(step - elapsed%step)
+	}
+	b := bloubPlushBitmap(character, state, frame)
+	if b == nil {
+		s.bloubFace(c, ct, botFaceOf(ct), mood, size)
+		return
+	}
+	avatar(c, b, size)
 }

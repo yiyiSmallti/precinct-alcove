@@ -98,6 +98,10 @@ func (s *Shell) botPicture(c *ui.Context, ct app.Contact, size float32) {
 		avatar(c, b, size)
 		return
 	}
+	if character, ok := plushCharacterOf(ct.Avatar); ok {
+		s.plushFace(c, ct, character, s.botMood(ct), size)
+		return
+	}
 	s.bloubFace(c, ct, botFaceOf(ct), s.botMood(ct), size)
 }
 
@@ -135,6 +139,22 @@ func (s *Shell) avatarMenu(c *ui.Context, pal *palette, ct app.Contact) {
 	b.PopoverMenuButton(func(m *ui.Menu) {
 		cur := botFaceOf(ct)
 		stone := ct.AvatarFile == ""
+		plush, plushOn := plushCharacterOf(ct.Avatar)
+		if stone {
+			m.Submenu(tx("风格"), func(m *ui.Menu) {
+				if m.Item(tx("Flat")).Radio(!plushOn).Chosen() && plushOn {
+					s.setAvatar(ct, stoneface.Face{Shape: cur.Shape, Colour: cur.Colour}.String(), "")
+				}
+				if m.Item(tx("Plush")).Radio(plushOn).Chosen() && !plushOn {
+					s.setAvatar(ct, bloubPlushPrefix+"nexo", "")
+				}
+			})
+			m.Submenu(tx("Plush 角色"), func(m *ui.Menu) {
+				if m.Item(tx("Nexo")).Radio(plush == "nexo").Chosen() {
+					s.setAvatar(ct, bloubPlushPrefix+"nexo", "")
+				}
+			})
+		}
 		m.Submenu(tx("形状"), func(m *ui.Menu) {
 			for _, sh := range bloubShapeChoices {
 				if m.Item(tx(sh.label)).Radio(stone && bloubShape(cur) == sh.id).Chosen() {
