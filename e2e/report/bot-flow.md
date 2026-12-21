@@ -1,6 +1,6 @@
 # Bot 对话里的进度卡片、交付提醒和侧栏排序
 
-darwin/arm64 · 2026-12-21T09:50:11Z
+darwin/arm64 · 2026-12-21T10:57:07Z
 
 复现：`ALCOVE_E2E_NODE=… ALCOVE_E2E_INDEX_BIN=… ALCOVE_RUNTIME_MODULES=… go test -tags e2e ./internal/shell -run '^TestBotFlowEndToEnd$' -count=1 -v`（三个路径写绝对路径）。真实 Index 运行时；模型是假模型；方案和开工通知走宿主的 bots.post，卡片的手和执行者走 App.SandboxOpen / App.CardTaskStart，开 PR 和评审通过走宿主的 cards.update。
 
@@ -16,7 +16,9 @@ darwin/arm64 · 2026-12-21T09:50:11Z
 | 进度卡片挪到最新一行：走到「组织评审」、写「等你评审」，评审就在卡片上：「合并」「要求修改」「看改动」（不再有跳到网页的「去评审」「查看 PR」），带阿桂那句做好了 | PASS |  |
 | 点「合并」先问一次（「确认合并」「取消」，说明合并后 Issue 记为完成），「取消」回到原样 | PASS |  |
 | 点「要求修改」在卡片上展开写修改意见的框，写好点「发回修改」交给连廊插件（这里没装，卡片上说原因、写的话留着），「取消」收起 | PASS |  |
-| 点「看改动」在右侧栏读 PR 的差异，不挤在对话的卡片里；没装连廊插件时右栏说原因、给「重试」；「收起改动」关掉右栏；整个评审没有打开任何网页 | PASS | https://gitea.example/rc001/gxqt-fdyworkbench/pulls/13 |
+| 点「看改动」在右侧栏读 PR 的差异，不挤在对话的卡片里；没装连廊插件时右栏说原因、给「重试」 | PASS | https://gitea.example/rc001/gxqt-fdyworkbench/pulls/13 |
+| 右栏里 PR 的文件排成文件树（只有一个子文件夹的连成一行，如 src/main），不再是一串截断的长路径；先显示第一个文件的差异，点哪个文件看哪个，文件夹能收起展开 | PASS |  |
+| 「收起改动」关掉右栏；整个评审没有打开任何网页 | PASS | https://gitea.example/rc001/gxqt-fdyworkbench/pulls/13 |
 | 阿桂的设定里「手上的任务」把这件活写成「等你评审」，不是「等你确认」 | PASS |  |
 | 评审要求修改后卡片重新干活：PR 已开，进度停在「组织评审」、写「返工中」，不退回「编码」 | PASS |  |
 | 返工里主理停下问人：「查看请求」页写的是要定的事（不是方案原文）和「在下面的输入框回复阿桂，它接着做」，在下面输入框回复后回到对话 | PASS |  |

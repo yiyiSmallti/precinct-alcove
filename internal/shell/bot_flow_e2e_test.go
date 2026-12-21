@@ -531,25 +531,51 @@ func TestBotFlowEndToEnd(t *testing.T) {
 		})
 	}
 	shot("03e-flow-diff-unavailable")
-	if err == nil {
-		// How a read diff lays out in the pane: the 连廊 plugin is not here,
-		// so the answer it gives (e2e/orgcode_test.go) is put in its place.
-		s.mu.Lock()
-		r := chat.flowReviews[cardID]
-		r.diffErr, r.loaded, r.truncated = "", true, false
-		r.files = worktree.ParseGitDiff(flowSampleDiff)
-		for _, f := range r.files {
-			r.open["flow-diff:"+cardID+"\x00"+f.Path] = true // a short diff opens by itself
+	fatal("点「看改动」在右侧栏读 PR 的差异，不挤在对话的卡片里；没装连廊插件时右栏说原因、给「重试」", err, prURL)
+
+	// How a read diff lays out in the pane: the 连廊 plugin is not here, so
+	// the answer it gives (e2e/orgcode_test.go) is put in its place. The
+	// files are a tree, single-child folders one row; the first file's diff
+	// shows under it, a click shows another's, a folder closes.
+	s.mu.Lock()
+	r := chat.flowReviews[cardID]
+	r.diffErr, r.loaded, r.truncated = "", true, false
+	r.files = worktree.ParseGitDiff(flowSampleDiff)
+	s.mu.Unlock()
+	const controller, jsp, javaDir = "WorkRecordController.java", "list.jsp", "java/com/guoxinqitong/workrecord"
+	err = wait("右栏把 PR 的文件排成树，先显示第一个文件的差异", 10*time.Second, func() bool {
+		for _, row := range []string{"src/main", javaDir, "webapp/workrecord", controller, jsp} {
+			if !hasExact(tt, row) {
+				return false
+			}
 		}
-		s.mu.Unlock()
-		err = wait("右栏列出 PR 的文件和差异", 10*time.Second, func() bool {
-			return onScreen("2 个文件") && onScreen("WorkRecordController.java") && onScreen("receiptStatusFilter") && hasExact(tt, "PR 改动")
+		return onScreen("2 个文件") && onScreen("receiptStatusFilter") && !onScreen(`id="export"`) && !onScreen("src/main/java/com/guoxinqitong/workrecord/"+controller)
+	})
+	shot("03e2-flow-diff-tree")
+	if err == nil {
+		err = tt.Click(jsp)
+	}
+	if err == nil {
+		err = wait("点另一个文件看它的差异", 10*time.Second, func() bool {
+			return onScreen(`id="export"`) && !onScreen("receiptStatusFilter") && chat.flowReviews[cardID].sel == "src/main/webapp/workrecord/"+jsp
 		})
 	}
-	shot("03e2-flow-diff-pane")
+	shot("03e3-flow-diff-tree-file")
 	if err == nil {
-		err = tt.Click("收起改动")
+		err = tt.Click(javaDir)
 	}
+	if err == nil {
+		err = wait("收起文件夹", 10*time.Second, func() bool { return !hasExact(tt, controller) && hasExact(tt, jsp) })
+	}
+	if err == nil {
+		err = tt.Click(javaDir)
+	}
+	if err == nil {
+		err = wait("再展开文件夹", 10*time.Second, func() bool { return hasExact(tt, controller) })
+	}
+	fatal("右栏里 PR 的文件排成文件树（只有一个子文件夹的连成一行，如 src/main），不再是一串截断的长路径；先显示第一个文件的差异，点哪个文件看哪个，文件夹能收起展开", err, "")
+
+	err = tt.Click("收起改动")
 	if err == nil {
 		err = wait("收起改动", 10*time.Second, func() bool {
 			return !inPane(flowDetailDiff) && !hasExact(tt, "PR 改动") && hasExact(tt, "看改动")
@@ -558,7 +584,7 @@ func TestBotFlowEndToEnd(t *testing.T) {
 	if err == nil && len(tt.OpenedURLs()) != opened {
 		err = fmt.Errorf("评审时打开了网页 %q", tt.OpenedURLs()[opened:])
 	}
-	fatal("点「看改动」在右侧栏读 PR 的差异，不挤在对话的卡片里；没装连廊插件时右栏说原因、给「重试」；「收起改动」关掉右栏；整个评审没有打开任何网页", err, prURL)
+	fatal("「收起改动」关掉右栏；整个评审没有打开任何网页", err, prURL)
 
 	// The bot's settings list the card among its work as waiting on the
 	// review, not on the user.
