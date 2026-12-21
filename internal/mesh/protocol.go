@@ -134,7 +134,7 @@ const (
 	MethodRuntimeCommands = "remote.runtime.commands"
 
 	// Remote Desktop (screen sharing + synced audio + mouse/keyboard control).
-	// Strictly direct/P2P only: relayed sessions are always rejected.
+	// Direct and P2P remain preferred, while relay is available for testing.
 	MethodScreenList     = "remote.screen.list"
 	MethodScreenStart    = "remote.screen.start"
 	MethodScreenStop     = "remote.screen.stop"
@@ -157,15 +157,10 @@ const (
 	NotifyScreenState      = "remote.screen.state"
 )
 
-// IsDirectOnlyMethod reports whether method requires a direct or P2P-punched
-// transport and must never run over a relay.
+// IsDirectOnlyMethod reports methods that must never run over a relay.
+// Remote desktop methods are relay-capable for traffic measurement.
 func IsDirectOnlyMethod(method string) bool {
-	switch method {
-	case MethodScreenList, MethodScreenStart, MethodScreenStop, MethodScreenKeyframe, MethodScreenInput:
-		return true
-	default:
-		return false
-	}
+	return false
 }
 
 // IsReadOnlyMethod reports whether method is safe for RoleReadOnly peers.

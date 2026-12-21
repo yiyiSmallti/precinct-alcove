@@ -481,7 +481,6 @@ public extension RemoteSession {
     /// are read in order by the desktop, so a lost movement is not allowed to
     /// hold back the next one.
     func postScreenInput(_ req: ScreenInputRequest) {
-        guard transport.isDirectOrPunched else { return }
         rpc.notify(RemoteMethod.screenInput, req)
     }
 }

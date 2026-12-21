@@ -374,20 +374,17 @@ final class AppModel {
 
     var online: Bool { if case .online = link { return true } else { return false } }
 
-    /// Returns the active session only if it is already direct (LAN/UPnP) or
-    /// P2P-punched — never a relayed session.
-    var activeDirectSession: RemoteSession? {
-        guard let s = session, s.transport.isDirectOrPunched else { return nil }
-        return s
-    }
+    /// Returns the active session, including a relay session used for the
+    /// remote-desktop traffic experiment.
+    var activeRemoteSession: RemoteSession? { session }
 
-    /// Opens a fresh session strictly over direct TCP or P2P-punched QUIC,
-    /// without ever falling back to a relay.
-    func openDirectOnlySession() async throws -> RemoteSession {
+    /// Opens a fresh session using the normal direct-first policy. A relay is
+    /// allowed so its remote-desktop traffic can be measured.
+    func openRemoteSession() async throws -> RemoteSession {
         guard let local = identity else { throw AlcoveError.refused(String(localized: "设备密钥未就绪")) }
         guard let desktop = active else { throw AlcoveError.refused(String(localized: "未选择已配对的电脑")) }
         if desktop.isDemo { throw AlcoveError.refused(String(localized: "演示模式不支持远程桌面")) }
-        return try await Connector.connectDirectOnly(local: local, to: desktop, account: account)
+        return try await Connector.connect(desktop, local: local).1
     }
 
     private static var desktopsURL: URL {

@@ -158,6 +158,7 @@
 "远程桌面" = "Remote desktop";
 "纯直连投屏 + 同步音频 + 键鼠控制（不走中继）" = "Screen, audio, keyboard and mouse over a direct connection";
 "重试直连" = "Retry direct connection";
+"重试连接" = "Retry connection";
 "连接方式" = "Connection type";
 "连接日志" = "Connection log";
 "连接" = "Connect";
@@ -438,7 +439,11 @@
 "无法启动" = "Could not start";
 "轻点关闭" = "Tap to close";
 "正在建立直连（局域网 / P2P 打洞，不走中继）…" = "Connecting directly over LAN or P2P without a relay…";
+"正在建立远程桌面连接（直连优先，可用中继测试）…" = "Connecting to the remote desktop, direct first with relay testing…";
+"直连优先，支持中继流量测试" = "Direct first, with relay traffic testing";
+"已接收流量" = "Received traffic";
 "无法建立直连远程桌面" = "Couldn’t connect directly to the remote desktop";
+"无法建立远程桌面连接" = "Couldn’t connect to the remote desktop";
 "提示：Mac 端尚未授予「辅助功能」权限，当前仅可观看，无法控制键鼠" = "Enable Accessibility on your Mac to use the keyboard and mouse. For now you can only watch.";
 "检测中…" = "Checking…";
 "已收帧数" = "Frames received";

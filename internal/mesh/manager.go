@@ -1065,35 +1065,15 @@ func (m *Manager) NotifyPeer(deviceID, method string, params any) bool {
 	return len(sessions) > 0
 }
 
-// NotifyPeerDirect enqueues a live notification only to direct or
-// P2P-punched inbound sessions of deviceID, never to relayed sessions.
-func (m *Manager) NotifyPeerDirect(deviceID, method string, params any) bool {
-	m.mu.Lock()
-	var sessions []*inboundSession
-	for _, s := range m.inbound[deviceID] {
-		if s.local || s.transport == TransportDirect || s.transport == TransportPunched {
-			sessions = append(sessions, s)
-		}
-	}
-	m.mu.Unlock()
-	for _, s := range sessions {
-		s.enqueue(method, params)
-	}
-	return len(sessions) > 0
-}
-
-// DirectQueueStats returns the maximum send-queue occupancy and capacity across
-// active direct/P2P inbound sessions for deviceID, used by the screen manager's
-// adaptive bitrate controller to detect link congestion without extra round-trips.
-func (m *Manager) DirectQueueStats(deviceID string) (queued, capacity int) {
+// QueueStats returns the maximum send-queue occupancy and capacity across all
+// active inbound sessions for deviceID.
+func (m *Manager) QueueStats(deviceID string) (queued, capacity int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, s := range m.inbound[deviceID] {
-		if s.local || s.transport == TransportDirect || s.transport == TransportPunched {
-			q, c := len(s.notifyCh), cap(s.notifyCh)
-			if c > capacity || (c == capacity && q > queued) {
-				queued, capacity = q, c
-			}
+		q, c := len(s.notifyCh), cap(s.notifyCh)
+		if c > capacity || (c == capacity && q > queued) {
+			queued, capacity = q, c
 		}
 	}
 	return queued, capacity
@@ -1891,9 +1871,8 @@ func (h *inboundHandler) Notify(method string, params json.RawMessage) {
 		h.m.mu.Lock()
 		peer := h.sess.peer
 		allowed := h.sess.local || h.m.AllowControl()
-		direct := h.sess.local || (h.sess.transport != TransportRelay && h.sess.transport != TransportAlcoveRelay)
 		h.m.mu.Unlock()
-		if !allowed || !direct || peer.Role == RoleReadOnly || h.m.Handler == nil {
+		if !allowed || peer.Role == RoleReadOnly || h.m.Handler == nil {
 			return
 		}
 		_, _ = h.m.Handler.HandleRemoteRequest(context.Background(), peer, method, params)
