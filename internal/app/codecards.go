@@ -590,12 +590,62 @@ func (a *App) promptSession(ctx context.Context, plugin, ws, sid, text string) (
 	if a.Sidecars.IsBotsBrain(plugin) && a.sessionEnded(ws, sid, true) != "" {
 		return "", nil
 	}
-	if c, ok := a.cardExec(plugin, ws, sid); ok {
+	c, ok := a.cardExec(plugin, ws, sid)
+	if !ok {
+		var err error
+		if c, ok, err = a.reopenCardHand(ctx, plugin, ws, sid, text); err != nil {
+			return "", err
+		}
+	}
+	if ok {
 		out, err := a.handInput(ctx, c, mesh.TaskInputRequest{WorkspaceID: ws, SessionID: sid, Text: text})
 		msg, _ := out["messageId"].(string)
 		return msg, err
 	}
 	return a.promptForPlugin(ctx, plugin, ws, sid, text)
+}
+
+// reopenCardHand opens the hand again for a follow-up of the brain on an
+// executor its card's hand no longer has: the hand went while the card
+// waited on a person (checkHand: this device restarted during the
+// organisation's review), and 要求修改 brings the brain back to that
+// session with task.input, not a new task.start. The hand opens as for
+// task.start with the session's own task id, so it takes the session back
+// from its grant (hostCodeTaskStart) instead of starting another, and its
+// turns, their ends and the delivery go the hand's way again. The grant
+// names the card, so of a bot's cards sharing the workspace the session's
+// own is the one. An executor that ran on another device has no grant here
+// and is left as before.
+func (a *App) reopenCardHand(ctx context.Context, plugin, ws, sid, text string) (board.Card, bool, error) {
+	if !a.Sidecars.IsBotsBrain(plugin) {
+		return board.Card{}, false, nil
+	}
+	hp, ok := a.handOf(sid)
+	if !ok {
+		return board.Card{}, false, nil
+	}
+	g, ok := a.grantFor(hp, sid)
+	if !ok || g.Unstarted || g.ReviewCard == "" || g.Workspace != ws {
+		return board.Card{}, false, nil
+	}
+	_, bot, _ := splitHandPlugin(hp)
+	if c, err := a.homeCardGet(g.ReviewCard); err != nil || c.Assignee != bot || c.WorkspaceID != ws || c.Hand != nil || board.Terminal(c.State) {
+		return board.Card{}, false, nil
+	}
+	// The brief only satisfies task.start: a started grant keeps its own.
+	res, err := a.cardTaskStart(ctx, plugin, sidecar.TaskRequest{ID: strings.TrimPrefix(sid, TaskSessionID(hp, "")), Bot: bot, CardID: g.ReviewCard,
+		Title: "返工", Prompt: text, Executor: g.Runtime, Worktree: g.Worktree, Permission: g.Permission})
+	if err != nil {
+		return board.Card{}, false, err
+	}
+	if !res.Accepted {
+		return board.Card{}, false, fmt.Errorf("%w: %s", sidecar.ErrNotPermitted, res.Reason)
+	}
+	if res.SessionID != sid {
+		return board.Card{}, false, fmt.Errorf("the card's hand took up %s, not %s", res.SessionID, sid)
+	}
+	c, ok := a.cardExec(plugin, ws, sid)
+	return c, ok, nil
 }
 
 // handOf is the hand plugin sid is a task of, when a bot here started it
