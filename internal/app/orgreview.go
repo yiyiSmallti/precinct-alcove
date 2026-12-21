@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
@@ -34,6 +35,8 @@ type OrgCodeReview struct {
 	Truncated bool   `json:"truncated,omitempty"`
 }
 
+var errOldReviewPlugin = errors.New("连廊插件不支持在对话里评审，请在插件页更新它")
+
 // Review actions on an organisation code Issue's pull request.
 const (
 	OrgReviewDiff    = "diff"
@@ -58,10 +61,13 @@ func (a *App) OrgCodeReview(ctx context.Context, p *board.Project, action, text 
 	switch {
 	case errors.Is(err, sidecar.ErrNotRunning):
 		return OrgCodeReview{}, errors.New("连廊插件没在运行")
+	case err != nil && strings.Contains(err.Error(), "onCodeDelivery op must be"):
+		// A 连廊 plugin from before op review: its SDK refuses the op.
+		return OrgCodeReview{}, errOldReviewPlugin
 	case err != nil:
 		return OrgCodeReview{}, err
 	case out.Op != "review":
-		return OrgCodeReview{}, errors.New("连廊插件不支持在对话里评审，请在插件页更新它")
+		return OrgCodeReview{}, errOldReviewPlugin
 	case !out.OK && out.Detail == "":
 		out.Detail = "连廊插件没有说原因"
 	}
