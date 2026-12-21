@@ -129,7 +129,7 @@ func (s *Shell) thread(c *ui.Context, pal *palette, th *threadList, track *ui.Sc
 			track.Y = math.MaxFloat32
 		}
 		th.place(c, track, folds)
-		sc := ui.List(c.Key("thread:"+key), &th.list, len(rows)).Grow(1).Padding(top, 32, foot+th.foot).Gap(16).TrackScroll(track)
+		sc := ui.List(c.Key("thread:"+key), &th.list, len(rows)).Grow(1).Padding(top, s.chatGutter(c), foot+th.foot).Gap(16).TrackScroll(track)
 		sc.ItemKey(func(i int) any { return rows[i].key })
 		sc.Rows(func(r ui.ListRow) {
 			if !s.viewing {

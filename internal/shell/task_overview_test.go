@@ -234,9 +234,18 @@ func TestOverviewSharesTheChangesPanelAndBackground(t *testing.T) {
 		switch {
 		case w >= 1560:
 			// Room for the pane beside the full column: the box keeps its
-			// width, and its place where the sheet has room either side.
-			if before.W != after.W || w == 1914 && before.X != after.X {
-				t.Fatalf("width %d changed composer: %v -> %v", w, before, after)
+			// width and centers cleanly in the body beside the docked pane.
+			if before.W != after.W {
+				t.Fatalf("width %d changed composer width: %v -> %v", w, before, after)
+			}
+			if w == 1914 {
+				sheetLeft := float32(gutter + railW + gutter + sideW + gutter)
+				bodyRight := float32(w-gutter) - sidePanelW - sideEdgeW
+				leftGap := after.X - sheetLeft
+				rightGap := bodyRight - (after.X + after.W)
+				if diff := leftGap - rightGap; diff < -4 || diff > 4 {
+					t.Fatalf("width %d composer not centered beside overview: leftGap=%.1f rightGap=%.1f (after=%v)", w, leftGap, rightGap, after)
+				}
 			}
 		case w >= 1280:
 			// Docked beside a conversation that gives way, never below the

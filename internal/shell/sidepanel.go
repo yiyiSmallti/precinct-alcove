@@ -571,7 +571,7 @@ func (s *Shell) sideToggleButton(c *ui.Context, pal *palette, v *wsView) {
 	if shown {
 		label = tx("收起右栏")
 	}
-	b := iconButton(c, pal, icPanel, label, shown)
+	b := iconButton(c, pal, icPanel, label, shown).Key("hdr-side-toggle")
 	if v.desk.layout == nil {
 		b.Tooltip(fmt.Sprintf(tx("%s（右键分屏与标签）"), label)).ContextMenu(func(m *ui.Menu) { s.deskEntry(m, v) })
 	}

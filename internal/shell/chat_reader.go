@@ -102,11 +102,21 @@ func (r *chatReader) openFind(q string) {
 }
 
 func (r *chatReader) buttons(c *ui.Context, pal *palette) {
-	if iconButton(c, pal, icOutline, tx("消息目录"), r.outline).Clicked() {
+	if iconButton(c, pal, icOutline, tx("消息目录"), r.outline).Key("hdr-outline").Clicked() {
 		r.outline, r.finding = !r.outline, false
 		r.filter, r.target = "", ""
 	}
-	if iconButton(c, pal, icSearch, tx("在对话中查找"), r.finding).Tooltip(withKey(tx("在对话中查找"), "F")).Clicked() {
+	if iconButton(c, pal, icSearch, tx("在对话中查找"), r.finding).Key("hdr-find").Tooltip(withKey(tx("在对话中查找"), "F")).Clicked() {
+		r.openFind(r.query)
+	}
+}
+
+func (r *chatReader) menuItems(m *ui.Menu) {
+	if m.Item(tx("消息目录")).Chosen() {
+		r.outline, r.finding = !r.outline, false
+		r.filter, r.target = "", ""
+	}
+	if m.Item(tx("在对话中查找")).Chosen() {
 		r.openFind(r.query)
 	}
 }
