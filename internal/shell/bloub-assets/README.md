@@ -3,8 +3,10 @@
 These SVG assets are sampled Flat playback frames generated from
 `@meowsora/bloub@0.1.3` under the package's MIT license.
 
-The generation input uses `BloubBot` with the `pebble` shape and maps the
-native avatar states as follows:
+The generation input uses `BloubBot` with the supported Flat shapes mapped from
+Alcove stonefaces. The avatar menu exposes the mapped Bloub shape and color
+choices while retaining Alcove stoneface IDs for backwards-compatible storage.
+Native avatar states map as follows:
 
 - `idle-0.svg` through `idle-7.svg` for an idle or sleeping Bot
 - `thinking-0.svg` through `thinking-7.svg` for a Bot that is running work
