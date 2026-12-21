@@ -5,7 +5,9 @@
 package bots
 
 import (
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -397,6 +399,76 @@ func Resolve(d Def, soul, dir string) Bot {
 // names of their own.
 var oldNames = map[string]string{"code": "编码", "maker": "造 bot"}
 
+// oldSouls are sha256 of the bodies (after the frontmatter, trimmed) of
+// the SOULs a first-party bot shipped with before. A bot whose SOUL is
+// still one of them was never changed by its owner and takes the new one.
+var oldSouls = map[string][]string{
+	"maker": {
+		"fe4bfba22c2221b7f25c03a9dde9e1e9a8c4cb0e288964c5c054903617380838", // 造 bot（1d1638b1）
+		"1a4eb1f6743f48f587cf9ac8b2ff9e159c48595dedf83a6e0fc7166c7971018e", // Loom（afbede35）
+		"c99497fa2197000edfff0da4b931f0310de5c0fa3650da013c03779f313cb7e4", // 石头头像（5f2e92f9）
+	},
+	"code": {
+		"7865fa084729e6a6ad48b37adddebd0a6a545b9c9b6027c37626f5ff4bb505e3", // 编码（a7f6974a）
+		"f34881b3d8426e21e2727e8547e14bb1b076a6bea2c78c1f1f8be698db954704", // Mason（afbede35）
+		"01159dbb8bacdd73a82b59e5fab4fb03998776ff044698e60f5280342f482e6b", // poteto-mode（cea383e3）
+	},
+}
+
+// splitSoul is a SOUL's frontmatter (with its --- lines) and its body.
+func splitSoul(text string) (front, body string) {
+	if !strings.HasPrefix(text, "---\n") && !strings.HasPrefix(text, "---\r\n") {
+		return "", text
+	}
+	end := strings.Index(text[3:], "\n---")
+	if end < 0 {
+		return "", text
+	}
+	end += 3 + len("\n---")
+	if nl := strings.IndexByte(text[end:], '\n'); nl >= 0 {
+		end += nl + 1
+	} else {
+		end = len(text)
+	}
+	return text[:end], text[end:]
+}
+
+func soulHash(body string) string {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(strings.ReplaceAll(body, "\r\n", "\n"))))
+	return hex.EncodeToString(sum[:])
+}
+
+// upgradeSoul gives a first-party bot the SOUL Alcove ships now when the
+// one it has is an older default; its frontmatter (the name) stays.
+func (s *Store) upgradeSoul(id string) error {
+	if len(oldSouls[id]) == 0 {
+		return nil
+	}
+	p := filepath.Join(s.dir(id), "SOUL.md")
+	raw, err := os.ReadFile(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	front, body := splitSoul(string(raw))
+	if !slices.Contains(oldSouls[id], soulHash(body)) {
+		return nil
+	}
+	shipped, err := firstParty.ReadFile("firstparty/" + id + "/SOUL.md")
+	if err != nil {
+		return err
+	}
+	shippedFront, newBody := splitSoul(string(shipped))
+	if front == "" {
+		front = shippedFront
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return fsutil.WriteFile(p, []byte(front+newBody), 0o600)
+}
+
 // renameSoul changes the name line of a bot's SOUL.md frontmatter from old
 // to name, the rest as the owner left it. It reads the line as
 // personal.ParseSoul does: CRLF or LF, the value bare or quoted.
@@ -508,6 +580,9 @@ func (s *Store) Seed() error {
 			}
 		}
 		if _, err := s.Put(d, ""); err != nil {
+			return err
+		}
+		if err := s.upgradeSoul(id); err != nil {
 			return err
 		}
 		// The first-party bots took names of their own (编码 → Mason,

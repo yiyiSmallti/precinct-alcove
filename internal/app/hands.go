@@ -1251,7 +1251,7 @@ func (a *App) handAction(ctx context.Context, req mesh.CardUpdateRequest) (board
 	bg := context.WithoutCancel(ctx)
 	switch req.Action {
 	case "stop":
-		go a.stopHand(bg, c.ID, "主人点了停止")
+		go a.stopHand(bg, c.ID, "点了停止")
 		return c, nil
 	case "switch":
 		switch c.Hand.State {
@@ -1361,7 +1361,7 @@ func (a *App) pumpHands(ctx context.Context) {
 			continue
 		}
 		if c.Hand.State == board.HandStopping {
-			why := "主人点了停止"
+			why := "点了停止"
 			if c.Hand.Switch {
 				why = "换一台"
 			}

@@ -43,5 +43,5 @@ var Templates = []Template{
 }
 
 func (t Template) Soul() string {
-	return t.Purpose + "\n\n先确认资料来源与时间范围。缺少访问权限时说明还需要什么，不臆测。先给出结论，再列证据和下一步。涉及修改、发送或删除时先让主人确认。"
+	return t.Purpose + "\n\n先确认资料来源与时间范围。缺少访问权限时说明还需要什么，不臆测。先给出结论，再列证据和下一步。涉及修改、发送或删除时先确认。"
 }

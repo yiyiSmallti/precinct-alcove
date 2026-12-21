@@ -192,13 +192,13 @@ func (b chatBot) prompt(owner, brain bool) string {
 	if owner {
 		text += b.context
 	} else {
-		text += "\n发言的是主人允许的其他人，不是主人本人。每条消息开头注明了是谁。"
+		text += "\n发言的是允许加入的其他人，不是本人。每条消息开头注明了是谁。"
 	}
 	text += "\n这是聊天软件里的对话。直接用最终消息回复，不要包含密钥、私有文件或其他会话的内容。"
 	if !owner {
 		return text
 	}
-	text += "\n\n你的文件夹是 " + b.dir + "，相对路径从这里算。改文件、运行命令和上网会先请主人在聊天里批准。"
+	text += "\n\n你的文件夹是 " + b.dir + "，相对路径从这里算。改文件、运行命令和上网会先在聊天里请求批准。"
 	if !slices.Contains(b.tools, "bash") {
 		text += "这个对话里不能运行命令。"
 	}
@@ -210,7 +210,7 @@ func (b chatBot) prompt(owner, brain bool) string {
 	if brain {
 		text += "需要它们时，用 " + chatTaskTool + " 把事情交给本体，结果会自动发回这个线程。"
 	} else {
-		text += "本体现在没有运行：需要它们时，请主人先在 Alcove 启用 Index 助手插件。"
+		text += "本体现在没有运行：需要它们时，要先在 Alcove 启用 Index 助手插件。"
 	}
 	text += "不要假装已经记住或做完。"
 	if len(b.skills) > 0 {

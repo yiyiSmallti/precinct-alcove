@@ -270,7 +270,7 @@ func (a *App) whyNot(dv deviceView, b bots.Bot, c board.Card, needs HandNeeds) [
 		why = append(why, "不在这个 bot 能去的设备里")
 	}
 	if c.Device != "" && c.Device != "auto" && c.Device != dv.id {
-		why = append(why, "主人给这张卡片指定了别的设备")
+		why = append(why, "这张卡片指定了别的设备")
 	}
 	if b.Hands.Sandbox && (f.Sandbox == "" || f.Sandbox == "none") {
 		why = append(why, "不支持沙盒")

@@ -468,7 +468,7 @@ func (l *link) pair(m message) {
 func (l *link) turnAway(m message, now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.notice(m, "away", "这个 Bot 只对本人和白名单成员开放。需要使用时，请把你的用户 ID 发给 Bot 的主人："+m.Sender, noticeEvery, now)
+	l.notice(m, "away", "这个 Bot 只对本人和白名单成员开放。需要使用时，请把你的 ID 发给 Bot 的所有者："+m.Sender, noticeEvery, now)
 }
 
 // notice sends text unless the same kind went to the same person in the same
