@@ -88,12 +88,12 @@ func TestLiveHelperRelay(t *testing.T) {
 	m := New(liveRelay{video})
 	defer m.Close()
 	start := time.Now()
-	out, err := m.Start(context.Background(), "local-test", 1, mesh.ScreenStartRequest{MaxWidth: 1920, FPS: 60, BitrateKbps: 4000, Audio: true, LocalCursor: true})
+	out, err := m.Start(context.Background(), "local-test", 1, mesh.ScreenStartRequest{MaxWidth: 1920, FPS: 60, BitrateKbps: 4000, Audio: true, LocalCursor: true, FrameFeedback: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer m.Stop("local-test")
-	if out.Width > 1920 || out.FPS != 60 || out.LocalCursor {
+	if out.Width > 1920 || out.FPS != 60 || out.LocalCursor || !out.OrderedInput {
 		t.Fatalf("bad relay profile: %+v", out)
 	}
 	select {

@@ -179,6 +179,9 @@ public final class RemoteSession: @unchecked Sendable {
         self.rpc = rpc
         rpc.onNotification = { [weak self] method, line in
             guard let self, let n = RemoteNotification.decode(method: method, line: line) else { return }
+            if case .screenVideo(let frame) = n, let id = frame.probeID {
+                self.acknowledgeFrame(id)
+            }
             self.lock.lock()
             let hs = Array(self.handlers.values)
             self.lock.unlock()

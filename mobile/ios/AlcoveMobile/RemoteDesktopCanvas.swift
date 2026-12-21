@@ -34,6 +34,7 @@ final class RemoteDesktopCanvas: UIView, UITextFieldDelegate {
 
     private var touch = ScreenTouch(viewport: ScreenViewport(content: .zero, area: .zero), mode: .direct)
     private var pacer = ScreenInputPacer()
+    var interacting: Bool { touch.isTouching || pacer.isWaiting }
     private var fingers: [UITouch] = []
     private var upright = true
     private var keyboardHeight: CGFloat = 0

@@ -818,3 +818,4 @@
 "高画质约 2.5 GB/小时" = "High quality ≈ 2.5 GB/h";
 "远程桌面需要直连、打洞或高速中继" = "Remote desktop requires a direct connection, P2P or a fast relay.";
 "直连和打洞未成功，高速中继不可用。请检查电脑端配置后重试。" = "Direct and P2P connections failed and the fast relay is unavailable. Check the desktop settings and try again.";
+"画面传输往返" = "Video round trip";
