@@ -223,9 +223,14 @@ jobs:
           path: ${{ runner.temp }}/signed-plugins
           key: signed-plugins-${{ matrix.target }}-none
           restore-keys: signed-plugins-${{ matrix.target }}-
+      # The runner's own sources (packages.microsoft.com) answered 403 once,
+      # which fails apt-get update though Ubuntu's lists came in; the install
+      # still fails when nsis is really missing.
       - name: Install NSIS
         if: matrix.target == 'windows-amd64'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq nsis >/dev/null
+        run: |
+          sudo apt-get update -qq || echo "::warning::apt-get update failed; installing from the lists it got"
+          sudo apt-get install -y -qq nsis >/dev/null
       - name: Build Linux host
         if: startsWith(matrix.target, 'linux-')
         timeout-minutes: 40
@@ -333,7 +338,8 @@ jobs:
     needs: gate
     if: needs.gate.outputs.release == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Usually 3–4 minutes; publish waits for it, so a stuck one is cut short.
+    timeout-minutes: 20
     continue-on-error: ${{ github.event_name == 'push' }}
     permissions:
       contents: write
@@ -360,7 +366,16 @@ jobs:
         with:
           packages: ''
           log-accepted-android-sdk-licenses: false
-      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+      # Usually under half a minute, but Google's mirror once took 30
+      # minutes for 23% of the NDK: a slow download is started over.
+      - name: Install the SDK packages
+        timeout-minutes: 13
+        run: |
+          for attempt in 1 2; do
+            timeout 6m sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358' && exit 0
+            echo "::warning::sdkmanager attempt $attempt failed or took over 6 minutes"
+          done
+          exit 1
       - run: npm ci --ignore-scripts --no-audit
       - name: Build and sign the APK
         env:
@@ -400,6 +415,13 @@ jobs:
 
   publish:
     needs: [gate, build, android]
+    # A release goes out without the APK when the Android job failed or timed
+    # out: continue-on-error covers a failure, not a timeout, which would
+    # otherwise skip publish and leave the version a draft. A dry run needs
+    # all of it.
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      (needs.android.result == 'success' || github.event_name == 'push')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
