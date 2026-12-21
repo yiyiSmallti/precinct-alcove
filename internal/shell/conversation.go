@@ -571,6 +571,8 @@ func (s *Shell) queueList(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			ui.Row(c).Key(fmt.Sprintf("steer:%d", i)).Height(24).Gap(8).AlignItems(ui.Center).Children(func() {
 				markTag(c, pal, t.Accent, tx("即将插入"))
 				ui.Text(c, singleLinePreview(st)).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				// The runtime reads it between two steps: a long command holds it back.
+				ui.Text(c, tx("当前步骤结束后送达")).FontSize(12).TextColor(pal.subtle).Shrink(0).SingleLine()
 			})
 		}
 		if tk.pendingImmediate != "" {
