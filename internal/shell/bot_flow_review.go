@@ -176,7 +176,7 @@ func (s *Shell) flowReviewDiff(c *ui.Context, pal *palette, ch *botChat, it *app
 			}
 		}
 	}
-	ui.Column(c).Padding(12, 16, 10).Gap(4).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+	ui.Column(c).Padding(12, 16, 8).Gap(4).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Text(c, it.Title).FontSize(13).FontWeight(600).MaxLines(2).Ellipsis("…")
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, fmt.Sprintf(tx("%d 个文件"), len(r.files))).FontSize(12).TextColor(pal.subtle)
@@ -207,7 +207,7 @@ func (s *Shell) flowReviewDiff(c *ui.Context, pal *palette, ch *botChat, it *app
 	file := func() {
 		f := r.files[chosen]
 		ui.Column(c).Key("flow-file:" + f.Path).Grow(1).MinHeight(0).MinWidth(0).Children(func() {
-			ui.Column(c).Gap(2).Padding(10, 16, 8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+			ui.Column(c).Gap(2).Padding(8, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					fileTypeIcon(c, pal, f.Path, 14)
 					ui.Text(c, path.Base(f.Path)).FontSize(12.5).FontWeight(600).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
