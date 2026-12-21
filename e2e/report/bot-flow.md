@@ -1,6 +1,6 @@
 # Bot 对话里的进度卡片、交付提醒和侧栏排序
 
-darwin/arm64 · 2026-12-21T13:01:48Z
+darwin/arm64 · 2026-12-21T13:48:59Z
 
 复现：`ALCOVE_E2E_NODE=… ALCOVE_E2E_INDEX_BIN=… ALCOVE_RUNTIME_MODULES=… go test -tags e2e ./internal/shell -run '^TestBotFlowEndToEnd$' -count=1 -v`（三个路径写绝对路径）。真实 Index 运行时；模型是假模型；方案和开工通知走宿主的 bots.post，卡片的手和执行者走 App.SandboxOpen / App.CardTaskStart，开 PR 和评审通过走宿主的 cards.update。
 
@@ -17,7 +17,7 @@ darwin/arm64 · 2026-12-21T13:01:48Z
 | 点「合并」先问一次（「确认合并」「取消」，说明合并后 Issue 记为完成），「取消」回到原样 | PASS |  |
 | 点「要求修改」在卡片上展开写修改意见的框，写好点「发回修改」交给连廊插件（这里没装，卡片上说原因、写的话留着），「取消」收起 | PASS |  |
 | 点「看改动」在右侧栏读 PR 的差异，不挤在对话的卡片里；没装连廊插件时右栏说原因、给「重试」 | PASS | https://gitea.example/rc001/gxqt-fdyworkbench/pulls/13 |
-| 右栏分两列：左边 PR 的文件树（只有一个子文件夹的连成一行，如 src/main），右边所选文件的差异，对话被挤窄时卡片步骤只留当前一步的名字；先显示第一个文件，点哪个文件看哪个，文件夹能收起展开 | PASS |  |
+| 右栏分两列：左边 PR 的文件树（只有一个子文件夹的连成一行，如 src/main；行里只有文件名和改动字母，行数在右边文件头），右边所选文件的差异，对话被挤窄时卡片步骤只留当前一步的名字；先显示第一个文件，点哪个文件看哪个，文件夹能收起展开 | PASS |  |
 | 「收起改动」关掉右栏、卡片的步骤名字都回来；整个评审没有打开任何网页 | PASS | https://gitea.example/rc001/gxqt-fdyworkbench/pulls/13 |
 | 阿桂的设定里「手上的任务」把这件活写成「等你评审」，不是「等你确认」 | PASS |  |
 | 评审要求修改后卡片重新干活：PR 已开，进度停在「组织评审」、写「返工中」，不退回「编码」 | PASS |  |

@@ -290,9 +290,12 @@ func prTree(files []worktree.FileDiff, shut map[string]bool) []prTreeRow {
 
 // prTreeLine is a row of the tree, drawn as the files column draws one: a
 // folder opens and closes, a file is chosen, its name in its change's
-// color with the change's letter and lines.
+// color with the change's letter. A pull request's tree runs deep (a Java
+// package is four folders) in a narrow column, so it steps in half as far
+// as the files column and leaves a file's lines to its head beside it: the
+// name keeps the room.
 func prTreeLine(c *ui.Context, pal *palette, r *flowReview, row prTreeRow, f *worktree.FileDiff) {
-	line := ui.Row(c).Key("flow-tree-row:"+row.path).Height(28).Gap(8).Padding(0, 8, 0, treeIndent(row.depth)).
+	line := ui.Row(c).Key("flow-tree-row:"+row.path).Height(28).Gap(8).Padding(0, 8, 0, float32(8+min(row.depth, 12)*8)).
 		AlignItems(ui.Center).Radius(7).Cursor(ui.CursorPointer).Focusable().Label(row.name).Transition(fade)
 	switch {
 	case f != nil && r.sel == row.path:
@@ -317,7 +320,8 @@ func prTreeLine(c *ui.Context, pal *palette, r *flowReview, row prTreeRow, f *wo
 			return
 		}
 		fileTypeIcon(c, pal, row.path, 14)
-		name := ui.Text(c, row.name).FontSize(12.5).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Tooltip(row.path)
+		name := ui.Text(c, row.name).FontSize(12.5).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).
+			Tooltip(fmt.Sprintf("%s  +%d −%d", row.path, f.Added, f.Removed))
 		st := fileops.GitFileStatus(f.Status)
 		if col, ok := gitColor(c, pal, st); ok {
 			name.TextColor(col)
@@ -325,7 +329,6 @@ func prTreeLine(c *ui.Context, pal *palette, r *flowReview, row prTreeRow, f *wo
 				ui.Text(c, b).FontSize(10.5).FontWeight(600).TextColor(col).Shrink(0).Tooltip(tx(diffStatusLabels[f.Status]))
 			}
 		}
-		changeStat(c, pal, pal.content, f.Added, f.Removed)
 	})
 	if line.Clicked() {
 		if f == nil {
@@ -389,7 +392,7 @@ const (
 	// tree, flowTreeW wide, and the chosen file's diff side by side. For
 	// it the pane squeezes the conversation down to flowDiffRoom.conv.
 	flowDiffW float32 = 900
-	flowTreeW float32 = 240
+	flowTreeW float32 = 280
 )
 
 // flowDiffRoom is the room of the pane that shows a pull request's diff.
