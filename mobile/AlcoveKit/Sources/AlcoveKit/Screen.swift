@@ -47,8 +47,12 @@ public struct ScreenStartRequest: Codable, Sendable, Equatable {
     public var audio: Bool
     public var localCursor: Bool?
 
+    public var frameFeedback: Bool?
+
     public static func interactive(displayID: UInt32?) -> ScreenStartRequest {
-        ScreenStartRequest(displayId: displayID, maxWidth: 1920, fps: 60, bitrateKbps: 4000, audio: true, localCursor: false)
+        var req = ScreenStartRequest(displayId: displayID, maxWidth: 1920, fps: 60, bitrateKbps: 4000, audio: true, localCursor: false)
+        req.frameFeedback = true
+        return req
     }
 
     public init(displayId: UInt32? = nil, maxWidth: Int? = 0, fps: Int? = 60, bitrateKbps: Int? = 0, audio: Bool = true, localCursor: Bool? = nil) {
@@ -66,6 +70,7 @@ public struct ScreenStartResponse: Codable, Sendable, Equatable {
     public var width: Int
     public var height: Int
     public var fps: Int
+    public var orderedInput: Bool?
     public var videoCodec: String
     public var localCursor: Bool?
     public var audioCodec: String?
@@ -99,6 +104,8 @@ public struct ScreenInputRequest: Codable, Sendable, Equatable {
 
 public struct ScreenVideoPush: Codable, Sendable {
     public var seq: UInt64
+    public var probeID: UInt64?
+    public var roundTripMs: Int?
     public var ptsUs: Int64
     public var keyframe: Bool?
     public var width: Int?
@@ -129,6 +136,16 @@ public extension RemoteSession {
         guard canStreamScreen else {
             throw AlcoveError.refused(String(localized: "远程桌面需要直连、打洞或高速中继"))
         }
+    }
+
+    /// Sent by the reader, independent of the UI thread and the decoder.
+    func acknowledgeFrame(_ id: UInt64) {
+        guard canStreamScreen, id > 0 else { return }
+        struct FrameAck: Encodable {
+            let kind = "frameAck"
+            let probeID: UInt64
+        }
+        rpc.notify(RemoteMethod.screenInput, FrameAck(probeID: id))
     }
 
     func screenList(allowFastRelay: Bool = false) async throws -> ScreenListResponse {

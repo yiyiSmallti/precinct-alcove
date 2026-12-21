@@ -186,3 +186,27 @@ final class ScreenTouchTests: XCTestCase {
         XCTAssertNil(MacKey.code(for: "中"))
     }
 }
+
+extension ScreenTouchTests {
+    func testTrackpadFirstStrokeAndTapJitter() {
+        var t = touch(upright, .trackpad)
+        _ = t.began([CGPoint(x: 25, y: 300)], at: 1)
+        XCTAssertTrue(t.moved([CGPoint(x: 27, y: 300)], at: 1.01).isEmpty)
+        XCTAssertEqual(kinds(t.ended(left: 0, at: 1.02)), ["move", "leftDown", "leftUp"])
+        _ = t.began([CGPoint(x: 25, y: 300)], at: 2)
+        let first = t.moved([CGPoint(x: 29, y: 300)], at: 2.01)
+        XCTAssertEqual(kinds(first), ["move"])
+        XCTAssertGreaterThan(t.cursor.x, 0.5)
+        XCTAssertTrue(t.ended(left: 0, at: 2.02).isEmpty)
+    }
+
+    func testPacerForHighRefreshMovementAndDrag() {
+        for kind in ["move", "leftDrag"] {
+            var p = ScreenInputPacer()
+            for i in 0..<8 {
+                let req = ScreenInputRequest(kind: kind, x: Double(i) / 10, y: 0.3)
+                XCTAssertEqual(p.push(req, at: Double(i) / 120), [req])
+            }
+        }
+    }
+}

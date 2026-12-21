@@ -117,6 +117,8 @@ type Manager struct {
 	waitCh      chan helperReply
 	videoSeq    atomic.Uint64
 	audioSeq    atomic.Uint64
+	feedback    *frameFeedback
+	probeID     uint64
 }
 
 type helperReply struct {
@@ -279,7 +281,7 @@ func (m *Manager) readLoop(cmd *exec.Cmd, stdout io.Reader, replies chan helperR
 			}
 		case frameVideo, frameAudio:
 			m.mu.Lock()
-			viewer, route := m.viewerID, m.route
+			viewer, route, feedback := m.viewerID, m.route, m.feedback
 			active := m.cmd == cmd && m.streaming
 			m.mu.Unlock()
 			if !active || viewer == "" || route.Send == nil {
@@ -298,6 +300,7 @@ func (m *Manager) readLoop(cmd *exec.Cmd, stdout io.Reader, replies chan helperR
 					_ = m.Keyframe(viewer)
 				}
 				if send {
+					m.markVideo(feedback, &v, time.Now())
 					route.Send(mesh.NotifyScreenVideo, v)
 				}
 			}
@@ -645,6 +648,10 @@ func (m *Manager) Start(ctx context.Context, peerID string, connID uint64, req m
 	}
 	m.stopABRLocked()
 	m.route = route
+	m.feedback = newFrameFeedback(req, route.FastRelay)
+	if m.feedback != nil {
+		req.BitrateKbps = m.feedback.rate
+	}
 	m.viewerID = peerID
 	m.connID = connID
 	m.inputSent, m.inputFailed = false, false
@@ -697,16 +704,17 @@ func (m *Manager) Start(ctx context.Context, peerID string, connID uint64, req m
 	m.mu.Unlock()
 	log.Printf("screen: capture started, accessibility=%t size=%dx%d fps=%d fastRelay=%t localCursor=%t", rep.Permissions.Accessibility, rep.Width, rep.Height, rep.FPS, route.FastRelay, rep.LocalCursor)
 	return mesh.ScreenStartResponse{
-		DisplayID:   rep.DisplayID,
-		Width:       rep.Width,
-		Height:      rep.Height,
-		FPS:         rep.FPS,
-		VideoCodec:  rep.VideoCodec,
-		LocalCursor: rep.LocalCursor,
-		AudioCodec:  rep.AudioCodec,
-		SampleRate:  rep.SampleRate,
-		Channels:    rep.Channels,
-		Permissions: rep.Permissions,
+		OrderedInput: true,
+		DisplayID:    rep.DisplayID,
+		Width:        rep.Width,
+		Height:       rep.Height,
+		FPS:          rep.FPS,
+		VideoCodec:   rep.VideoCodec,
+		LocalCursor:  rep.LocalCursor,
+		AudioCodec:   rep.AudioCodec,
+		SampleRate:   rep.SampleRate,
+		Channels:     rep.Channels,
+		Permissions:  rep.Permissions,
 	}, nil
 }
 
@@ -756,6 +764,9 @@ func (m *Manager) Input(peerID string, req mesh.ScreenInputRequest) error {
 	defer m.mu.Unlock()
 	if !m.streaming || m.viewerID != peerID {
 		return errors.New("未在投屏中")
+	}
+	if req.Kind == "frameAck" {
+		return m.frameAckLocked(req.ProbeID, time.Now())
 	}
 	err := m.sendCmdLocked(map[string]any{
 		"cmd":       "input",
