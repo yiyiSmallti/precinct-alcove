@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/linediff"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
@@ -15,7 +16,8 @@ import (
 
 // flowReview is a work card's review of its organisation pull request in
 // the bot's conversation, so the owner does not leave Alcove for Gitea
-// (2026-12-21): 看改动 opens the pull request's diff on the card, 合并
+// (2026-12-21): 看改动 opens the pull request's diff in the page's pane
+// beside the conversation (flowDetailPane), 合并
 // merges it with the owner's Gitea account after a second click, 要求修改
 // sends what to change back to the bot. The 连廊 plugin does each
 // (App.OrgCodeReview).
@@ -29,7 +31,8 @@ type flowReview struct {
 	// takes no more review until it moves.
 	done string
 
-	diffOpen  bool
+	// diffErr is why the diff could not be read, said in the pane.
+	diffErr   string
 	loaded    bool
 	files     []worktree.FileDiff
 	truncated bool
@@ -51,7 +54,7 @@ func (ch *botChat) flowReviewOf(it *app.BoardItem) *flowReview {
 		ch.flowReviews[it.ID] = r
 	}
 	if !r.stamp.Equal(it.UpdatedAt) && r.busy == "" {
-		*r = flowReview{stamp: it.UpdatedAt, open: map[string]bool{}, diffOpen: r.diffOpen}
+		*r = flowReview{stamp: it.UpdatedAt, open: map[string]bool{}}
 	}
 	return r
 }
@@ -77,26 +80,19 @@ func (s *Shell) flowReviewButtons(c *ui.Context, ch *botChat, it *app.BoardItem,
 		}
 	}
 	label := tx("看改动")
-	if r.diffOpen {
+	if ch.showing(it.ID, flowDetailDiff) {
 		label = tx("收起改动")
 	}
 	if smallButton(c, btnSecondary, label).Key("flow-diff").Clicked() {
-		r.diffOpen = !r.diffOpen
-		if r.diffOpen && !r.loaded && r.busy == "" {
-			s.flowReviewDo(ch, it, r, app.OrgReviewDiff)
-		}
+		s.toggleFlowDetail(c, ch, it, flowDetailDiff, "")
 	}
 }
 
 // flowReviewBody is what the review puts under the card's buttons: why an
 // action failed, what it did, the merge's question, the box for the
-// changes, the diff.
+// changes. The diff is in the pane.
 func (s *Shell) flowReviewBody(c *ui.Context, pal *palette, ch *botChat, ct app.Contact, it *app.BoardItem, r *flowReview) {
 	t := c.Theme()
-	if r.diffOpen && !r.loaded && r.busy == "" && r.err == "" {
-		// Opened before the card moved: read the new round's diff.
-		s.flowReviewDo(ch, it, r, app.OrgReviewDiff)
-	}
 	if r.err != "" {
 		ui.Text(c, r.err).FontSize(12).TextColor(t.Danger).MaxLines(4).Ellipsis("…")
 	}
@@ -124,19 +120,25 @@ func (s *Shell) flowReviewBody(c *ui.Context, pal *palette, ch *botChat, ct app.
 			}
 		})
 	}
-	if r.diffOpen {
-		s.flowReviewDiff(c, pal, it, r)
-	}
 }
 
-// flowReviewDiff draws the pull request's diff on the card: a line per
+// flowReviewDiff draws the pull request's diff in the pane: a line per
 // file, opened by a click (all of them when there are few), as the task's
-// changes are.
-func (s *Shell) flowReviewDiff(c *ui.Context, pal *palette, it *app.BoardItem, r *flowReview) {
-	if !r.loaded {
-		if r.busy == app.OrgReviewDiff {
-			spaceHint(c, tx("正在读取改动…"))
+// changes are. A diff not read yet, or read before the card moved to a new
+// round, is read now.
+func (s *Shell) flowReviewDiff(c *ui.Context, pal *palette, ch *botChat, it *app.BoardItem, r *flowReview) {
+	if !r.loaded && r.busy == "" && r.diffErr == "" {
+		s.flowReviewDo(ch, it, r, app.OrgReviewDiff)
+	}
+	if r.diffErr != "" {
+		ui.Text(c, r.diffErr).FontSize(12).TextColor(c.Theme().Danger).MaxLines(4).Ellipsis("…")
+		if smallButton(c, btnSecondary, tx("重试")).Key("flow-diff-retry").AlignSelf(ui.Start).Clicked() && r.busy == "" {
+			r.diffErr = ""
 		}
+		return
+	}
+	if !r.loaded {
+		spaceHint(c, tx("正在读取改动…"))
 		return
 	}
 	if len(r.files) == 0 {
@@ -188,7 +190,12 @@ const flowReviewFiles = 3
 func (s *Shell) flowReviewDo(ch *botChat, it *app.BoardItem, r *flowReview, action string) {
 	p := *it.Project
 	text := strings.TrimSpace(r.text)
-	r.busy, r.err = action, ""
+	r.busy = action
+	if action == app.OrgReviewDiff {
+		r.diffErr = ""
+	} else {
+		r.err = ""
+	}
 	go func() {
 		out, err := s.App.OrgCodeReview(context.Background(), &p, action, text)
 		if err == nil && !out.OK {
@@ -197,9 +204,10 @@ func (s *Shell) flowReviewDo(ch *botChat, it *app.BoardItem, r *flowReview, acti
 		s.post(func() {
 			r.busy = ""
 			if err != nil {
-				r.err = describe(err)
 				if action == app.OrgReviewDiff {
-					r.diffOpen = false
+					r.diffErr = describe(err)
+				} else {
+					r.err = describe(err)
 				}
 				return
 			}
@@ -220,4 +228,90 @@ func (s *Shell) flowReviewDo(ch *botChat, it *app.BoardItem, r *flowReview, acti
 			}
 		})
 	}()
+}
+
+// A work card's plan and its pull request's diff open in the page's pane
+// beside the conversation (2026-12-21): opened on the card, they pushed the
+// conversation apart.
+const (
+	flowDetailPlan = "plan"
+	flowDetailDiff = "diff"
+	// flowDetailW is the pane's width at rest for a card's detail: a diff
+	// wants more room than the settings' sidePanelW.
+	flowDetailW float32 = 560
+)
+
+// flowDetail is the card's plan or diff the bot's pane shows.
+type flowDetail struct {
+	card, kind string
+	title      string
+	plan       string // the plan, for flowDetailPlan
+	// back is what the pane showed before the detail opened, given back
+	// when it closes.
+	back string
+}
+
+// showing reports whether the pane shows card id's kind of detail.
+func (ch *botChat) showing(id, kind string) bool {
+	return ch.rail == "detail" && ch.detail != nil && ch.detail.card == id && ch.detail.kind == kind
+}
+
+// toggleFlowDetail opens card it's kind of detail in the pane, or closes it
+// where the pane shows it already.
+func (s *Shell) toggleFlowDetail(c *ui.Context, ch *botChat, it *app.BoardItem, kind, plan string) {
+	if ch.showing(it.ID, kind) {
+		ch.closeRail()
+		return
+	}
+	back := ch.rail
+	if back == "detail" {
+		back = ""
+		if ch.detail != nil {
+			back = ch.detail.back
+		}
+	}
+	ch.detail = &flowDetail{card: it.ID, kind: kind, title: it.Title, plan: plan, back: back}
+	ch.rail = "detail"
+	// A narrow window covers the conversation with the pane, as 设定 does.
+	ch.narrowPanel = s.sheetW(c) < sidePanelW+460
+}
+
+// flowDetailPane is the pane of a work card's detail: its plan, or its pull
+// request's diff, under a head that names which and closes it.
+func (s *Shell) flowDetailPane(c *ui.Context, pal *palette, ct app.Contact, ch *botChat) {
+	d := ch.detail
+	if d == nil {
+		ch.closeRail()
+		return
+	}
+	title, closeLabel := tx("方案"), tx("关闭方案")
+	if d.kind == flowDetailDiff {
+		title, closeLabel = tx("PR 改动"), tx("关闭改动")
+	}
+	paneHead(c, pal, paneSpec{title: title, closeLabel: closeLabel, close: ch.closeRail})
+	paneBody(c, "bot-detail:"+d.card+":"+d.kind, 8, func() {
+		ui.Text(c, d.title).FontSize(13).FontWeight(600).MaxLines(2).Ellipsis("…")
+		switch d.kind {
+		case flowDetailPlan:
+			markdown.View(c, openUIMessage(d.plan, false), s.botMarkdown(pal, ch))
+		case flowDetailDiff:
+			it := s.flowCard(ct, d.card)
+			if it == nil || it.Project == nil {
+				spaceHint(c, tx("这张卡片已经不在看板上了"))
+				return
+			}
+			s.flowReviewDiff(c, pal, ch, it, ch.flowReviewOf(it))
+		}
+	})
+}
+
+// flowCard is the bot's board card id, nil when the board no longer has it.
+func (s *Shell) flowCard(ct app.Contact, id string) *app.BoardItem {
+	for i := range s.bots.board {
+		it := &s.bots.board[i]
+		if it.ID == id && it.Assignee == ct.ID && (it.Home == "" || it.Home == ct.Home) {
+			return it
+		}
+	}
+	return nil
 }

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
@@ -328,7 +327,6 @@ func (s *Shell) botFlowCard(c *ui.Context, pal *palette, ct app.Contact, ch *bot
 			ui.Text(c, f.said).FontSize(12.5).TextColor(t.TextMuted).MaxLines(3).Ellipsis("…")
 		}
 
-		planOpen := ch.flowPlan[it.ID]
 		d := it.Deliverable
 		review := it.Review && d != nil && d.URL != ""
 		// An organisation Issue's pull request is reviewed right on the
@@ -363,14 +361,11 @@ func (s *Shell) botFlowCard(c *ui.Context, pal *palette, ct app.Contact, ch *bot
 			}
 			if f.plan != "" {
 				label := tx("看方案")
-				if planOpen {
+				if ch.showing(it.ID, flowDetailPlan) {
 					label = tx("收起方案")
 				}
 				if smallButton(c, btnSecondary, label).Key("flow-plan").Clicked() {
-					if ch.flowPlan == nil {
-						ch.flowPlan = map[string]bool{}
-					}
-					ch.flowPlan[it.ID] = !planOpen
+					s.toggleFlowDetail(c, ch, it, flowDetailPlan, planText(f.plan))
 				}
 			}
 			if smallButton(c, btnSecondary, tx("在看板里看")).Key("flow-board").Clicked() {
@@ -381,9 +376,6 @@ func (s *Shell) botFlowCard(c *ui.Context, pal *palette, ct app.Contact, ch *bot
 		})
 		if orgReview != nil {
 			s.flowReviewBody(c, pal, ch, ct, it, orgReview)
-		}
-		if planOpen && f.plan != "" {
-			markdown.View(c, openUIMessage(planText(f.plan), false), s.botMarkdown(pal, ch))
 		}
 	})
 }
