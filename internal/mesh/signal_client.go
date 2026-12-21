@@ -109,8 +109,9 @@ type PunchStatus struct {
 
 // wsConn is a signaling WebSocket: JSON text frames, one writer at a time.
 type wsConn struct {
-	ws *websocket.Conn
-	mu sync.Mutex
+	ws  *websocket.Conn
+	ice sync.Map // SID -> *iceExchange, scoped to this registration
+	mu  sync.Mutex
 }
 
 func dialSignal(ctx context.Context, endpoint string) (*wsConn, error) {
@@ -266,7 +267,7 @@ func (m *Manager) signalOnce(ctx context.Context, run *punchRun, keys signalKeys
 		SigKey:  keys.sign.Public().(ed25519.PublicKey),
 		AuthKey: keys.authKey,
 		Sig:     keys.registerSig(hello.Nonce),
-		Relay:   true,
+		Relay:   true, Trickle: true,
 	}); err != nil {
 		return err
 	}
@@ -304,6 +305,15 @@ func (m *Manager) signalOnce(ctx context.Context, run *punchRun, keys signalKeys
 			return err
 		}
 		switch msg.T {
+		case "ice":
+			if len(msg.SID) == signalSIDSize && len(msg.Sealed) <= 2048 {
+				if raw, ok := ws.ice.Load(string(msg.SID)); ok {
+					select {
+					case raw.(*iceExchange).incoming <- msg.Sealed:
+					default:
+					}
+				}
+			}
 		case "offer":
 			go m.answerOffer(ctx, ws, keys, run, msg)
 		case "relay":
@@ -397,9 +407,13 @@ func (m *Manager) answerOffer(ctx context.Context, ws *wsConn, keys signalKeys, 
 		return
 	}
 	if remote.SDP != "" {
-		answerSDP, err := m.answerWebRTCOffer(ctx, remote.SDP, offer.IP)
+		var ice *iceExchange
+		if offer.Trickle {
+			ice = newICEExchange()
+		}
+		answerSDP, err := m.webRTCAnswer(ctx, remote.SDP, offer.IP, ice)
 		if err != nil {
-			log.Printf("mesh webrtc: failed to answer offer: %v", err)
+			log.Print("mesh webrtc: failed to answer offer")
 			return
 		}
 		sealed, err := keys.seal(sealAnswer, offer.SID, candidateList{
@@ -409,12 +423,23 @@ func (m *Manager) answerOffer(ctx context.Context, ws *wsConn, keys signalKeys, 
 			log.Printf("mesh webrtc: failed to seal answer: %v", err)
 			return
 		}
+		if ice != nil {
+			ws.ice.Store(string(offer.SID), ice)
+			defer ws.ice.Delete(string(offer.SID))
+		}
 		if err := ws.send(sigMsg{T: "answer", SID: offer.SID, Sealed: sealed}); err != nil {
-			log.Printf("mesh webrtc: failed to send answer: %v", err)
+			log.Print("mesh webrtc: failed to send answer")
+			if ice != nil {
+				_ = ice.pc.Close()
+			}
+			return
+		}
+		if ice != nil {
+			ice.exchange(ctx, ws, keys, offer.SID)
 		}
 		return
 	}
-	mapped, nat := run.sock.natProbe(ctx, m.stunServer())
+	mapped, nat := run.sock.natProbe(ctx, m.stunServer(), m.privateSTUN())
 	addrs := run.sock.candidates(mapped)
 	if ext := m.portmap.externalAddr(); ext.IsValid() {
 		s := ext.String()
@@ -481,7 +506,7 @@ func (m *Manager) punchDial(ctx context.Context, signalURL string, pub ed25519.P
 	}
 	natCh := make(chan natResult, 1)
 	go func() {
-		mp, k := sock.natProbe(ctx, m.stunServer())
+		mp, k := sock.natProbe(ctx, m.stunServer(), m.privateSTUN())
 		natCh <- natResult{mp, k}
 	}()
 
@@ -744,9 +769,7 @@ func (m *Manager) syncPunch() {
 		}
 		return
 	}
-	if host == "" && port > 0 {
-		m.portmap.start(base, uint16(port))
-	}
+
 	// The punch socket takes the TCP listener's port number when it is
 	// free (a NAT that keeps ports then maps both alike), else any.
 	var sock *punchSocket
@@ -763,6 +786,11 @@ func (m *Manager) syncPunch() {
 		m.punch.status = PunchStatus{State: "failing", Detail: "打不开 UDP 端口：" + err.Error()}
 		m.mu.Unlock()
 		return
+	}
+	if host == "" && port > 0 && sock.port() == uint16(port) {
+		m.portmap.start(base, uint16(port))
+	} else {
+		m.portmap.stop()
 	}
 	ctx, cancel := context.WithCancel(base)
 	run := &punchRun{url: url, sock: sock, cancel: cancel, done: make(chan struct{})}

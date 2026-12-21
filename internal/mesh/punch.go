@@ -279,10 +279,10 @@ func (p *punchSocket) stunQuery(ctx context.Context, server netip.AddrPort) (net
 
 // natProbe asks the STUN server, from this socket, for its external IPv4
 // address, and tells the NAT kind by asking two of the server's addresses
-// (PROTOCOL.md §7): the same external port is a cone NAT, different ports
-// a symmetric one, no answer at all means UDP does not get out. The result
+// (PROTOCOL.md §7): compare complete mappings across distinct IPs.
+// No reply only means the queried STUN endpoints did not answer. The result
 // is kept for natCacheFor.
-func (p *punchSocket) natProbe(ctx context.Context, server string) (netip.AddrPort, string) {
+func (p *punchSocket) natProbe(ctx context.Context, server string, extra ...string) (netip.AddrPort, string) {
 	p.mu.Lock()
 	if time.Since(p.natAt) < natCacheFor {
 		m, k := p.natMap, p.natKind
@@ -291,43 +291,76 @@ func (p *punchSocket) natProbe(ctx context.Context, server string) (netip.AddrPo
 	}
 	p.mu.Unlock()
 
-	servers := resolveSTUN(ctx, server, p.path, p.bound)
-	if len(servers) < 2 && server == DefaultSTUNServer {
-		for _, sec := range secondarySTUNServers {
-			for _, ap := range resolveSTUN(ctx, sec, p.path, p.bound) {
-				if len(servers) == 0 || ap.Addr() != servers[0].Addr() {
-					servers = append(servers, ap)
+	qctx, qcancel := context.WithCancel(ctx)
+	defer qcancel()
+	type reply struct {
+		src    netip.Addr
+		mapped netip.AddrPort
+	}
+	results := make(chan reply, 4)
+	ask := func(s netip.AddrPort) {
+		go func() {
+			r, _ := p.stunQuery(qctx, s)
+			results <- reply{s.Addr(), r}
+		}()
+	}
+	// Start numeric endpoints before DNS. A slow resolver must not hold up
+	// a usable mapping discovered on the same punch socket.
+	pending := 0
+	if len(extra) > 0 {
+		if ip, err := netip.ParseAddr(extra[0]); err == nil && publicMapping(ip) {
+			ask(netip.AddrPortFrom(ip, 29445))
+			ask(netip.AddrPortFrom(ip, 3478))
+			pending = 2
+		}
+	}
+	asked := pending > 0
+	resolved := make(chan []netip.AddrPort, 1)
+	go func(resolved chan<- []netip.AddrPort) {
+		servers := resolveSTUN(qctx, server, p.path, p.bound)
+		if len(servers) < 2 && server == DefaultSTUNServer {
+			for _, sec := range secondarySTUNServers {
+				for _, ap := range resolveSTUN(qctx, sec, p.path, p.bound) {
+					if len(servers) == 0 || ap.Addr() != servers[0].Addr() {
+						servers = append(servers, ap)
+						break
+					}
+				}
+				if len(servers) >= 2 {
 					break
 				}
 			}
-			if len(servers) >= 2 {
-				break
-			}
 		}
-	}
-	if len(servers) == 0 {
-		return netip.AddrPort{}, natUnknown
-	}
-	if len(servers) > 2 {
-		servers = servers[:2]
-	}
-	qctx, qcancel := context.WithCancel(ctx)
-	defer qcancel()
-	results := make(chan netip.AddrPort, len(servers))
-	for _, s := range servers {
-		go func() {
-			r, _ := p.stunQuery(qctx, s)
-			results <- r
-		}()
-	}
+		if len(servers) > 2 {
+			servers = servers[:2]
+		}
+		resolved <- servers
+	}(resolved)
 	var got []netip.AddrPort
+	var first netip.Addr
 	var enough <-chan time.Time
 collect:
-	for range servers {
+	for pending > 0 || resolved != nil {
 		select {
+		case <-ctx.Done():
+			break collect
+		case servers := <-resolved:
+			resolved = nil
+			if len(servers) == 0 && !asked {
+				return netip.AddrPort{}, natUnknown
+			}
+			pending += len(servers)
+			for _, server := range servers {
+				ask(server)
+			}
 		case r := <-results:
-			if r.IsValid() {
-				got = append(got, r)
+			pending--
+			if r.mapped.IsValid() && r.src != first {
+				got = append(got, r.mapped)
+				if len(got) == 2 {
+					break collect
+				}
+				first = r.src
 				enough = time.After(stunSecondWait)
 			}
 		case <-enough:
@@ -346,7 +379,7 @@ collect:
 		switch {
 		case isLocalAddr(mapped.Addr()):
 			kind = natOpen
-		case len(got) == 2 && got[0].Port() != got[1].Port():
+		case len(got) == 2 && got[0] != got[1]:
 			kind = natSymmetric
 		case len(got) == 2:
 			kind = natCone

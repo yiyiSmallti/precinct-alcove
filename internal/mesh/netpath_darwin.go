@@ -1,6 +1,7 @@
 package mesh
 
 import (
+	"net/netip"
 	"slices"
 
 	"golang.org/x/net/route"
@@ -10,7 +11,28 @@ import (
 // defaultRouteIndexes lists the interfaces with an IPv4 default route, the
 // unscoped (primary) ones first. A proxy's TUN mode adds split routes
 // (1/8, 2/7, … 128/1) and leaves the real default route in place.
-func defaultRouteIndexes() []int {
+func defaultRouteIndexes() []int { return readDefaultRoutes(nil) }
+
+func mappingGateway(path netPath, local netip.Addr) netip.Addr {
+	if !local.Is4() || !local.IsPrivate() {
+		return netip.Addr{}
+	}
+	gateways := make(map[int]netip.Addr)
+	for _, idx := range readDefaultRoutes(gateways) {
+		if path.PhysIndex != 0 && idx != path.PhysIndex {
+			continue
+		}
+		if gw := gateways[idx]; gw.IsValid() && gw.IsPrivate() && gw != local && !isFakeIP(gw) {
+			ips, _ := interfaceAddrs(idx)
+			if slices.Contains(ips, local) {
+				return gw
+			}
+		}
+	}
+	return netip.Addr{}
+}
+
+func readDefaultRoutes(gateways map[int]netip.Addr) []int {
 	rib, err := route.FetchRIB(unix.AF_INET, route.RIBTypeRoute, 0)
 	if err != nil {
 		return nil
@@ -31,6 +53,11 @@ func defaultRouteIndexes() []int {
 		}
 		if mask, ok := rm.Addrs[unix.RTAX_NETMASK].(*route.Inet4Addr); ok && mask.IP != [4]byte{} {
 			continue
+		}
+		if gateways != nil {
+			if gateway, ok := rm.Addrs[unix.RTAX_GATEWAY].(*route.Inet4Addr); ok && (!gateways[rm.Index].IsValid() || rm.Flags&unix.RTF_IFSCOPE == 0) {
+				gateways[rm.Index] = netip.AddrFrom4(gateway.IP)
+			}
 		}
 		if rm.Flags&unix.RTF_IFSCOPE != 0 {
 			scoped = append(scoped, rm.Index)

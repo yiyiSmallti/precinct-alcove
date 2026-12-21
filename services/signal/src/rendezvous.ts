@@ -3,7 +3,7 @@
 // to nothing), the short-lived sockets of phones asking to reach it, and the
 // two sockets of each relay session to it.
 //
-// Signaling relays only the `offer`/`answer` and `relay` messages of
+// Signaling relays only the `offer`/`answer`, negotiated `ice` and `relay` messages of
 // PROTOCOL.md. Relay sessions pipe binary frames between a phone that proved
 // pairing and the registered desktop; the frames are alcove-e2ee/1 ciphertext,
 // opaque here. Relay sessions live in this same object (not one object per
@@ -67,6 +67,11 @@ interface SignalAttachment {
 	registeredAt?: number;
 	/** desktop: said in `register` that it accepts relay sessions. */
 	relay?: boolean;
+	/** Explicit opt-in on register + punch. Budgets live with the phone, even across hibernation. */
+	trickle?: boolean;
+	answered?: boolean;
+	upICE?: number;
+	downICE?: number;
 	/** desktop: the account group it listed itself in with `group`. */
 	group?: string;
 	/** phone: set once its `punch` went to the desktop. */
@@ -145,7 +150,7 @@ export class Rendezvous extends DurableObject<Env> {
 			deadline: now + (role === 'desktop' ? REGISTER_DEADLINE_MS : PHONE_DEADLINE_MS),
 		};
 		server.serializeAttachment(a);
-		server.send(JSON.stringify({ t: 'hello', v: PROTOCOL_VERSION, nonce: a.nonce, ip }));
+		server.send(JSON.stringify({ t: 'hello', v: PROTOCOL_VERSION, nonce: a.nonce, ip, trickle: true }));
 		await this.scheduleAlarm(a.deadline);
 		return new Response(null, { status: 101, webSocket: client });
 	}
@@ -164,6 +169,7 @@ export class Rendezvous extends DurableObject<Env> {
 		}
 		if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return this.fail(ws, 'bad_request');
 
+		if (msg.t === 'ice') return this.ice(ws, a, msg);
 		if (a.role === 'desktop') {
 			if (!a.verified && msg.t === 'register') return this.register(ws, a, msg);
 			if (a.verified && msg.t === 'answer') return this.answer(ws, a, msg);
@@ -247,6 +253,7 @@ export class Rendezvous extends DurableObject<Env> {
 		a.verified = true;
 		a.registeredAt = now;
 		a.relay = msg.relay === true;
+		a.trickle = msg.trickle === true;
 		a.deadline = now + DESKTOP_SESSION_MS;
 		ws.serializeAttachment(a);
 		ws.send(JSON.stringify({ t: 'registered', ttl: DESKTOP_SESSION_MS / 1000 }));
@@ -263,8 +270,37 @@ export class Rendezvous extends DurableObject<Env> {
 		const phone = this.ctx.getWebSockets('phone').find((p) => (att(p) as SignalAttachment).sid === sidStr);
 		// An answer for a phone that already left is dropped; nothing else is relayed.
 		if (!phone) return;
-		phone.send(JSON.stringify({ t: 'answer', sid: sidStr, sealed: b64encode(sealed), ip: a.ip }));
-		phone.close(1000, 'done');
+		const p = att(phone) as SignalAttachment;
+		if (p.answered || p.deadline <= Date.now()) return;
+		p.answered = true;
+		phone.serializeAttachment(p);
+		phone.send(JSON.stringify({ t: 'answer', sid: sidStr, sealed: b64encode(sealed), ip: a.ip, trickle: p.trickle || undefined }));
+		if (!p.trickle) phone.close(1000, 'done');
+	}
+
+	// Only the authenticated sockets of this live exchange can send candidates.
+	// A late candidate must never disconnect the desktop or another phone.
+	private ice(ws: WebSocket, a: SignalAttachment, msg: Record<string, unknown>): void {
+		const up = a.role === 'phone';
+		if (!a.trickle || (!up && !a.verified)) return this.fail(ws, 'bad_request');
+		const sid = b64decode(msg.sid);
+		const sealed = b64decode(msg.sealed);
+		if (sid?.length !== 16 || !sealed || sealed.length < 28 || sealed.length > 2048) {
+			return this.fail(ws, 'bad_request');
+		}
+		const key = b64encode(sid);
+		if (up && a.sid !== key) return this.fail(ws, 'bad_request');
+		const phone = up ? ws : this.ctx.getWebSockets('phone').find((p) => (att(p) as SignalAttachment).sid === key);
+		const desktop = this.liveDesktop(Date.now());
+		if (!phone || !desktop || (!up && ws !== desktop)) return;
+		const p = att(phone) as SignalAttachment;
+		if (!p.trickle || !p.answered || p.deadline <= Date.now()) return;
+		const field = up ? 'upICE' : 'downICE';
+		if ((p[field] ?? 0) >= 16) return;
+		p[field] = (p[field] ?? 0) + 1;
+		phone.serializeAttachment(p);
+		const target = up ? desktop : phone;
+		if (target.readyState === WebSocket.OPEN) target.send(JSON.stringify({ t: 'ice', sid: key, sealed: b64encode(sealed) }));
 	}
 
 	// --- phone -----------------------------------------------------------
@@ -297,9 +333,11 @@ export class Rendezvous extends DurableObject<Env> {
 		if (this.ctx.getWebSockets('phone').some((p) => (att(p) as SignalAttachment).sid === sidStr)) {
 			return this.fail(ws, 'bad_request');
 		}
+		if (msg.trickle === true && !(att(desktop) as SignalAttachment).trickle) return this.fail(ws, 'legacy');
+		a.trickle = msg.trickle === true;
 		a.sid = sidStr;
 		ws.serializeAttachment(a);
-		desktop.send(JSON.stringify({ t: 'offer', sid: sidStr, sealed: b64encode(sealed), ip: a.ip }));
+		desktop.send(JSON.stringify({ t: 'offer', sid: sidStr, sealed: b64encode(sealed), ip: a.ip, trickle: a.trickle || undefined }));
 	}
 
 	// --- relay -----------------------------------------------------------

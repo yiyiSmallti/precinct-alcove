@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-// Pure-Go UPnP IGD + NAT-PMP (RFC 6886) automatic port mapping for direct
+// Pure-Go PCP (RFC 6887), UPnP IGD and NAT-PMP (RFC 6886) automatic port mapping for direct
 // IPv4 reachability without a relay. Runs over the physical interface when a
 // proxy TUN holds the default route.
 
@@ -32,7 +32,9 @@ const (
 type portMapper struct {
 	mu       sync.Mutex
 	external netip.AddrPort
-	proto    string // "nat-pmp" or "upnp"
+	tcp      netip.AddrPort
+	pcp      [2]pcpLease
+	proto    string // "pcp", "nat-pmp" or "upnp"
 	gateway  netip.Addr
 	upnpURL  string
 	upnpSvc  string
@@ -62,12 +64,13 @@ func (pm *portMapper) start(base context.Context, port uint16) {
 	go func() {
 		defer close(done)
 		pm.mapOnce(ctx, port)
-		t := time.NewTicker(portMapRenewEvery)
+		t := time.NewTimer(pm.renewAfter())
 		defer t.Stop()
 		for {
 			select {
 			case <-t.C:
 				pm.mapOnce(ctx, port)
+				t.Reset(pm.renewAfter())
 			case <-ctx.Done():
 				pm.cleanup()
 				return
@@ -94,6 +97,20 @@ func (pm *portMapper) stop() {
 func (pm *portMapper) externalAddr() netip.AddrPort {
 	pm.mu.Lock()
 	defer pm.mu.Unlock()
+	if pm.proto == "pcp" && !time.Now().Before(pm.pcp[0].expires) {
+		return netip.AddrPort{}
+	}
+	return pm.external
+}
+func (pm *portMapper) tcpAddr() netip.AddrPort {
+	pm.mu.Lock()
+	defer pm.mu.Unlock()
+	if pm.proto == "pcp" {
+		if !time.Now().Before(pm.pcp[1].expires) {
+			return netip.AddrPort{}
+		}
+		return pm.tcp
+	}
 	return pm.external
 }
 
@@ -106,11 +123,14 @@ func (pm *portMapper) status() (netip.AddrPort, string) {
 func (pm *portMapper) mapOnce(ctx context.Context, port uint16) {
 	path := detectNetPath()
 	localIP := localPhysicalIPv4(path)
-	if !localIP.IsValid() {
+	if !localIP.IsValid() || (path.Tunnel != "" && path.PhysIndex == 0) {
 		return
 	}
-	// 1. Try NAT-PMP (fast, 1-2 UDP round trips).
-	if gw := guessGateway(localIP); gw.IsValid() {
+	// Prefer PCP, then fall back to NAT-PMP on the same physical gateway.
+	if gw := mappingGateway(path, localIP); gw.IsValid() {
+		if pm.mapPCP(ctx, path, gw, localIP, port) {
+			return
+		}
 		if ext, ok := mapNATPMP(ctx, gw, port, portMapLifetime, path); ok {
 			pm.mu.Lock()
 			prev := pm.external
@@ -151,17 +171,29 @@ func (pm *portMapper) cleanup() {
 	svc := pm.upnpSvc
 	intPort := pm.intPort
 	extPort := pm.extPort
+	leases, local := pm.pcp, pm.localIP
+	pm.pcp = [2]pcpLease{}
+	pm.tcp = netip.AddrPort{}
 	pm.external = netip.AddrPort{}
 	pm.proto = ""
 	pm.mu.Unlock()
 
-	if extPort == 0 {
+	if extPort == 0 && proto != "pcp" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	path := detectNetPath()
 	switch proto {
+	case "pcp":
+		if localPhysicalIPv4(path) != local || mappingGateway(path, local) != gw || (path.Tunnel != "" && path.PhysIndex == 0) {
+			return
+		}
+		for _, l := range leases {
+			if l.external.IsValid() {
+				_, _ = natPMPExchange(ctx, gw, l.request(local, 0), path)
+			}
+		}
 	case "nat-pmp":
 		if gw.IsValid() {
 			_, _ = mapNATPMP(ctx, gw, intPort, 0, path)
@@ -243,11 +275,13 @@ func natPMPExchange(ctx context.Context, gw netip.Addr, req []byte, path netPath
 		return nil, err
 	}
 	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
 	_ = conn.SetDeadline(time.Now().Add(1200 * time.Millisecond))
 	if _, err := conn.Write(req); err != nil {
 		return nil, err
 	}
-	buf := make([]byte, 64)
+	buf := make([]byte, 1100)
 	n, err := conn.Read(buf)
 	if err != nil {
 		return nil, err

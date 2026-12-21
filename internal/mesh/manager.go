@@ -588,7 +588,7 @@ func (m *Manager) directAddrs(only string) []string {
 		}
 	}
 	// Include UPnP/NAT-PMP mapped external IPv4 if available.
-	if ext := m.portmap.externalAddr(); ext.IsValid() {
+	if ext := m.portmap.tcpAddr(); ext.IsValid() {
 		a := ext.String()
 		if !seen[a] {
 			seen[a] = true
@@ -1889,6 +1889,14 @@ func (h *inboundHandler) Request(ctx context.Context, method string, params json
 		return nil, &jsonrpc.Error{Code: -32042, Message: "普通中继不传输远程桌面，请更新手机端并使用直连、打洞或高速中继"}
 	}
 	if method == MethodPing {
+		if peer.Role == RoleFull && !h.sess.local && h.sess.transport != TransportScreenRelay {
+			var p struct {
+				Traversal bool `json:"traversal"`
+			}
+			if json.Unmarshal(params, &p) == nil && p.Traversal {
+				return map[string]any{"ok": true, "stunIPv4": h.m.privateSTUN()}, nil
+			}
+		}
 		return map[string]any{"ok": true}, nil
 	}
 	if method == MethodAccountGrant {
