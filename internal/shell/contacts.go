@@ -84,9 +84,13 @@ type botsState struct {
 	// auto is the 给它加自动化 form of a bot's page.
 	auto botAutomation
 	// paneW is the width the bot's side pane was dragged to; detailW the
-	// width the pane of a card's detail was (flowDetailW at rest).
-	paneW   float32
-	detailW float32
+	// width the pane of a card's plan was (flowDetailW at rest), diffW of
+	// a pull request's diff (flowDiffW), and diffTreeW the diff's tree
+	// beside its file (flowTreeW).
+	paneW     float32
+	detailW   float32
+	diffW     float32
+	diffTreeW float32
 	// localLaunching / localErr track directory-picker CLI launches on a
 	// local-agent page.
 	localLaunching bool
@@ -612,15 +616,19 @@ func (s *Shell) botLayout(c *ui.Context, pal *palette, ct app.Contact, ch *botCh
 		return
 	}
 	// The bot's panel is the window's one docked pane, as files and the
-	// task overview are; a card's diff wants more room than its settings.
-	width, own := &s.bots.paneW, paneOwn(s.bots.paneW)
+	// task overview are; a card's plan wants more room than its settings,
+	// and its diff, two columns, takes room from the conversation.
+	width, own, room := &s.bots.paneW, paneOwn(s.bots.paneW), paneRest
 	if rail == "detail" {
 		width, own = &s.bots.detailW, flowDetailW
-		if s.bots.detailW != 0 {
-			own = s.bots.detailW
+		if ch.detail != nil && ch.detail.kind == flowDetailDiff {
+			width, own, room = &s.bots.diffW, flowDiffW, flowDiffRoom
+		}
+		if *width != 0 {
+			own = *width
 		}
 	}
-	s.paneDock(c, pal, "bot-rail:"+rail, width, own, body, func() {
+	s.paneDockIn(c, pal, "bot-rail:"+rail, width, own, room, body, func() {
 		s.botPanel(c, pal, ct, ch, work, rail)
 	})
 }

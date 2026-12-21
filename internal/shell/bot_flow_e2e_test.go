@@ -536,7 +536,7 @@ func TestBotFlowEndToEnd(t *testing.T) {
 	// How a read diff lays out in the pane: the 连廊 plugin is not here, so
 	// the answer it gives (e2e/orgcode_test.go) is put in its place. The
 	// files are a tree, single-child folders one row; the first file's diff
-	// shows under it, a click shows another's, a folder closes.
+	// shows beside it, a click shows another's, a folder closes.
 	s.mu.Lock()
 	r := chat.flowReviews[cardID]
 	r.diffErr, r.loaded, r.truncated = "", true, false
@@ -551,6 +551,23 @@ func TestBotFlowEndToEnd(t *testing.T) {
 		}
 		return onScreen("2 个文件") && onScreen("receiptStatusFilter") && !onScreen(`id="export"`) && !onScreen("src/main/java/com/guoxinqitong/workrecord/"+controller)
 	})
+	if err == nil {
+		// Two columns: the chosen file's head stands right of the tree and
+		// above its last row, not under the whole tree.
+		top, _ := tt.Find("src/main")
+		last, _ := tt.Find(jsp)
+		dir, ok := tt.Find("src/main/java/com/guoxinqitong/workrecord")
+		switch {
+		case !ok:
+			err = fmt.Errorf("没看到所选文件的目录：%v", tt.Texts())
+		case dir.X < top.X+top.W || dir.Y > last.Y:
+			err = fmt.Errorf("文件树（%v … %v）和所选文件（%v）不是左右两列", top, last, dir)
+		case hasExact(tt, "方案通过") || !hasExact(tt, "组织评审"):
+			// The pane took the conversation's room: the card's steps
+			// keep only the name of the one it is on.
+			err = fmt.Errorf("对话挤窄后卡片的步骤没收起名字：%v", tt.Texts())
+		}
+	}
 	shot("03e2-flow-diff-tree")
 	if err == nil {
 		err = tt.Click(jsp)
@@ -573,18 +590,18 @@ func TestBotFlowEndToEnd(t *testing.T) {
 	if err == nil {
 		err = wait("再展开文件夹", 10*time.Second, func() bool { return hasExact(tt, controller) })
 	}
-	fatal("右栏里 PR 的文件排成文件树（只有一个子文件夹的连成一行，如 src/main），不再是一串截断的长路径；先显示第一个文件的差异，点哪个文件看哪个，文件夹能收起展开", err, "")
+	fatal("右栏分两列：左边 PR 的文件树（只有一个子文件夹的连成一行，如 src/main），右边所选文件的差异，对话被挤窄时卡片步骤只留当前一步的名字；先显示第一个文件，点哪个文件看哪个，文件夹能收起展开", err, "")
 
 	err = tt.Click("收起改动")
 	if err == nil {
 		err = wait("收起改动", 10*time.Second, func() bool {
-			return !inPane(flowDetailDiff) && !hasExact(tt, "PR 改动") && hasExact(tt, "看改动")
+			return !inPane(flowDetailDiff) && !hasExact(tt, "PR 改动") && hasExact(tt, "看改动") && hasExact(tt, "方案通过")
 		})
 	}
 	if err == nil && len(tt.OpenedURLs()) != opened {
 		err = fmt.Errorf("评审时打开了网页 %q", tt.OpenedURLs()[opened:])
 	}
-	fatal("「收起改动」关掉右栏；整个评审没有打开任何网页", err, prURL)
+	fatal("「收起改动」关掉右栏、卡片的步骤名字都回来；整个评审没有打开任何网页", err, prURL)
 
 	// The bot's settings list the card among its work as waiting on the
 	// review, not on the user.

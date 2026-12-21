@@ -131,27 +131,30 @@ func (s *Shell) flowReviewBody(c *ui.Context, pal *palette, ch *botChat, ct app.
 	}
 }
 
-// flowReviewDiff draws the pull request's diff in the pane: its files as a
-// tree, as the files column draws a folder, and under it the diff of the
-// file chosen in it (the first at the start). A diff not read yet, or read
-// before the card moved to a new round, is read now.
+// flowReviewDiff draws the pull request's diff in the pane, in two columns
+// that each scroll by themselves: its files as a tree, as the files column
+// draws a folder, and beside it the diff of the file chosen in it (the
+// first at the start). A diff not read yet, or read before the card moved
+// to a new round, is read now.
 func (s *Shell) flowReviewDiff(c *ui.Context, pal *palette, ch *botChat, it *app.BoardItem, r *flowReview) {
 	if !r.loaded && r.busy == "" && r.diffErr == "" {
 		s.flowReviewDo(ch, it, r, app.OrgReviewDiff)
 	}
-	if r.diffErr != "" {
-		ui.Text(c, r.diffErr).FontSize(12).TextColor(c.Theme().Danger).MaxLines(4).Ellipsis("…")
-		if smallButton(c, btnSecondary, tx("重试")).Key("flow-diff-retry").AlignSelf(ui.Start).Clicked() && r.busy == "" {
-			r.diffErr = ""
-		}
-		return
-	}
-	if !r.loaded {
-		spaceHint(c, tx("正在读取改动…"))
-		return
-	}
-	if len(r.files) == 0 {
-		spaceHint(c, tx("这个 PR 没有改动"))
+	if r.diffErr != "" || !r.loaded || len(r.files) == 0 {
+		paneBody(c, "flow-diff-state:"+it.ID, 8, func() {
+			ui.Text(c, it.Title).FontSize(13).FontWeight(600).MaxLines(2).Ellipsis("…")
+			switch {
+			case r.diffErr != "":
+				ui.Text(c, r.diffErr).FontSize(12).TextColor(c.Theme().Danger).MaxLines(4).Ellipsis("…")
+				if smallButton(c, btnSecondary, tx("重试")).Key("flow-diff-retry").AlignSelf(ui.Start).Clicked() && r.busy == "" {
+					r.diffErr = ""
+				}
+			case !r.loaded:
+				spaceHint(c, tx("正在读取改动…"))
+			default:
+				spaceHint(c, tx("这个 PR 没有改动"))
+			}
+		})
 		return
 	}
 	added, removed := 0, 0
@@ -173,51 +176,62 @@ func (s *Shell) flowReviewDiff(c *ui.Context, pal *palette, ch *botChat, it *app
 			}
 		}
 	}
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, fmt.Sprintf(tx("%d 个文件"), len(r.files))).FontSize(12).TextColor(pal.subtle)
-		changeStat(c, pal, pal.content, added, removed)
-	})
-	tree := func() {
-		for _, row := range rows {
-			var f *worktree.FileDiff
-			if row.file >= 0 {
-				f = &r.files[row.file]
-			}
-			prTreeLine(c, pal, r, row, f)
-		}
-	}
-	// A long tree scrolls by itself so the chosen file's diff stays near.
-	if len(rows) > prTreeRows {
-		ui.Scroll(c).Key("flow-tree:" + it.ID).MaxHeight(prTreeRows * 28).Children(func() { ui.Column(c).Children(tree) })
-	} else {
-		ui.Column(c).Children(tree)
-	}
-	f := r.files[chosen]
-	ui.Column(c).Key("flow-file:"+f.Path).Gap(2).Padding(8, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+	ui.Column(c).Padding(12, 16, 10).Gap(4).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Text(c, it.Title).FontSize(13).FontWeight(600).MaxLines(2).Ellipsis("…")
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			fileTypeIcon(c, pal, f.Path, 14)
-			ui.Text(c, path.Base(f.Path)).FontSize(12.5).FontWeight(600).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			ui.Text(c, tx(diffStatusLabels[f.Status])).FontSize(11.5).TextColor(pal.subtle).Shrink(0)
-			changeStat(c, pal, pal.content, f.Added, f.Removed)
+			ui.Text(c, fmt.Sprintf(tx("%d 个文件"), len(r.files))).FontSize(12).TextColor(pal.subtle)
+			changeStat(c, pal, pal.content, added, removed)
+			if r.truncated {
+				ui.Text(c, tx("改动太长，只显示了前面一部分")).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").MinWidth(0)
+			}
 		})
-		if dir := path.Dir(f.Path); dir != "." {
-			ui.Text(c, dir).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…").Tooltip(f.Path)
-		}
 	})
-	if f.Binary {
-		spaceHint(c, tx("二进制文件"))
-	} else {
-		key := "flow-diff:" + it.ID + "\x00" + f.Path
-		s.drawDiff(c, pal, diffDraw{lines: linediff.Patch(f.Text), path: f.Path, noHead: true, key: key, open: r.open, fold: diffFold})
+	if s.bots.diffTreeW == 0 {
+		s.bots.diffTreeW = flowTreeW
 	}
-	if r.truncated {
-		spaceHint(c, tx("改动太长，只显示了前面一部分"))
+	tree := func() {
+		ui.Column(c).Key("flow-tree:" + it.ID).Grow(1).MinHeight(0).Children(func() {
+			ui.Scroll(c).Key("flow-tree-scroll:" + it.ID).Grow(1).Children(func() {
+				ui.Column(c).Padding(8, 8, paneInset).Children(func() {
+					for _, row := range rows {
+						var f *worktree.FileDiff
+						if row.file >= 0 {
+							f = &r.files[row.file]
+						}
+						prTreeLine(c, pal, r, row, f)
+					}
+				})
+			})
+		})
 	}
+	file := func() {
+		f := r.files[chosen]
+		ui.Column(c).Key("flow-file:" + f.Path).Grow(1).MinHeight(0).MinWidth(0).Children(func() {
+			ui.Column(c).Gap(2).Padding(10, 16, 8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					fileTypeIcon(c, pal, f.Path, 14)
+					ui.Text(c, path.Base(f.Path)).FontSize(12.5).FontWeight(600).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					ui.Text(c, tx(diffStatusLabels[f.Status])).FontSize(11.5).TextColor(pal.subtle).Shrink(0)
+					changeStat(c, pal, pal.content, f.Added, f.Removed)
+				})
+				if dir := path.Dir(f.Path); dir != "." {
+					ui.Text(c, dir).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…").Tooltip(f.Path)
+				}
+			})
+			key := "flow-diff:" + it.ID + "\x00" + f.Path
+			ui.Scroll(c).Key(key).Grow(1).Children(func() {
+				ui.Column(c).Padding(8, 12, paneInset).Children(func() {
+					if f.Binary {
+						spaceHint(c, tx("二进制文件"))
+						return
+					}
+					s.drawDiff(c, pal, diffDraw{lines: linediff.Patch(f.Text), path: f.Path, noHead: true, key: key, open: r.open, fold: diffFold})
+				})
+			})
+		})
+	}
+	ui.Split(c, &s.bots.diffTreeW, tree, file).Grow(1).MinHeight(0)
 }
-
-// prTreeRows is how many rows of a pull request's file tree show before it
-// scrolls.
-const prTreeRows = 12
 
 // prTreeRow is one row of a pull request's file tree: a folder (file -1),
 // those holding just one folder joined with it, or a file of the diff.
@@ -368,10 +382,18 @@ func (s *Shell) flowReviewDo(ch *botChat, it *app.BoardItem, r *flowReview, acti
 const (
 	flowDetailPlan = "plan"
 	flowDetailDiff = "diff"
-	// flowDetailW is the pane's width at rest for a card's detail: a diff
-	// wants more room than the settings' sidePanelW.
+	// flowDetailW is the pane's width at rest for a card's plan, wider
+	// than the settings' sidePanelW.
 	flowDetailW float32 = 560
+	// flowDiffW is the pane's width at rest for a pull request's diff: its
+	// tree, flowTreeW wide, and the chosen file's diff side by side. For
+	// it the pane squeezes the conversation down to flowDiffRoom.conv.
+	flowDiffW float32 = 900
+	flowTreeW float32 = 240
 )
+
+// flowDiffRoom is the room of the pane that shows a pull request's diff.
+var flowDiffRoom = paneRoom{conv: 340, most: 1600}
 
 // flowDetail is the card's plan or diff the bot's pane shows.
 type flowDetail struct {
@@ -421,19 +443,19 @@ func (s *Shell) flowDetailPane(c *ui.Context, pal *palette, ct app.Contact, ch *
 		title, closeLabel = tx("PR 改动"), tx("关闭改动")
 	}
 	paneHead(c, pal, paneSpec{title: title, closeLabel: closeLabel, close: ch.closeRail})
+	if d.kind == flowDetailDiff {
+		if it := s.flowCard(ct, d.card); it != nil && it.Project != nil {
+			s.flowReviewDiff(c, pal, ch, it, ch.flowReviewOf(it))
+			return
+		}
+	}
 	paneBody(c, "bot-detail:"+d.card+":"+d.kind, 8, func() {
 		ui.Text(c, d.title).FontSize(13).FontWeight(600).MaxLines(2).Ellipsis("…")
-		switch d.kind {
-		case flowDetailPlan:
+		if d.kind == flowDetailPlan {
 			markdown.View(c, openUIMessage(d.plan, false), s.botMarkdown(pal, ch))
-		case flowDetailDiff:
-			it := s.flowCard(ct, d.card)
-			if it == nil || it.Project == nil {
-				spaceHint(c, tx("这张卡片已经不在看板上了"))
-				return
-			}
-			s.flowReviewDiff(c, pal, ch, it, ch.flowReviewOf(it))
+			return
 		}
+		spaceHint(c, tx("这张卡片已经不在看板上了"))
 	})
 }
 

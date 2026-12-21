@@ -216,10 +216,15 @@ func stageOf(f *botFlow) flowStage {
 
 // flowSteps draws the steps in a row: those behind ticked, the one it is on
 // in its state's mark, those ahead hollow, joined by a line that fills as
-// the work goes.
+// the work goes. On a card narrower than flowStepsW (the conversation
+// beside a pull request's diff) only the step it is on keeps its name; the
+// others say theirs on hover.
 func flowSteps(c *ui.Context, pal *palette, st flowStage) {
 	t := c.Theme()
-	ui.Row(c).Key("flow-steps").Gap(8).AlignItems(ui.Center).Children(func() {
+	row := ui.Row(c).Key("flow-steps").Gap(8).AlignItems(ui.Center)
+	w := row.LayoutBounds().W
+	narrow := w > 0 && w < flowStepsW
+	row.Children(func() {
 		for i, label := range st.steps {
 			if i > 0 {
 				line := ui.Box(c).Height(1.5).Grow(1).MinWidth(8)
@@ -229,7 +234,11 @@ func flowSteps(c *ui.Context, pal *palette, st flowStage) {
 					line.Background(pal.hairline)
 				}
 			}
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+			step := ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0)
+			if narrow && i != st.at {
+				step.Tooltip(label)
+			}
+			step.Children(func() {
 				switch {
 				case i < st.at:
 					stateMark(c, pal, markDone)
@@ -237,6 +246,9 @@ func flowSteps(c *ui.Context, pal *palette, st flowStage) {
 					stateMark(c, pal, st.m)
 				default:
 					stateMark(c, pal, markRest)
+				}
+				if narrow && i != st.at {
+					return
 				}
 				txt := ui.Text(c, label).FontSize(12).SingleLine()
 				switch {
@@ -251,6 +263,9 @@ func flowSteps(c *ui.Context, pal *palette, st flowStage) {
 		}
 	})
 }
+
+// flowStepsW is about the width the steps take with all their names.
+const flowStepsW float32 = 380
 
 // flowSession is the task the work's latest executor runs in, when this
 // window has it.
