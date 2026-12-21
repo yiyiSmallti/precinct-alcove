@@ -17,3 +17,10 @@ short playback loop, replaces the sampled blue ink with the Bot's existing
 stoneface color, and uses the current light or dark paper color for the eye
 cutouts. Uploaded avatars keep their existing path and local Agent badges are
 still added by Alcove after rendering.
+
+## Plush assets
+
+The `plush/` PNG frames are generated from `@meowsora/bloub@0.1.3`
+`PlushBot character="nexo"` with the same idle, thinking and notify timing.
+The native renderer uses them through `ui.Bitmap`, so the Plush style stays
+native and keeps the same state loop as Flat.
