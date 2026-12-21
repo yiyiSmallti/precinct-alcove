@@ -421,10 +421,11 @@ func TestBotFlowEndToEnd(t *testing.T) {
 	fatal("开出 PR 等组织评审：阿桂在对话里说一句做好了、附 PR 链接，桌面提醒一次；引擎重复上报不再说第二遍", err, strings.Join(said, " / "))
 	reload()
 	err = wait("卡片走到组织评审", 30*time.Second, func() bool {
-		return countExact(title) == 1 && hasExact(tt, wordInReview) && hasExact(tt, "去评审") && onScreen("做好了，已开 PR")
+		return countExact(title) == 1 && hasExact(tt, wordInReview) && hasExact(tt, "合并") && hasExact(tt, "要求修改") && hasExact(tt, "看改动") &&
+			onScreen("做好了，已开 PR")
 	})
-	if err == nil && (hasExact(tt, "查看 PR") || hasExact(tt, wordWaits)) {
-		err = fmt.Errorf("等评审的卡片上还有「查看 PR」或「%s」：%v", wordWaits, tt.Texts())
+	if err == nil && (hasExact(tt, "查看 PR") || hasExact(tt, "去评审") || hasExact(tt, wordWaits)) {
+		err = fmt.Errorf("等评审的卡片上还有「查看 PR」「去评审」或「%s」：%v", wordWaits, tt.Texts())
 	}
 	if err == nil {
 		s.mu.Lock()
@@ -438,20 +439,68 @@ func TestBotFlowEndToEnd(t *testing.T) {
 		s.mu.Unlock()
 	}
 	shot("03-flow-review")
-	fatal("进度卡片挪到最新一行：走到「组织评审」、写「"+wordInReview+"」，主按钮是「去评审」（不再另有「查看 PR」），带阿桂那句做好了", err, "")
+	fatal("进度卡片挪到最新一行：走到「组织评审」、写「"+wordInReview+"」，评审就在卡片上：「合并」「要求修改」「看改动」（不再有跳到网页的「去评审」「查看 PR」），带阿桂那句做好了", err, "")
 
-	// The way to the review is the card's first button: it opens the PR.
+	// The review is done on the card (2026-12-21), never in a browser: 合并
+	// asks once more, 要求修改 opens a box for what to change, and 看改动
+	// asks the 连廊 plugin, which this test leaves out (e2e/orgcode_test.go
+	// has it), so the card says why it cannot.
 	opened := len(tt.OpenedURLs())
-	err = tt.Click("去评审")
+	err = tt.Click("合并")
 	if err == nil {
-		err = wait("打开 PR", 10*time.Second, func() bool { return len(tt.OpenedURLs()) > opened })
+		err = wait("合并要再确认一次", 10*time.Second, func() bool {
+			return hasExact(tt, "确认合并") && hasExact(tt, "取消") && onScreen("合并后连廊把这个 Issue 记为完成") && !hasExact(tt, "要求修改")
+		})
+	}
+	shot("03c-flow-merge-confirm")
+	if err == nil {
+		err = tt.Click("取消")
 	}
 	if err == nil {
-		if got := tt.OpenedURLs()[opened:]; len(got) != 1 || got[0] != prURL {
-			err = fmt.Errorf("点「去评审」打开的是 %q", got)
+		err = wait("取消合并", 10*time.Second, func() bool { return hasExact(tt, "合并") && !hasExact(tt, "确认合并") })
+	}
+	fatal("点「合并」先问一次（「确认合并」「取消」，说明合并后 Issue 记为完成），「取消」回到原样", err, "")
+	err = tt.Click("要求修改")
+	if err == nil {
+		err = wait("修改意见的输入框", 10*time.Second, func() bool { return hasExact(tt, "修改意见") && hasExact(tt, "发回修改") })
+	}
+	if err == nil {
+		err = tt.Click("修改意见")
+	}
+	if err == nil {
+		tt.Type("导出按钮的文案改成「导出当前筛选」")
+		err = tt.Click("发回修改")
+	}
+	if err == nil {
+		// Sent to the 连廊 plugin, which is not here: the card says so and
+		// keeps what was written.
+		err = wait("发回修改说为什么不行", 10*time.Second, func() bool { return onScreen("连廊插件") && hasExact(tt, "发回修改") })
+	}
+	if err == nil {
+		s.mu.Lock()
+		text := s.botChatState(botPage(home, "agui")).flowReviews[cardID].text
+		s.mu.Unlock()
+		if text != "导出按钮的文案改成「导出当前筛选」" {
+			err = fmt.Errorf("没发出去的修改意见变成了 %q", text)
 		}
 	}
-	fatal("点「去评审」直接打开这件活的 PR", err, prURL)
+	shot("03d-flow-changes")
+	if err == nil {
+		err = tt.Click("取消")
+	}
+	if err == nil {
+		err = wait("收起输入框", 10*time.Second, func() bool { return !hasExact(tt, "发回修改") })
+	}
+	fatal("点「要求修改」在卡片上展开写修改意见的框，写好点「发回修改」交给连廊插件（这里没装，卡片上说原因、写的话留着），「取消」收起", err, "")
+	err = tt.Click("看改动")
+	if err == nil {
+		err = wait("看改动说为什么不行", 10*time.Second, func() bool { return onScreen("连廊插件") && hasExact(tt, "看改动") })
+	}
+	if err == nil && len(tt.OpenedURLs()) != opened {
+		err = fmt.Errorf("评审时打开了网页 %q", tt.OpenedURLs()[opened:])
+	}
+	shot("03e-flow-diff-unavailable")
+	fatal("点「看改动」在卡片上读 PR 的差异；没装连廊插件时卡片上直接说原因；整个评审没有打开任何网页", err, prURL)
 
 	// The bot's settings list the card among its work as waiting on the
 	// review, not on the user.

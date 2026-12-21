@@ -275,7 +275,7 @@ func flowCounts(f *botFlow) (runs, reviews int) {
 // botFlowCard is a piece of work's card in the bot's conversation: what it
 // is, the step it is on, where it runs, what the bot last said of it, and
 // the ways into it (its task, its pull request, its plan, its board row).
-func (s *Shell) botFlowCard(c *ui.Context, pal *palette, ch *botChat, f *botFlow, key any) {
+func (s *Shell) botFlowCard(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, f *botFlow, key any) {
 	t := c.Theme()
 	it := f.card
 	st := stageOf(f)
@@ -322,13 +322,23 @@ func (s *Shell) botFlowCard(c *ui.Context, pal *palette, ch *botChat, f *botFlow
 		}
 
 		planOpen := ch.flowPlan[it.ID]
-		ui.Row(c).Gap(8).Padding(2, 0, 0).AlignItems(ui.Center).Children(func() {
-			// A card waiting on review leads with the way to it: its pull
-			// request, where the review is done.
-			d := it.Deliverable
-			review := it.Review && d != nil && d.URL != ""
-			if review && smallButton(c, btnPrimary, tx("去评审")).Key("flow-pr").Clicked() {
-				c.OpenURL(d.URL)
+		d := it.Deliverable
+		review := it.Review && d != nil && d.URL != ""
+		// An organisation Issue's pull request is reviewed right on the
+		// card (bot_flow_review.go); another waiting on review leads with
+		// the way to it.
+		var orgReview *flowReview
+		if review && it.Project != nil {
+			orgReview = ch.flowReviewOf(it)
+		}
+		ui.Row(c).Gap(8).Wrap().Padding(2, 0, 0).AlignItems(ui.Center).Children(func() {
+			switch {
+			case orgReview != nil:
+				s.flowReviewButtons(c, ch, it, orgReview)
+			case review:
+				if smallButton(c, btnPrimary, tx("去评审")).Key("flow-pr").Clicked() {
+					c.OpenURL(d.URL)
+				}
 			}
 			if v != nil {
 				if smallButton(c, btnSecondary, tx("打开任务")).Key("flow-task").Clicked() {
@@ -362,6 +372,9 @@ func (s *Shell) botFlowCard(c *ui.Context, pal *palette, ch *botChat, f *botFlow
 				s.boardSearch = ""
 			}
 		})
+		if orgReview != nil {
+			s.flowReviewBody(c, pal, ch, ct, it, orgReview)
+		}
 		if planOpen && f.plan != "" {
 			markdown.View(c, openUIMessage(planText(f.plan), false), s.botMarkdown(pal, ch))
 		}

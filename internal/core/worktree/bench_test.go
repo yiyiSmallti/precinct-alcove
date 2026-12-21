@@ -109,7 +109,7 @@ func BenchmarkParseGitDiff(b *testing.B) {
 	b.SetBytes(int64(len(raw)))
 	b.ReportAllocs()
 	for b.Loop() {
-		if n := len(parseGitDiff(raw)); n != 200 {
+		if n := len(ParseGitDiff(raw)); n != 200 {
 			b.Fatal(n)
 		}
 	}

@@ -8015,5 +8015,18 @@
   "（离线）": " (offline)",
   "删除卡片 ": "Delete card ",
   "没删掉 · ": "Not deleted · ",
-  "确认删除 ": "Confirm delete "
+  "确认删除 ": "Confirm delete ",
+  "看改动": "View changes",
+  "收起改动": "Hide changes",
+  "用你自己的账号合并这个 PR，合并后连廊把这个 Issue 记为完成。": "Merges this PR with your own account; Cloister then marks the Issue done.",
+  "正在合并…": "Merging…",
+  "修改意见": "Requested changes",
+  "写要改什么，发给%s，它改完会重新交付": "Say what to change; %s gets it and delivers again",
+  "发回修改": "Send back",
+  "正在读取改动…": "Reading the changes…",
+  "这个 PR 没有改动": "This PR has no changes",
+  "%d 个文件": "%d files",
+  "改动太长，只显示了前面一部分": "The changes are too long; only the first part is shown",
+  "已合并 PR #%d，连廊会把这个 Issue 记为完成。": "Merged PR #%d; Cloister will mark the Issue done.",
+  "修改意见已发回，它改完会重新交付。": "Sent back with your changes; it will deliver again."
 }
