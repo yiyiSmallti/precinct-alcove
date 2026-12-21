@@ -100,6 +100,10 @@ func (a *abrController) step(queued, capacity int) (int, bool) {
 type Manager struct {
 	sink Sink
 
+	// Helper replies have no request IDs. Only one command can wait for
+	// a reply at a time. Never hold mu across a wait: readLoop needs it.
+	controlMu sync.Mutex
+
 	mu          sync.Mutex
 	cmd         *exec.Cmd
 	stdin       io.WriteCloser
@@ -184,7 +188,7 @@ func (m *Manager) ensureHelperLocked() error {
 	m.cmd = cmd
 	m.stdin = stdin
 	m.waitCh = make(chan helperReply, 8)
-	go m.readLoop(cmd, stdout)
+	go m.readLoop(cmd, stdout, m.waitCh)
 	return nil
 }
 
@@ -199,7 +203,8 @@ func (m *Manager) restartHelperLocked() {
 	m.cmd = nil
 }
 
-func (m *Manager) readLoop(cmd *exec.Cmd, stdout io.Reader) {
+func (m *Manager) readLoop(cmd *exec.Cmd, stdout io.Reader, replies chan helperReply) {
+	defer close(replies)
 	r := bufio.NewReaderSize(stdout, 256<<10)
 	var hdr [5]byte
 	for {
@@ -220,7 +225,10 @@ func (m *Manager) readLoop(cmd *exec.Cmd, stdout io.Reader) {
 			var rep helperReply
 			if err := json.Unmarshal(payload, &rep); err == nil {
 				m.mu.Lock()
-				ch := m.waitCh
+				if m.cmd != cmd {
+					m.mu.Unlock()
+					continue
+				}
 				viewer := m.viewerID
 				if rep.Type == "started" && viewer != "" {
 					m.streaming = true
@@ -229,7 +237,7 @@ func (m *Manager) readLoop(cmd *exec.Cmd, stdout io.Reader) {
 				}
 				m.mu.Unlock()
 				select {
-				case ch <- rep:
+				case replies <- rep:
 				default:
 				}
 				if rep.Type == "error" && viewer != "" && m.sink != nil {
@@ -244,7 +252,7 @@ func (m *Manager) readLoop(cmd *exec.Cmd, stdout io.Reader) {
 			if v, ok := parseVideoFrame(payload, m.videoSeq.Add(1)); ok {
 				m.mu.Lock()
 				viewer := m.viewerID
-				active := m.streaming
+				active := m.cmd == cmd && m.streaming
 				m.mu.Unlock()
 				if active && viewer != "" && m.sink != nil {
 					if !v.Keyframe {
@@ -261,7 +269,7 @@ func (m *Manager) readLoop(cmd *exec.Cmd, stdout io.Reader) {
 			if a, ok := parseAudioFrame(payload, m.audioSeq.Add(1)); ok {
 				m.mu.Lock()
 				viewer := m.viewerID
-				active := m.streaming
+				active := m.cmd == cmd && m.streaming
 				m.mu.Unlock()
 				if active && viewer != "" && m.sink != nil {
 					m.sink.NotifyPeer(viewer, mesh.NotifyScreenAudio, a)
@@ -404,7 +412,10 @@ func (m *Manager) drainRepliesLocked() {
 	}
 	for {
 		select {
-		case <-m.waitCh:
+		case _, ok := <-m.waitCh:
+			if !ok {
+				return
+			}
 		default:
 			return
 		}
@@ -416,11 +427,15 @@ func (m *Manager) awaitReply(ctx context.Context, ch chan helperReply, wantType 
 	defer timer.Stop()
 	for {
 		select {
-		case rep := <-ch:
+		case rep, ok := <-ch:
+			if !ok {
+				return helperReply{}, errors.New("屏幕共享组件已退出，请重试")
+			}
 			if rep.Type == wantType || rep.Type == "error" {
 				return rep, nil
 			}
 		case <-timer.C:
+			log.Printf("screen: timed out waiting for helper reply %s", wantType)
 			return helperReply{}, errors.New("屏幕共享组件响应超时")
 		case <-ctx.Done():
 			return helperReply{}, ctx.Err()
@@ -430,6 +445,11 @@ func (m *Manager) awaitReply(ctx context.Context, ch chan helperReply, wantType 
 
 // List returns available displays and macOS permission state.
 func (m *Manager) List(ctx context.Context) (mesh.ScreenListResponse, error) {
+	m.controlMu.Lock()
+	defer m.controlMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return mesh.ScreenListResponse{}, err
+	}
 	if runtime.GOOS != "darwin" {
 		return mesh.ScreenListResponse{Supported: false, Reason: "当前系统暂不支持屏幕共享（仅支持 macOS 13+）"}, nil
 	}
@@ -465,6 +485,11 @@ func (m *Manager) List(ctx context.Context) (mesh.ScreenListResponse, error) {
 // Permissions checks macOS Screen Recording and Accessibility authorization
 // without triggering a system permission prompt.
 func (m *Manager) Permissions(ctx context.Context) (mesh.ScreenPermissions, error) {
+	m.controlMu.Lock()
+	defer m.controlMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return mesh.ScreenPermissions{}, err
+	}
 	if runtime.GOOS != "darwin" {
 		return mesh.ScreenPermissions{}, errors.New("当前系统暂不支持屏幕共享（仅支持 macOS 13+）")
 	}
@@ -495,6 +520,11 @@ func (m *Manager) Permissions(ctx context.Context) (mesh.ScreenPermissions, erro
 // available) so Alcove appears in System Settings, and opens the corresponding
 // Privacy & Security pane.
 func (m *Manager) RequestPermission(ctx context.Context, kind string) (mesh.ScreenPermissions, error) {
+	m.controlMu.Lock()
+	defer m.controlMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return mesh.ScreenPermissions{}, err
+	}
 	if runtime.GOOS != "darwin" {
 		return mesh.ScreenPermissions{}, errors.New("当前系统暂不支持屏幕共享（仅支持 macOS 13+）")
 	}
@@ -545,6 +575,11 @@ func OpenPermissionSettings(kind string) error {
 
 // Start begins screen + audio capture for peerID.
 func (m *Manager) Start(ctx context.Context, peerID string, connID uint64, req mesh.ScreenStartRequest) (mesh.ScreenStartResponse, error) {
+	m.controlMu.Lock()
+	defer m.controlMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return mesh.ScreenStartResponse{}, err
+	}
 	m.mu.Lock()
 	if err := m.ensureHelperLocked(); err != nil {
 		m.mu.Unlock()
@@ -567,12 +602,22 @@ func (m *Manager) Start(ctx context.Context, peerID string, connID uint64, req m
 		"audio":       req.Audio,
 	})
 	m.mu.Unlock()
-	if err != nil {
-		return mesh.ScreenStartResponse{}, err
+	var rep helperReply
+	if err == nil {
+		rep, err = m.awaitReply(ctx, ch, "started")
 	}
-	rep, err := m.awaitReply(ctx, ch, "started")
 	if err != nil {
-		m.Stop(peerID)
+		// A stuck start cannot process a queued stop. Discard this helper
+		// so neither a late reply nor a hung capture affects the next start.
+		m.mu.Lock()
+		if m.waitCh == ch {
+			m.streaming = false
+			m.viewerID = ""
+			m.connID = 0
+			m.stopABRLocked()
+			m.restartHelperLocked()
+		}
+		m.mu.Unlock()
 		return mesh.ScreenStartResponse{}, err
 	}
 	if rep.Type == "error" {
