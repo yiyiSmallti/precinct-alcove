@@ -31,7 +31,11 @@ type failure struct {
 	Reason string
 	Note   string
 	Action failAction
-	Raw    string // the raw error, "" when Reason says it all
+	// Provider is the route named by the service error, when it includes
+	// one. It keeps a later model switch from relabeling an old failure with
+	// the current default service.
+	Provider string
+	Raw      string // the raw error, "" when Reason says it all
 }
 
 // failureOf names a failure and what to do about it. The service's own text
@@ -39,7 +43,7 @@ type failure struct {
 func failureOf(raw string) failure {
 	low := strings.ToLower(raw)
 	known := func(reason, note string, action failAction) failure {
-		return failure{Reason: reason, Note: note, Action: action, Raw: strings.TrimSpace(raw)}
+		return failure{Reason: reason, Note: note, Action: action, Provider: providerInError(raw), Raw: strings.TrimSpace(raw)}
 	}
 	switch {
 	case strings.Contains(low, "invalid_encrypted_content"):
@@ -62,6 +66,19 @@ func failureOf(raw string) failure {
 	return failure{Reason: oneLine(raw), Note: tx("这一轮停在了这里，已经做完的步骤都在。"), Action: actRetry}
 }
 
+// providerInError finds a route the runtime or SDK included in its error.
+// This is more reliable than the current default credential because a task
+// can fail after the user has switched the model for later messages.
+func providerInError(raw string) string {
+	low := strings.ToLower(raw)
+	for _, p := range credentials.Providers {
+		if strings.Contains(low, strings.ToLower(p.ID)+"/") {
+			return p.ID
+		}
+	}
+	return ""
+}
+
 func containsAny(s string, subs ...string) bool {
 	for _, sub := range subs {
 		if strings.Contains(s, sub) {
@@ -76,7 +93,13 @@ func containsAny(s string, subs ...string) bool {
 func (s *Shell) errorCard(c *ui.Context, pal *palette, key string, f failure, retry func()) {
 	t := c.Theme()
 	if f.Action == actKey {
-		if name := s.serviceName(); name != "" {
+		name := s.serviceName()
+		if f.Provider != "" {
+			if p, ok := credentials.ProviderOf(f.Provider); ok {
+				name = p.Name
+			}
+		}
+		if name != "" {
 			f.Reason = name + tx(" 的 API 密钥无效")
 		}
 	}
