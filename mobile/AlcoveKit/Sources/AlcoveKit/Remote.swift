@@ -152,6 +152,7 @@ public enum TransportKind: Sendable, Equatable {
 
 /// An open, authenticated remote-control session with one desktop.
 public final class RemoteSession: @unchecked Sendable {
+    public let isScreenRelay: Bool
     public let peer: RemotePeer
     public let transport: TransportKind
     let rpc: RPCConnection
@@ -171,7 +172,8 @@ public final class RemoteSession: @unchecked Sendable {
     nonisolated(unsafe) public static var heartbeatInterval: TimeInterval = 15
     nonisolated(unsafe) public static var heartbeatTimeout: TimeInterval = 10
 
-    init(peer: RemotePeer, transport: TransportKind, rpc: RPCConnection) {
+    init(peer: RemotePeer, transport: TransportKind, rpc: RPCConnection, isScreenRelay: Bool = false) {
+        self.isScreenRelay = isScreenRelay
         self.peer = peer
         self.transport = transport
         self.rpc = rpc
@@ -770,23 +772,37 @@ public enum Connector {
         var error: String?
     }
 
+    /// Re-authenticate exactly the desktop that supplied this one-use offer.
+    /// No pairing token, account claim or change to the shared session.
+    public static func openScreenRelay(_ offer: ScreenRelayOffer, from base: RemoteSession,
+                                       local: DeviceIdentity) async throws -> RemoteSession {
+        guard base.transport.isRelayed, !base.isScreenRelay, offer.valid else {
+            throw AlcoveError.refused(String(localized: "高速中继不可用"))
+        }
+        let (stream, reader) = try await dialRelay(offer.address, from: nil, target: offer.ticket)
+        let ch = try await handshake(stream, reader, local, nil, base.peer.deviceID, base.peer.publicKey, timeout: 4)
+        return RemoteSession(peer: ch.peer, transport: .relay(offer.address), rpc: RPCConnection(channel: ch), isScreenRelay: true)
+    }
+
     /// Asks the blind relay to splice a stream to the desktop (relay "dial").
-    static func dialRelay(_ relay: String, from local: DeviceIdentity, target: String) async throws -> (NWStream, StreamReader) {
-        let stream = try await NWStream.connect(relay, timeout: 8)
+    static func dialRelay(_ relay: String, from local: DeviceIdentity?, target: String) async throws -> (NWStream, StreamReader) {
+        let stream = try await NWStream.connect(relay, timeout: local == nil ? 3 : 8)
         let reader = StreamReader(stream)
-        var req = try JSONEncoder().encode(RelayMsg(type: "dial", fromDeviceId: local.deviceID,
-                                                    fromDeviceName: local.deviceName, targetDeviceId: target))
+        var req = try JSONEncoder().encode(RelayMsg(type: "dial", fromDeviceId: local?.deviceID,
+                                                    fromDeviceName: local?.deviceName, targetDeviceId: target))
         req.append(0x0A)
-        try await stream.write(req)
         let timer = DispatchWorkItem { stream.close() }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 20, execute: timer)
+        DispatchQueue.global().asyncAfter(deadline: .now() + (local == nil ? 3 : 20), execute: timer)
         defer { timer.cancel() }
         let line: Data
-        do { line = try await reader.readLine(max: 64 * 1024) } catch {
+        do {
+            try await stream.write(req)
+            line = try await reader.readLine(max: 64 * 1024)
+        } catch {
             stream.close()
             throw AlcoveError.refused(String(localized: "中继没有回应"))
         }
-        guard let ack = try? JSONDecoder().decode(RelayMsg.self, from: line), ack.ok == true else {
+        guard let ack = try? JSONDecoder().decode(RelayMsg.self, from: line), ack.ok == true, local != nil || ack.type == "ready" else {
             stream.close()
             let why = (try? JSONDecoder().decode(RelayMsg.self, from: line))?.error ?? ""
             switch why {

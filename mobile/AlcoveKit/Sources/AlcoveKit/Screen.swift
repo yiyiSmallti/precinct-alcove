@@ -20,11 +20,23 @@ public struct ScreenPermissions: Codable, Sendable, Equatable {
     }
 }
 
+public struct ScreenRelayOffer: Codable, Sendable, Equatable {
+    public let address: String
+    public let ticket: String
+
+    var valid: Bool {
+        guard let (host, port) = splitHostPort(address), address == "\(host):\(port)",
+              BirthdayPunch.isPublicIPv4(host) else { return false }
+        return ticket.utf8.count == 32 && ticket.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+}
+
 public struct ScreenListResponse: Codable, Sendable, Equatable {
     public var supported: Bool
     public var displays: [ScreenDisplay]
     public var permissions: ScreenPermissions
     public var reason: String?
+    public var screenRelay: ScreenRelayOffer?
 }
 
 public struct ScreenStartRequest: Codable, Sendable, Equatable {
@@ -107,12 +119,15 @@ public struct ScreenStatePush: Codable, Sendable, Equatable {
 }
 
 public extension RemoteSession {
-    func screenList() async throws -> ScreenListResponse {
+    func screenList(allowFastRelay: Bool = false) async throws -> ScreenListResponse {
+        if allowFastRelay && transport.isRelayed && !isScreenRelay {
+            return try await rpc.call(RemoteMethod.screenList, ["wantScreenRelay": true], as: ScreenListResponse.self)
+        }
         return try await rpc.call(RemoteMethod.screenList, RPCConnection.Empty(), as: ScreenListResponse.self)
     }
 
     func screenStart(_ req: ScreenStartRequest = ScreenStartRequest()) async throws -> ScreenStartResponse {
-        return try await rpc.call(RemoteMethod.screenStart, req, as: ScreenStartResponse.self)
+        return try await rpc.call(RemoteMethod.screenStart, req, as: ScreenStartResponse.self, timeout: isScreenRelay ? 8 : 30)
     }
 
     func screenStop() async throws {

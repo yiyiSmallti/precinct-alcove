@@ -182,6 +182,9 @@ func (s *inboundSession) close() error {
 }
 
 func (s *inboundSession) enqueue(method string, params any) {
+	if s.transport == TransportScreenRelay && method != NotifyScreenVideo && method != NotifyScreenAudio && method != NotifyScreenState {
+		return
+	}
 	select {
 	case s.notifyCh <- notifyItem{method: method, params: params}:
 	case <-s.done:
@@ -1001,11 +1004,18 @@ func (m *Manager) SetPeerRole(deviceID, role string) error {
 	if err := m.Peers.SetRole(deviceID, role); err != nil {
 		return err
 	}
+	var drop []*inboundSession
 	m.mu.Lock()
 	for _, s := range m.inbound[deviceID] {
 		s.peer.Role = role
+		if s.transport == TransportScreenRelay && role != RoleFull {
+			drop = append(drop, s)
+		}
 	}
 	m.mu.Unlock()
+	for _, s := range drop {
+		_ = s.close()
+	}
 	m.NotifyPeer(deviceID, NotifyStateChanged, StateChangedPush{Reason: "peer.role"})
 	m.notifyPeersChanged()
 	return nil
@@ -1565,6 +1575,10 @@ func (m *Manager) startRelayLocked(ctx context.Context, relayAddr string) {
 }
 
 func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport string) {
+	m.handleInboundFor(ctx, raw, transport, "")
+}
+
+func (m *Manager) handleInboundFor(ctx context.Context, raw net.Conn, transport, expectedID string) {
 	defer raw.Close()
 
 	// Remote control off still lets trusted devices in: such a session can
@@ -1581,6 +1595,11 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 		srcIP        netip.Addr
 	)
 	switch transport {
+	case TransportScreenRelay:
+		if expectedID == "" {
+			return
+		}
+		hsTimeout = 6 * time.Second
 	case TransportDirect:
 		if ip, public := publicSource(raw.RemoteAddr()); public {
 			if !m.knock.admit(ip) {
@@ -1626,6 +1645,17 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 
 	var authorizedPeer TrustedPeer
 	sc, err := meshcrypto.HandshakeServer(raw, local, func(remote meshcrypto.RemotePeer) error {
+		if transport == TransportScreenRelay {
+			// The ticket alone grants no trust or pairing rights.
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			p, ok := m.stillTrustedLocked(remote.DeviceID, remote.PublicKey)
+			if remote.DeviceID != expectedID || !ok || p.Role != RoleFull || !m.allowControl {
+				return errNoLongerTrusted
+			}
+			authorizedPeer = *p
+			return nil
+		}
 		peer, err := m.authorizeInbound(hsCtx, remote)
 		if err != nil {
 			return err
@@ -1666,7 +1696,7 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 	// Configure may have run while the ack was being sent (INV-T1/T2, M10).
 	m.mu.Lock()
 	rec, ok := m.stillTrustedLocked(authorizedPeer.DeviceID, sc.Peer().PublicKey)
-	if !ok {
+	if !ok || (transport == TransportScreenRelay && (!m.allowControl || rec.Role != RoleFull)) {
 		m.mu.Unlock()
 		_ = sc.Close()
 		log.Printf("mesh inbound (%s) dropped: %s is no longer authorized", transport, authorizedPeer.DeviceID)
@@ -1681,7 +1711,10 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 
 	// A newly online computer found us. Open the return direction now,
 	// without waiting for the next directory refresh.
-	if sc.Peer().ReverseRPC && !rec.ControllerOnly {
+	if transport == TransportScreenRelay {
+		log.Print("mesh: dedicated screen relay connected")
+		defer log.Print("mesh: dedicated screen relay disconnected")
+	} else if sc.Peer().ReverseRPC && !rec.ControllerOnly {
 		m.autoReverse(sess)
 	}
 	_ = sess.rpc.Serve(ctx)
@@ -1830,6 +1863,9 @@ func (h *inboundHandler) Request(ctx context.Context, method string, params json
 	h.m.mu.Lock()
 	peer := h.sess.peer
 	h.m.mu.Unlock()
+	if h.sess.transport == TransportScreenRelay && (!screenMethod(method) || peer.Role != RoleFull) {
+		return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "screen-only session"}
+	}
 	if method == MethodPluginMessage {
 		// Not remote control: it only reaches a plugin the user installed
 		// and granted mesh, from a full-trust paired desktop.
@@ -1855,7 +1891,14 @@ func (h *inboundHandler) Request(ctx context.Context, method string, params json
 	if h.m.Handler == nil {
 		return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "remote handler not ready"}
 	}
-	return h.m.Handler.HandleRemoteRequest(ctx, peer, method, params)
+	result, err := h.m.Handler.HandleRemoteRequest(ctx, peer, method, params)
+	if err == nil && method == MethodScreenList {
+		if list, ok := result.(ScreenListResponse); ok && list.Supported {
+			list.ScreenRelay = h.screenOffer(ctx, peer, params)
+			return list, nil
+		}
+	}
+	return result, err
 }
 
 // InOrder keeps a remote desktop's clicks and keys in the order they were made.

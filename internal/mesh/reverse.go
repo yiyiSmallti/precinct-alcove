@@ -17,7 +17,7 @@ const methodReverseOpen = "remote.reverse.open"
 func (m *Manager) reverseCandidateLocked(id string) *inboundSession {
 	var best *inboundSession
 	for _, s := range m.inbound[id] {
-		if s.sc == nil || s.peer.ControllerOnly || !s.sc.Peer().ReverseRPC {
+		if s.transport == TransportScreenRelay || s.sc == nil || s.peer.ControllerOnly || !s.sc.Peer().ReverseRPC {
 			continue
 		}
 		best = s

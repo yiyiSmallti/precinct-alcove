@@ -355,7 +355,10 @@ final class PunchTests: XCTestCase {
         // Nothing answers: empty at the timeout; cancelled: at once.
         servers[2].silent = true
         let target = "127.0.0.1:\(servers[0].port)"
-        let none = await sock.reach([target], sid: sid, timeout: 0.3)
+        // A last echo from the successful punch can still be in flight.
+        // Each new attempt has its own session id on the wire.
+        let silentSID = Data(repeating: 0x42, count: 16)
+        let none = await sock.reach([target], sid: silentSID, timeout: 0.3)
         XCTAssertEqual(none, [])
         let start = Date()
         let task = Task { await sock.reach([target], sid: sid, timeout: 30) }

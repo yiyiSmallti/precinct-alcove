@@ -900,7 +900,7 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 
 	case mesh.MethodScreenStop:
 		if a.Screen != nil {
-			a.Screen.Stop(peer.DeviceID)
+			a.Screen.StopSession(peer.DeviceID, jsonrpc.RequestOrder(ctx).Conn())
 		}
 		return map[string]bool{"ok": true}, nil
 

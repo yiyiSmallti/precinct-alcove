@@ -101,6 +101,7 @@ func registrationProven(reg ctrlMsg, now time.Time) bool {
 
 // Server is a blind-forwarding relay server.
 type Server struct {
+	screen *screenGate
 	// Tap, if non-nil, observes raw bytes forwarded between peers.
 	// Used in e2e tests to verify the relay never sees plaintext.
 	Tap func(sessionID, dir string, chunk []byte)
@@ -170,6 +171,15 @@ func (s *Server) Serve(ln net.Listener) error {
 			}
 			return err
 		}
+		if s.screen != nil {
+			select {
+			case s.screen.slots <- struct{}{}:
+				go func() { defer func() { <-s.screen.slots }(); s.handleConn(c) }()
+			default:
+				_ = c.Close()
+			}
+			continue
+		}
 		go s.handleConn(c)
 	}
 }
@@ -202,6 +212,10 @@ func (s *Server) handleConn(c net.Conn) {
 	var m ctrlMsg
 	if err := json.Unmarshal(line, &m); err != nil {
 		_ = c.Close()
+		return
+	}
+	if s.screen != nil {
+		s.screenConn(c, br, m)
 		return
 	}
 	switch m.Type {

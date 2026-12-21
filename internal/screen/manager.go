@@ -639,6 +639,16 @@ func (m *Manager) Start(ctx context.Context, peerID string, connID uint64, req m
 	}
 	if route.LimitedRelay {
 		req = relayProfile(req)
+	} else if route.FastRelay {
+		if req.MaxWidth <= 0 || req.MaxWidth > 1920 {
+			req.MaxWidth = 1920
+		}
+		if req.FPS <= 0 || req.FPS > 30 {
+			req.FPS = 30
+		}
+		if req.BitrateKbps <= 0 || req.BitrateKbps > 4000 {
+			req.BitrateKbps = 4000
+		}
 	}
 	m.mu.Lock()
 	if err := m.ensureHelperLocked(); err != nil {
@@ -716,10 +726,11 @@ func (m *Manager) Start(ctx context.Context, peerID string, connID uint64, req m
 
 // Stop halts active screen capture if peerID owns it (or always when peerID == "").
 func (m *Manager) Stop(peerID string) {
-	m.stopViewer(peerID, 0)
+	m.StopSession(peerID, 0)
 }
 
-func (m *Manager) stopViewer(peerID string, connID uint64) {
+// StopSession ignores delayed stop requests from a previous viewer connection.
+func (m *Manager) StopSession(peerID string, connID uint64) {
 	m.mu.Lock()
 	if (peerID != "" && m.viewerID != peerID) || (connID != 0 && m.connID != connID) {
 		m.mu.Unlock()
@@ -739,7 +750,7 @@ func (m *Manager) stopViewer(peerID string, connID uint64) {
 // OnPeerDisconnected stops capture when the viewing connection drops.
 func (m *Manager) OnPeerDisconnected(peerID string, connID uint64) {
 	if peerID != "" {
-		m.stopViewer(peerID, connID)
+		m.StopSession(peerID, connID)
 	}
 }
 
