@@ -106,7 +106,7 @@ func (s *Shell) flowReviewBody(c *ui.Context, pal *palette, ch *botChat, ct app.
 	switch {
 	case r.done != "":
 	case r.confirm:
-		what := tx("用你的 Gitea 账号合并这个 PR，合并后连廊把这个 Issue 记为完成。")
+		what := tx("用你自己的账号合并这个 PR，合并后连廊把这个 Issue 记为完成。")
 		if r.busy == app.OrgReviewMerge {
 			what = tx("正在合并…")
 		}
