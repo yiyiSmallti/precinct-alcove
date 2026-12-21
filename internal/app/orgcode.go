@@ -131,7 +131,7 @@ func (a *App) leadSession(plugin, ws, name string) string {
 
 // orgDeliveryParams is onCodeDelivery's request.
 type orgDeliveryParams struct {
-	Op          string         `json:"op"` // publish | status
+	Op          string         `json:"op"` // fetch | publish | status | review
 	WorkspaceID string         `json:"workspaceId"`
 	Worktree    string         `json:"worktree"` // the worktree's folder
 	Branch      string         `json:"branch"`   // its local branch
@@ -139,6 +139,8 @@ type orgDeliveryParams struct {
 	Update      bool           `json:"update,omitempty"`
 	Title       string         `json:"title,omitempty"`
 	Body        string         `json:"body,omitempty"`
+	Action      string         `json:"action,omitempty"` // review: diff | merge | changes
+	Text        string         `json:"text,omitempty"`   // review changes: what to change
 	Project     *board.Project `json:"project"`
 }
 

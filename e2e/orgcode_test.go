@@ -100,6 +100,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/e2e/fakeopenai"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
@@ -1308,6 +1309,67 @@ func TestOrgCode(t *testing.T) {
 		err = errors.New("the lead's /poteto-mode reached the model without poteto-mode's SKILL.md")
 	}
 	r.step("组织工作区里的主理也拿到 pstack：/poteto-mode 带着 poteto-mode 的 SKILL.md 发到模型", err, fmt.Sprintf("带技能全文的请求 %d 个", loaded))
+	if err != nil {
+		return
+	}
+
+	// The bot's conversation reviews the pull request without Gitea
+	// (2026-12-21): its diff, then the merge, both through the cloister
+	// plugin with B's own Gitea credential, never the project reader's;
+	// Cloister completes the Issue from the merge's webhook.
+	list, _ := a.OrgBoard.List()
+	var project = func() *board.Project {
+		for _, c := range list {
+			if c.ID == card.ID {
+				return c.Project
+			}
+		}
+		return nil
+	}()
+	reviewFrom := len(giteaRequests(t, cloud["CLOISTER_E2E_GITEA"]))
+	got, err := a.OrgCodeReview(ctx, project, app.OrgReviewDiff, "")
+	switch {
+	case err != nil:
+	case !got.OK || got.Number != pull.Number || got.Head != head2 || got.Truncated:
+		err = fmt.Errorf("the diff answer is %+v, want PR #%d at %s", got, pull.Number, head2)
+	case !strings.Contains(got.Diff, "+++ b/greet.go") || !strings.Contains(got.Diff, "你好，世界"):
+		err = fmt.Errorf("the diff is %q, want greet.go's change to 你好，世界", got.Diff)
+	}
+	r.step("对话里「看改动」：连廊插件用 B 的 Gitea 令牌读 PR #"+fmt.Sprint(pull.Number)+" 的差异，是第 2 轮 head 的、有 greet.go 改成「你好，世界」", err, fmt.Sprintf("%d 字节", len(got.Diff)))
+	if err != nil {
+		return
+	}
+	merged, err := a.OrgCodeReview(ctx, project, app.OrgReviewMerge, "")
+	var done orgIssueView
+	if err == nil && (!merged.OK || merged.State != "merged") {
+		err = fmt.Errorf("the merge answer is %+v", merged)
+	}
+	if err == nil {
+		err = waitFor(func() bool {
+			done = issue()
+			return done.Issue.State == "completed" && len(done.Deliveries) == 2 && done.Deliveries[1].State == "merged"
+		}, 60*time.Second)
+	}
+	if err == nil {
+		if main, _ := remoteGit("show", "refs/heads/main:greet.go"); !strings.Contains(main, "你好，世界") {
+			err = fmt.Errorf("main's greet.go after the merge is %q", main)
+		}
+	}
+	var calls []string
+	for _, q := range giteaRequests(t, cloud["CLOISTER_E2E_GITEA"])[reviewFrom:] {
+		if !strings.Contains(q.Path, fmt.Sprintf("/pulls/%d", pull.Number)) || (!strings.HasSuffix(q.Path, ".diff") && !strings.HasSuffix(q.Path, "/merge")) {
+			continue
+		}
+		calls = append(calls, fmt.Sprintf("%s %s %s/%s %d", q.Method, q.Path, q.User, q.By, q.Status))
+		if err == nil && (q.Auth || q.User != rig.bLogin || q.By != "token" || q.Status != http.StatusOK) {
+			err = fmt.Errorf("%s %s went as %q with %s (reader token %v), status %d; want B's own token", q.Method, q.Path, q.User, q.By, q.Auth, q.Status)
+		}
+	}
+	if err == nil && len(calls) != 2 {
+		err = fmt.Errorf("the stand-in Gitea took %v, want the one diff GET and the one merge POST", calls)
+	}
+	r.step("对话里「合并」：连廊插件用 B 的 Gitea 令牌合并这个 PR，main 上有了修改；连廊收到 webhook 把 Issue 记为完成、第 2 轮交付单为 merged", err,
+		fmt.Sprintf("%s；Issue %s；%s", strings.Join(calls, "；"), done.Issue.State, merged.State))
 }
 
 // giteaRequest is one request the stand-in Gitea took (GET /_e2e/state):

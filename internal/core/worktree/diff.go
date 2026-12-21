@@ -104,7 +104,7 @@ func readDiff(info *Info, read func(...string) ([]byte, error)) (*Diff, error) {
 	}
 	out.Uncommitted = len(status) != 0
 	total := 0
-	for _, f := range parseGitDiff(string(raw)) {
+	for _, f := range ParseGitDiff(string(raw)) {
 		account(&f, &total)
 		out.Files = append(out.Files, f)
 	}
@@ -153,8 +153,8 @@ func gitBytes(dir string, args ...string) ([]byte, error) {
 	return out, nil
 }
 
-// parseGitDiff splits a multi-file unified diff into per-file entries.
-func parseGitDiff(raw string) []FileDiff {
+// ParseGitDiff splits a multi-file unified diff into per-file entries.
+func ParseGitDiff(raw string) []FileDiff {
 	var out []FileDiff
 	chunks := strings.Split("\n"+raw, "\ndiff --git ")
 	for _, ch := range chunks[1:] {

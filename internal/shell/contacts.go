@@ -131,6 +131,9 @@ type botChat struct {
 	list ui.ListState
 	// flowPlan marks the work cards whose plan is open, by card id.
 	flowPlan map[string]bool
+	// flowReviews are the work cards' reviews of their organisation pull
+	// requests, by card id (bot_flow_review.go).
+	flowReviews map[string]*flowReview
 }
 
 // botChatState returns a bot conversation's UI state, creating it on first use.
@@ -1223,7 +1226,7 @@ func (s *Shell) botMessageList(c *ui.Context, pal *palette, ct app.Contact, ch *
 							return
 						}
 						if row.flow != nil {
-							s.botFlowCard(rc, pal, ch, row.flow, rowKey(i))
+							s.botFlowCard(rc, pal, ct, ch, row.flow, rowKey(i))
 							return
 						}
 						mi := row.msg
