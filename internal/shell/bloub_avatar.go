@@ -33,8 +33,6 @@ var bloubPlushCache struct {
 
 type bloubState string
 
-const bloubPlushPrefix = "bloub:plush/"
-
 type bloubChoice struct {
 	id, label, stone string
 }
@@ -78,11 +76,6 @@ func bloubStateForMood(m faceMood) bloubState {
 	default:
 		return bloubIdle
 	}
-}
-
-func plushCharacterOf(avatar string) (string, bool) {
-	name, ok := strings.CutPrefix(avatar, bloubPlushPrefix)
-	return name, ok && name == "nexo"
 }
 
 func bloubCycleDuration(state bloubState) time.Duration {
@@ -217,7 +210,7 @@ func (s *Shell) bloubFace(c *ui.Context, ct app.Contact, f stoneface.Face, mood 
 	})
 }
 
-func (s *Shell) plushFace(c *ui.Context, ct app.Contact, character string, mood faceMood, size float32) {
+func (s *Shell) plushFace(c *ui.Context, ct app.Contact, mood faceMood, size float32) {
 	state := bloubStateForMood(mood)
 	still := s.faces.still || c.Preferences().ReduceMotion || s.settings.Appearance.ReduceMotion
 	duration := bloubCycleDuration(state)
@@ -229,7 +222,7 @@ func (s *Shell) plushFace(c *ui.Context, ct app.Contact, character string, mood 
 		frame = int(elapsed / step)
 		c.After(step - elapsed%step)
 	}
-	b := bloubPlushBitmap(character, state, frame)
+	b := bloubPlushBitmap(ct.Avatar, state, frame)
 	if b == nil {
 		s.bloubFace(c, ct, botFaceOf(ct), mood, size)
 		return
