@@ -214,6 +214,14 @@ func stageOf(f *botFlow) flowStage {
 	return st
 }
 
+// flowUnderWay is whether the work on a card is going on now, its edge lit
+// by a beam: running or planning, not in the queue, not on the
+// organisation's review, its device there and not stopping.
+func flowUnderWay(it *app.BoardItem, st flowStage) bool {
+	return st.m == markRun && !it.Review && it.QueueLabel == "" &&
+		(it.Hand == nil || it.Hand.State == board.HandOpen)
+}
+
 // flowSteps draws the steps in a row: those behind ticked, the one it is on
 // in its state's mark, those ahead hollow, joined by a line that fills as
 // the work goes. On a card narrower than flowStepsW (the conversation
@@ -301,7 +309,11 @@ func (s *Shell) botFlowCard(c *ui.Context, pal *palette, ct app.Contact, ch *bot
 	it := f.card
 	st := stageOf(f)
 	v, sid := s.flowSession(f)
-	cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(12, 16).Children(func() {
+	card := cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(12, 16)
+	if flowUnderWay(it, st) {
+		beam(c, pal, card, radXL, pal.running)
+	}
+	card.Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, it.Title).FontWeight(600).MaxLines(2).Ellipsis("…").Grow(1).MinWidth(0)
 			statusTag(c, pal, st.m, st.word)
