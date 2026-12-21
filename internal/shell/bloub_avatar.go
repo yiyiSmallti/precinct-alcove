@@ -28,6 +28,34 @@ var bloubSVGCache struct {
 
 type bloubState string
 
+type bloubChoice struct {
+	id, label, stone string
+}
+
+var bloubShapeChoices = []bloubChoice{
+	{"pebble", "鹅卵石", "pebble"},
+	{"circle", "圆形", "boulder"},
+	{"squircle", "方形", "block"},
+	{"diamond", "菱形", "crystal"},
+	{"triangle", "三角形", "peak"},
+	{"droplet", "水滴", "drop"},
+}
+
+var bloubColorChoices = []bloubChoice{
+	{"ink", "墨黑", "obsidian"},
+	{"brown", "栗棕", "ochre"},
+	{"red", "绯红", "rose"},
+	{"orange", "橙色", "ochre"},
+	{"amber", "琥珀", "amber"},
+	{"green", "翠绿", "jade"},
+	{"turquoise", "青绿", "aqua"},
+	{"blue", "湛蓝", "lapis"},
+	{"purple", "紫罗兰", "amethyst"},
+	{"pink", "桃粉", "rose"},
+	{"gray", "灰色", "granite"},
+	{"cream", "奶油", "granite"},
+}
+
 const (
 	bloubIdle     bloubState = "idle"
 	bloubThinking bloubState = "thinking"
@@ -57,8 +85,6 @@ func bloubCycleDuration(state bloubState) time.Duration {
 }
 
 // bloubColor maps Alcove's persisted stone palette to Bloub's Flat palette.
-// The shape is intentionally shared in this first pass so the Bot list reads
-// as one family while color still keeps each Bot recognizable.
 func bloubColor(f stoneface.Face) string {
 	switch f.Colour {
 	case "granite":
@@ -84,8 +110,30 @@ func bloubColor(f stoneface.Face) string {
 	}
 }
 
-func bloubSVG(state bloubState, frame int, color, paper string) *ui.SVG {
-	key := string(state) + "|" + strconv.Itoa(frame) + "|" + color + "|" + paper
+// bloubShape maps Alcove's persisted stone shape to the closest Bloub Flat
+// silhouette. The mapping keeps Bot identities distinct while using Bloub's
+// own shape geometry.
+func bloubShape(f stoneface.Face) string {
+	switch f.Shape {
+	case "pebble":
+		return "pebble"
+	case "boulder":
+		return "circle"
+	case "block":
+		return "squircle"
+	case "crystal":
+		return "diamond"
+	case "peak":
+		return "triangle"
+	case "drop":
+		return "droplet"
+	default:
+		return "pebble"
+	}
+}
+
+func bloubSVG(shape string, state bloubState, frame int, color, paper string) *ui.SVG {
+	key := shape + "|" + string(state) + "|" + strconv.Itoa(frame) + "|" + color + "|" + paper
 	bloubSVGCache.Lock()
 	defer bloubSVGCache.Unlock()
 	if bloubSVGCache.items == nil {
@@ -94,7 +142,7 @@ func bloubSVG(state bloubState, frame int, color, paper string) *ui.SVG {
 	if svg := bloubSVGCache.items[key]; svg != nil {
 		return svg
 	}
-	raw, err := bloubAssets.ReadFile("bloub-assets/" + string(state) + "-" + strconv.Itoa(frame) + ".svg")
+	raw, err := bloubAssets.ReadFile("bloub-assets/" + shape + "-" + string(state) + "-" + strconv.Itoa(frame) + ".svg")
 	if err != nil {
 		return nil
 	}
@@ -123,7 +171,7 @@ func (s *Shell) bloubFace(c *ui.Context, ct app.Contact, f stoneface.Face, mood 
 	if c.Theme().Dark {
 		paper = "#161b1f"
 	}
-	face := bloubSVG(state, frame, bloubColor(f), paper)
+	face := bloubSVG(bloubShape(f), state, frame, bloubColor(f), paper)
 	if face == nil {
 		s.stoneFace(c, f, mood, ct.ID, size)
 		return

@@ -136,16 +136,16 @@ func (s *Shell) avatarMenu(c *ui.Context, pal *palette, ct app.Contact) {
 		cur := botFaceOf(ct)
 		stone := ct.AvatarFile == ""
 		m.Submenu(tx("形状"), func(m *ui.Menu) {
-			for _, sh := range stoneface.Shapes {
-				if m.Item(tx(sh.Name)).Radio(stone && cur.Shape == sh.ID).Chosen() {
-					s.setAvatar(ct, stoneface.Face{Shape: sh.ID, Colour: cur.Colour}.String(), "")
+			for _, sh := range bloubShapeChoices {
+				if m.Item(tx(sh.label)).Radio(stone && bloubShape(cur) == sh.id).Chosen() {
+					s.setAvatar(ct, stoneface.Face{Shape: sh.stone, Colour: cur.Colour}.String(), "")
 				}
 			}
 		})
 		m.Submenu(tx("颜色"), func(m *ui.Menu) {
-			for _, co := range stoneface.Colours {
-				if m.Item(tx(co.Name)).Radio(stone && cur.Colour == co.ID).Chosen() {
-					s.setAvatar(ct, stoneface.Face{Shape: cur.Shape, Colour: co.ID}.String(), "")
+			for _, co := range bloubColorChoices {
+				if m.Item(tx(co.label)).Radio(stone && bloubColor(cur) == bloubColor(stoneface.Face{Colour: co.stone})).Chosen() {
+					s.setAvatar(ct, stoneface.Face{Shape: cur.Shape, Colour: co.stone}.String(), "")
 				}
 			}
 		})
