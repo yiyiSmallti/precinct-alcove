@@ -387,8 +387,7 @@ final class RemoteDesktopController {
             }
 
             let targetDisplay = activeDisplayID != 0 ? activeDisplayID : (displays.first(where: { $0.main == true })?.id ?? displays.first?.id)
-            let started = try await sess.screenStart(ScreenStartRequest(
-                displayId: targetDisplay, maxWidth: 1920, fps: 30, bitrateKbps: 4000, audio: true))
+            let started = try await sess.screenStart(screenStartRequest(displayID: targetDisplay, session: sess))
             guard gen == startGeneration else { return }
             activeDisplayID = started.displayId
             videoWidth = max(1, started.width)
@@ -406,8 +405,7 @@ final class RemoteDesktopController {
         guard let sess = session, id != activeDisplayID else { return }
         pipeline.reset()
         do {
-            let started = try await sess.screenStart(ScreenStartRequest(
-                displayId: id, maxWidth: 1920, fps: 30, bitrateKbps: 4000, audio: true))
+            let started = try await sess.screenStart(screenStartRequest(displayID: id, session: sess))
             activeDisplayID = started.displayId
             videoWidth = max(1, started.width)
             videoHeight = max(1, started.height)
@@ -419,6 +417,16 @@ final class RemoteDesktopController {
     func requestKeyframe() {
         guard let sess = session else { return }
         Task { try? await sess.screenKeyframe() }
+    }
+
+    private func screenStartRequest(displayID: UInt32?, session: RemoteSession) -> ScreenStartRequest {
+        if session.transport.isAlcoveRelay {
+            // JSON/base64 framing adds overhead to the service relay's
+            // bandwidth limit. Keep the stream below it instead of filling
+            // the relay queue immediately.
+            return ScreenStartRequest(displayId: displayID, maxWidth: 1280, fps: 15, bitrateKbps: 200, audio: true)
+        }
+        return ScreenStartRequest(displayId: displayID, maxWidth: 1920, fps: 30, bitrateKbps: 4000, audio: true)
     }
 
     func toggleMute() {

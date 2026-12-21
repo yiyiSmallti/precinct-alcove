@@ -136,6 +136,12 @@ public enum TransportKind: Sendable, Equatable {
         }
     }
 
+    /// True for the bandwidth-limited Alcove service relay.
+    public var isAlcoveRelay: Bool {
+        if case .alcoveRelay = self { return true }
+        return false
+    }
+
     public var endpoint: String {
         switch self {
         case .direct(let a), .relay(let a), .punched(let a), .alcoveRelay(let a): return a
