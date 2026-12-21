@@ -41,11 +41,11 @@ func TestPredictSuffix(t *testing.T) {
 
 // predictTask opens a task whose conversation holds one message of the
 // user's own, and puts the words in the box.
-func predictTask(t *testing.T, s *Shell, tt *ui.Tester, typed string) *wsView {
+func predictTask(t *testing.T, s *Shell, tt *ui.Tester, said, typed string) *wsView {
 	t.Helper()
 	v := openWorkspace(s, "rt1")
 	r := &ev{sid: "chat-p"}
-	r.user(s, "报一下进度和风险")
+	r.user(s, said)
 	tt.Frame()
 	s.mu.Lock()
 	for _, tk := range v.tasks {
@@ -67,7 +67,7 @@ func predictTask(t *testing.T, s *Shell, tt *ui.Tester, typed string) *wsView {
 // conversation's own words go on with, and Tab puts it in.
 func TestPredictFillsOnTab(t *testing.T) {
 	s, tt := newShell(t)
-	v := predictTask(t, s, tt, "报一下")
+	v := predictTask(t, s, tt, "报一下进度和风险", "报一下")
 	if !tt.HasText("进度和风险") || !tt.HasText("Tab 填入 · Esc 关闭") {
 		t.Fatalf("the prediction did not show; texts: %v", tt.Texts())
 	}
@@ -89,7 +89,7 @@ func TestPredictFillsOnTab(t *testing.T) {
 // does nothing; more words bring it back.
 func TestPredictEscHidesUntilWordsChange(t *testing.T) {
 	s, tt := newShell(t)
-	v := predictTask(t, s, tt, "报一下")
+	v := predictTask(t, s, tt, "报一下进度和风险", "报一下")
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	if tt.HasText("Tab 填入 · Esc 关闭") {
@@ -141,7 +141,7 @@ func TestPredictYieldsToSlash(t *testing.T) {
 // for words that ran ahead of the frame.
 func TestPredictFillsWithoutWaitingForAFrame(t *testing.T) {
 	s, tt := newShell(t)
-	v := predictTask(t, s, tt, "报")
+	v := predictTask(t, s, tt, "报一下进度和风险", "报")
 	tt.Type("一下")
 	tt.Key(0, ui.KeyTab)
 	tt.Frame()
@@ -157,7 +157,7 @@ func TestPredictFillsWithoutWaitingForAFrame(t *testing.T) {
 // so words closed once show their line again, the 「/」 menu's way.
 func TestPredictEscReleasesOnOtherWords(t *testing.T) {
 	s, tt := newShell(t)
-	predictTask(t, s, tt, "报一下")
+	predictTask(t, s, tt, "报一下进度和风险", "报一下")
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	if tt.HasText("Tab 填入 · Esc 关闭") {
@@ -189,5 +189,21 @@ func TestUserWordsStripsAttachments(t *testing.T) {
 	s.mu.Unlock()
 	if len(got) != 1 || got[0] != "看下这个" {
 		t.Fatalf("the files came with the words: %q", got)
+	}
+}
+
+// TestPredictFillsMultiLine: what Tab puts in carries the said message's
+// line breaks with it, whole.
+func TestPredictFillsMultiLine(t *testing.T) {
+	s, tt := newShell(t)
+	said := "看下这几项：\n- 进度\n- 风险"
+	v := predictTask(t, s, tt, said, "看下这几项：")
+	tt.Key(0, ui.KeyTab)
+	tt.Frame()
+	s.mu.Lock()
+	got := v.tasks["chat-p"].input
+	s.mu.Unlock()
+	if got != said {
+		t.Fatalf("Tab did not fill the lines whole: %q", got)
 	}
 }
