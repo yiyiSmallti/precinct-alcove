@@ -854,7 +854,7 @@ func (w *Workshop) Check(id string, plugins []string, firstParty bool, coded []s
 		case owner == "":
 			bad("工具 %s 既不是内置工具，也不属于 requires.plugins 里的插件", t)
 		case !slices.Contains(plugins, owner):
-			bad("要插件「%s」：还没装，请主人去插件页装", owner)
+			bad("要插件「%s」：还没装，要去插件页装", owner)
 		}
 	}
 	// Tools the SOUL and skills name must be on the whitelist.
@@ -927,7 +927,7 @@ func (w *Workshop) Check(id string, plugins []string, firstParty bool, coded []s
 			case st.Digest == "" && len(a) > 0 && bytes.Equal(a, b):
 				bad("skills/%s 少了来源 %s 里的 %d/%d 个文件：%s。用 skills_from 把整个文件夹复制过来", name, src, len(missing), total, strings.Join(shown, "、"))
 			default:
-				warn("主人本机的技能 %s 有 %d 个文件，草稿的 skills/%s 少了 %s。要的就是它就用 skills_from 整个复制；是另写的技能就换个名字", src, total, name, strings.Join(shown, "、"))
+				warn("本机的技能 %s 有 %d 个文件，草稿的 skills/%s 少了 %s。要的就是它就用 skills_from 整个复制；是另写的技能就换个名字", src, total, name, strings.Join(shown, "、"))
 			}
 		}
 	}
@@ -987,7 +987,7 @@ func (w *Workshop) Check(id string, plugins []string, firstParty bool, coded []s
 	// A live Loom guessed the format four times (expected:, a YAML list,
 	// expect lines after the front matter) before one passed.
 	if len(errs) > 0 {
-		bad("试跑用例的格式：开头 --- 之间一行一个键，trigger: chat（或 card、schedule）、input: 主人说的话、expect: 好回答里会有的一句（每句一行 expect:，不用列表），再一行 --- 结束；后面可以写说明")
+		bad("试跑用例的格式：开头 --- 之间一行一个键，trigger: chat（或 card、schedule）、input: 发来的话、expect: 好回答里会有的一句（每句一行 expect:，不用列表），再一行 --- 结束；后面可以写说明")
 	}
 	if len(examples) == 0 {
 		bad("至少要一个试跑用例（examples/*.md）")

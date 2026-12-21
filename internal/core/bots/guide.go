@@ -35,12 +35,12 @@ var fieldWhat = map[string]string{
 	"signature":                        "一句话介绍，联系人列表里名字下面那行（不是 description）",
 	"source":                           "来源：first-party、self、imported、org",
 	"home":                             "住处设备",
-	"brain":                            "大脑用哪个运行时、凭据、模型；不写就是 Index 运行时加主人的默认凭据和模型",
+	"brain":                            "大脑用哪个运行时、凭据、模型；不写就是 Index 运行时加默认凭据和模型",
 	"brain.runtime":                    "运行时，缺省 index",
 	"brain.credential":                 "凭据 id，缺省 default",
 	"brain.model":                      "模型，缺省 default",
 	"skills":                           "常驻设定里的技能：skills/ 下带 SKILL.md 的文件夹，写 skills/<名字> 或 <名字>；没列的技能按需加载",
-	"mcpOff":                           "这个 bot 用不到的 MCP 服务器名（主人在 bot 管理页关掉的）",
+	"mcpOff":                           "这个 bot 用不到的 MCP 服务器名（在 bot 管理页关掉的）",
 	"tools":                            "工具白名单：内置工具名（op=tools 的 builtin），或已装插件的 <插件前缀>_*；末尾 * 匹配一组。对话里 skill、web_search、web_fetch 和只读的 read、glob、grep、subagent 总是有的，不用列、也关不掉；能不能写文件、跑命令看 hands",
 	"requires":                         "依赖",
 	"requires.plugins":                 "用到工具的插件名，要已经装了",
@@ -61,9 +61,9 @@ var fieldWhat = map[string]string{
 	"hands.workspaces":                 "能不能碰工作区：none（不碰）、ask（每张卡片选一个）、bound（加好友时选定）",
 	"hands.concurrency":                "同时做几张卡片，缺省 1",
 	"permissions":                      "权限上限，宿主强制",
-	"permissions.network":              "沙盒里能访问的域名；* 是放开全部（要主人单独勾选）",
+	"permissions.network":              "沙盒里能访问的域名；* 是放开全部（要单独勾选）",
 	"permissions.secrets":              "能用的密钥名（从钥匙串取，只作环境变量）",
-	"permissions.send":                 "外发目标 → confirm（每次确认）或 auto（不问就发，要主人单独勾选）",
+	"permissions.send":                 "外发目标 → confirm（每次确认）或 auto（不问就发，要单独勾选）",
 	"permissions.assign":               "能给哪些 bot 派卡（bot id，* 是谁都行）",
 	"permissions.budget":               "卡片预算",
 	"permissions.budget.cardsPerDay":   "每天最多几张卡",
@@ -161,7 +161,7 @@ func Gaps(d Def) []string {
 		out = append(out, "signature 没写：联系人列表里名字下面没有一句话介绍")
 	}
 	if d.Brain == (Brain{}) {
-		out = append(out, "brain 没写：用 Index 运行时和主人的默认凭据、默认模型（要固定别的模型才写）")
+		out = append(out, "brain 没写：用 Index 运行时和默认凭据、默认模型（要固定别的模型才写）")
 	}
 	if len(d.Triggers) == 0 {
 		out = append(out, "triggers 是空的：没写这个 bot 怎么接活（chat 对话、card 看板卡片、schedule 定时、file 文件）")
@@ -177,6 +177,44 @@ func Gaps(d Def) []string {
 	}
 	if len(d.Requires.Plugins) == 0 && slices.ContainsFunc(d.Tools, func(t string) bool { return !builtinMatch(t) }) {
 		out = append(out, "tools 里有插件工具，requires.plugins 却是空的")
+	}
+	return out
+}
+
+// specParts are the parts a spec (BOT.md) should have, each found by a
+// heading that has one of its words.
+var specParts = []struct {
+	words []string
+	gap   string
+}{
+	{[]string{"目标", "目的"}, "目标：这件事做成了得到什么结果（不是某个步骤）"},
+	{[]string{"做完", "完成", "验收"}, "怎么算做完：做到哪一步才算真的做完、怎么检查"},
+	{[]string{"拿不准", "冲突", "例外", "停下来问"}, "拿不准时：两处信息对不上信哪个、什么情况停下来问"},
+}
+
+// SpecGaps are the parts the spec has no heading for. A bot that starts on
+// its own (schedule, file) should also say what a second trigger on the
+// same thing does.
+func SpecGaps(spec string, d Def) []string {
+	var heads []string
+	for l := range strings.Lines(spec) {
+		if t := strings.TrimSpace(l); strings.HasPrefix(t, "#") {
+			heads = append(heads, t)
+		}
+	}
+	has := func(words ...string) bool {
+		return slices.ContainsFunc(heads, func(h string) bool {
+			return slices.ContainsFunc(words, func(w string) bool { return strings.Contains(h, w) })
+		})
+	}
+	var out []string
+	for _, p := range specParts {
+		if !has(p.words...) {
+			out = append(out, p.gap)
+		}
+	}
+	if slices.ContainsFunc(d.Triggers, func(t Trigger) bool { return t.Kind == "schedule" || t.Kind == "file" }) && !has("重复") {
+		out = append(out, "重复触发：同一件事又触发一次时怎么办（做过的不再做、没做完的接着做）")
 	}
 	return out
 }
@@ -290,7 +328,7 @@ func DriftGaps(sources map[string]string, skillsDir string) []string {
 		if len(changed) > 0 {
 			parts = append(parts, "改了 "+listSome(changed))
 		}
-		out = append(out, fmt.Sprintf("技能 %s 在主人本机（%s）上变了：%s。要跟上就在 generate 时用 skills_from 重新整个复制；本来就是另写的就不用管", name, src, strings.Join(parts, "，")))
+		out = append(out, fmt.Sprintf("技能 %s 在本机（%s）上变了：%s。要跟上就在 generate 时用 skills_from 重新整个复制；本来就是另写的就不用管", name, src, strings.Join(parts, "，")))
 	}
 	return out
 }

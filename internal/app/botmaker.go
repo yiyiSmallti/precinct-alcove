@@ -233,7 +233,8 @@ func (a *App) makeTools() (any, error) {
 		"builtin":  builtin,
 		"plugins":  plugins,
 		"bot_json": bots.FieldGuide(),
-		"rule":     "能复用就不新写：①已装插件的工具（tools 里写 <插件>_*，requires.plugins 写插件名）②内置工具 ③新写 SOUL、技能 ④沙盒小脚本（≤200 行、只用标准库）⑤更大的代码交给 Mason。缺插件要主人去插件页装。",
+		"rule":     "能复用就不新写：①已装插件的工具（tools 里写 <插件>_*，requires.plugins 写插件名）②内置工具 ③新写 SOUL、技能 ④沙盒小脚本（≤200 行、只用标准库）⑤更大的代码交给 Mason。缺插件要去插件页装。",
+		"spec":     "规格书（BOT.md）分段写：## 目标（做成了得到什么结果，不是某个步骤）、## 做法、## 怎么算做完、## 拿不准时（信息冲突信哪个、什么时候停下来问）；定时或文件触发的加 ## 重复触发；能拿到反馈的加 ## 反馈。没讲到的写「没定」。试跑用例除了照常的，再写一个出错或例外的。",
 	}, nil
 }
 
@@ -331,7 +332,7 @@ func (a *App) transcript(maker string, since time.Time) string {
 		}
 		who := "Loom"
 		if m.From == "me" {
-			who = "主人"
+			who = "我"
 		}
 		fmt.Fprintf(&b, "- **%s**（%s）：%s\n", who, m.TS.Local().Format("01-02 15:04"), strings.ReplaceAll(strings.TrimSpace(m.Text), "\n", "\n  "))
 	}
@@ -425,12 +426,17 @@ func (a *App) makeSpec(ctx context.Context, maker string, q makeParams) (any, er
 	if len(gaps) > 0 {
 		settings += "\n\n还没配置：\n- " + strings.Join(gaps, "\n- ")
 	}
+	// What the spec leaves unsaid shows too; it does not stop the spec.
+	specGaps := bots.SpecGaps(q.Spec, d)
+	if len(specGaps) > 0 {
+		settings += "\n\n规格书还没写到：\n- " + strings.Join(specGaps, "\n- ")
+	}
 	text := fmt.Sprintf("规格书：「%s」（%s）\n\n%s\n\n%s\n\n回「%s」我就动手；要改哪里直接说。", d.Name, q.ID, strings.TrimSpace(q.Spec), settings, bots.ConfirmWords)
 	if err := a.makerSay(maker, st.SpecCard, "question", text, card); err != nil {
 		return nil, err
 	}
-	return map[string]any{"draft": q.ID, "stage": st.Stage, "revision": st.Revision, "commit": commit, "gaps": gaps,
-		"next": "等主人回「" + bots.ConfirmWords + "」，然后 op=generate；gaps 是 bot.json 还空着的地方，主人看得到"}, nil
+	return map[string]any{"draft": q.ID, "stage": st.Stage, "revision": st.Revision, "commit": commit, "gaps": gaps, "spec_gaps": specGaps,
+		"next": "等回「" + bots.ConfirmWords + "」，然后 op=generate；gaps 是 bot.json 还空着的地方，spec_gaps 是规格书没写到的段落，卡片上都会列出来"}, nil
 }
 
 // specConfirmed reports whether the owner said 按这个做 after the spec was
@@ -518,7 +524,7 @@ func (a *App) makeOpen(maker, id string) (any, error) {
 		// spec and what was generated would go (a live Loom did this after a
 		// failed check, and the owner had to confirm again).
 		case bots.StageConfirmed, bots.StageFailed, bots.StageCoding, bots.StageProposed:
-			return nil, makeErr("草稿 %s 已经在做（%s），再 open 会清掉主人确认过的规格书和生成的文件。检查没过就按 errors 改好直接 op=generate；op=status 看检查结果；规格要改就 op=spec", id, st.Stage)
+			return nil, makeErr("草稿 %s 已经在做（%s），再 open 会清掉已经确认过的规格书和生成的文件。检查没过就按 errors 改好直接 op=generate；op=status 看检查结果；规格要改就 op=spec", id, st.Stage)
 		}
 	}
 	st, err := a.Workshop.Open(id, maker, a.now())
@@ -533,8 +539,8 @@ func (a *App) makeOpen(maker, id string) (any, error) {
 	defJSON, _ := json.Marshal(d)
 	return map[string]any{"draft": id, "base": st.Base, "bot": json.RawMessage(defJSON), "soul": a.Workshop.Soul(id), "spec": string(spec),
 		"gaps": append(bots.Gaps(d), bots.DriftGaps(st.SkillSources, filepath.Join(a.Workshop.Dir(id), "skills"))...), "fields": bots.FieldGuide(),
-		"next": "gaps 是这个 bot 现在空着的设置，fields 是 bot.json 的全部字段（不用再去翻源码）。主人没说清改哪里时，先用 op=ask 问一次（拿 gaps 做选项）；" +
-			"清楚了就照 fields 写全 bot.json，op=spec 写新的规格书给主人确认。主人已有的技能在 generate 时用 skills_from 整个复制"}, nil
+		"next": "gaps 是这个 bot 现在空着的设置，fields 是 bot.json 的全部字段（不用再去翻源码）。没说清改哪里时，先用 op=ask 问一次（拿 gaps 做选项）；" +
+			"清楚了就照 fields 写全 bot.json，op=spec 写新的规格书等确认。本机已有的技能在 generate 时用 skills_from 整个复制"}, nil
 }
 
 // ---- generate, check, trial
@@ -549,10 +555,10 @@ func (a *App) makeGenerate(ctx context.Context, maker string, q makeParams) (any
 	}
 	switch st.Stage {
 	case bots.StageOpened:
-		return nil, makeErr("草稿 %s 刚打开：先按主人的要求改，op=spec 写规格书给主人确认", q.ID)
+		return nil, makeErr("草稿 %s 刚打开：先按要求改，op=spec 写规格书等确认", q.ID)
 	case bots.StageSpec:
 		if !a.specConfirmed(maker, st) {
-			return nil, makeErr("规格书还没确认：等主人回「%s」", bots.ConfirmWords)
+			return nil, makeErr("规格书还没确认：等回「%s」", bots.ConfirmWords)
 		}
 		st.Stage = bots.StageConfirmed
 	case bots.StageConfirmed, bots.StageFailed, bots.StageCoding:
@@ -560,13 +566,13 @@ func (a *App) makeGenerate(ctx context.Context, maker string, q makeParams) (any
 		return nil, makeErr("正在试跑，等结果")
 	case bots.StageProposed:
 		if st.Rounds >= bots.MaxTrialRounds {
-			return nil, makeErr("已经试跑 %d 轮，交给主人在确认页上定", bots.MaxTrialRounds)
+			return nil, makeErr("已经试跑 %d 轮，在确认页上定", bots.MaxTrialRounds)
 		}
 	default:
-		return nil, makeErr("草稿 %s 已经%s；要再改先 op=open", q.ID, map[string]string{bots.StageAdded: "加为联系人", bots.StageDeclined: "被主人拒了"}[st.Stage])
+		return nil, makeErr("草稿 %s 已经%s；要再改先 op=open", q.ID, map[string]string{bots.StageAdded: "加为联系人", bots.StageDeclined: "被拒了"}[st.Stage])
 	}
 	if st.Rounds >= bots.MaxTrialRounds {
-		return nil, makeErr("已经试跑 %d 轮，交给主人定", bots.MaxTrialRounds)
+		return nil, makeErr("已经试跑 %d 轮，在确认页上定", bots.MaxTrialRounds)
 	}
 	d, err := a.Workshop.Def(q.ID)
 	if err != nil {
@@ -701,7 +707,7 @@ func (a *App) makeGenerate(ctx context.Context, maker string, q makeParams) (any
 	case len(delegated) > 0:
 		st.Stage = bots.StageCoding
 		out["delegated"] = delegated
-		out["next"] = "脚本交给 Mason 了（卡片在「提议」，主人点派出才开工）；它交付合进草稿区后再 op=generate"
+		out["next"] = "脚本交给 Mason 了（卡片在「提议」，点派出才开工）；它交付合进草稿区后再 op=generate"
 	case !check.OK:
 		st.Stage = bots.StageConfirmed
 		out["next"] = "检查没过：按 errors 改好再 op=generate"
@@ -860,7 +866,7 @@ func scriptCardBody(dir string, d bots.Def, s scriptAsk) string {
 	}
 	return fmt.Sprintf("Loom 在做 bot「%s」（%s），它要的脚本 `%s` 超出 Loom 自己写的界线（≤ %d 行、只用标准库、不装依赖），交给你写。\n\n"+
 		"- 要做什么：%s\n- 估计 %d 行；%s\n- 工作区：`%s`（草稿区的克隆，卡片已绑定它）\n- 网络白名单：%s\n\n"+
-		"交付：合进这个工作区的 `%s`，合并前主人确认（ADR 0011 第 3 节）；造 bot 再 op=generate 时把它取回草稿区。脚本只在 bot 的沙盒里跑。",
+		"交付：合进这个工作区的 `%s`，合并前要确认（ADR 0011 第 3 节）；造 bot 再 op=generate 时把它取回草稿区。脚本只在 bot 的沙盒里跑。",
 		d.Name, d.ID, s.Path, bots.MaxScriptLines, s.Purpose, s.Lines, deps, dir, strings.Join(d.Permissions.Network, "、"), s.Path)
 }
 
@@ -877,7 +883,7 @@ func (a *App) runTrial(ctx context.Context, id string) {
 	trialID := bots.TrialPrefix + id
 	dir := filepath.Join(a.Bots.Dir, trialID)
 	rep := &bots.TrialReport{Round: st.Rounds, Device: a.Identity.Device, DeviceWhy: "设备：试跑在造 bot 的设备上做", Started: a.now(),
-		StubbedOut: []string{"外发（飞书、QQ、微信）：试跑 bot 没有外部通道", "派卡：试跑 bot 建卡一律被拒", "记忆：空库", "密钥：主人确认前不注入"}}
+		StubbedOut: []string{"外发（飞书、QQ、微信）：试跑 bot 没有外部通道", "派卡：试跑 bot 建卡一律被拒", "记忆：空库", "密钥：确认前不注入"}}
 	finish := func() {
 		a.maker.mu.Lock()
 		delete(a.maker.trials, trialID)

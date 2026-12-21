@@ -213,7 +213,7 @@ func TestLiveLoomRedo(t *testing.T) {
 	var events []string
 	filepath.WalkDir(work, func(p string, e fs.DirEntry, err error) error {
 		if err == nil && !e.IsDir() && e.Name() == "events.jsonl" {
-			if raw, _ := os.ReadFile(p); strings.Contains(string(raw), "专门帮主人做新的 bot") {
+			if raw, _ := os.ReadFile(p); strings.Contains(string(raw), "专门做新的 bot") {
 				events = append(events, p)
 			}
 		}

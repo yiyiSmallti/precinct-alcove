@@ -120,9 +120,16 @@ func briefStage(text string) string {
 }
 
 // briefRelayed is what a brief passes on from the user: the daily plugin
-// quotes their words under 主人说：, each line after "> ".
+// quotes their words under 原话： (主人说： from older daily plugins),
+// each line after "> ".
 func briefRelayed(text string) string {
-	_, rest, ok := strings.Cut(text, "\n主人说：\n")
+	var rest string
+	ok := false
+	for _, mark := range []string{"\n原话：\n", "\n主人说：\n"} {
+		if _, rest, ok = strings.Cut(text, mark); ok {
+			break
+		}
+	}
 	if !ok {
 		return ""
 	}

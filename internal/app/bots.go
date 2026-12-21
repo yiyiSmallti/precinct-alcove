@@ -389,7 +389,7 @@ func (a *App) myOrg() string {
 }
 
 // disabledWhy is what a contact the organisation's policy turned off says.
-const disabledWhy = "组织策略停用了主人自建和导入的 bot（alcove_bots.enabled: false）"
+const disabledWhy = "组织策略停用了自建和导入的 bot（alcove_bots.enabled: false）"
 
 // boardFor is the store cards of assignee are kept in: the
 // organisation's bots' under bot-org/.
@@ -1322,7 +1322,7 @@ func (a *App) createCard(ctx context.Context, in CardInput, origin string) (boar
 	// code Issue to a member's own bot the policy lets take it (orgissues.go).
 	memberIssue := origin == orgIndex && !isOrgBot(to.ID) && in.Project != nil && a.orgIssueBot(to.ID, in.Project.Repo)
 	if isOrgBot(to.ID) != (origin == orgIndex) && origin != "me" && !memberIssue {
-		return board.Card{}, errCard("组织的 bot 只接主人和组织 Index 派的卡，组织 Index 也只派给组织的 bot")
+		return board.Card{}, errCard("组织的 bot 只接手动派的卡和组织 Index 派的卡，组织 Index 也只派给组织的 bot")
 	}
 	state := board.Queued
 	if by, isBot := strings.CutPrefix(origin, "bot:"); isBot {
@@ -2245,7 +2245,7 @@ func (a *App) remoteCardCreate(ctx context.Context, peer string, req mesh.CardCr
 		// The idempotent answer is the card itself: an organisation's card
 		// only for the member's devices, as everywhere else.
 		if (store == a.OrgBoard || isOrgBot(c.Assignee)) && !a.orgCaller(peer, req.OrgClaim) {
-			return nil, errCard("组织的 bot 只接同一个组织的设备上主人派的卡")
+			return nil, errCard("组织的 bot 只接同一个组织的设备上手动派的卡")
 		}
 		return c, nil
 	}
@@ -2267,7 +2267,7 @@ func (a *App) remoteCardCreate(ctx context.Context, peer string, req mesh.CardCr
 	// devices in the same organisation (the coding bot's instance is no
 	// contact, so none of its cards come this way).
 	if isOrgBot(to.ID) && (!a.orgCaller(peer, req.OrgClaim) || (req.Origin != "" && req.Origin != "me")) {
-		return nil, errCard("组织的 bot 只接同一个组织的设备上主人派的卡")
+		return nil, errCard("组织的 bot 只接同一个组织的设备上手动派的卡")
 	}
 	depth := max(req.Depth, 1)
 	if req.ParentID != "" {

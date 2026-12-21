@@ -117,7 +117,7 @@ func TestChatSkillsAndPrompt(t *testing.T) {
 	if text = b.prompt(true, false); strings.Contains(text, chatTaskTool) || !strings.Contains(text, "Index 助手") {
 		t.Error("promises a brain that does not run")
 	}
-	if text = b.prompt(false, false); strings.Contains(text, bot.Dir) || strings.Contains(text, "简报") || !strings.Contains(text, "不是主人本人") {
+	if text = b.prompt(false, false); strings.Contains(text, bot.Dir) || strings.Contains(text, "简报") || !strings.Contains(text, "不是本人") {
 		t.Errorf("a member is told of the owner's things:\n%s", text)
 	}
 }

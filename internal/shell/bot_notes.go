@@ -14,7 +14,7 @@ import (
 
 func (s *Shell) noteBody(c *ui.Context, pal *palette, d *botDialog) {
 	n := d.page.Notes
-	botHint(c, tx("主人保存的记忆 · 随人设提供给当前 Bot，历史仅保留最近 50 次修改。"))
+	botHint(c, tx("保存的记忆 · 随人设提供给当前 Bot，历史仅保留最近 50 次修改。"))
 	areaField(c, pal, &d.note, btnM, true).Lines(2, 6).Label(tx("记忆内容")).Placeholder(tx("希望这个 Bot 记住什么？"))
 	save := tx("添加记忆")
 	if d.edit != 0 {

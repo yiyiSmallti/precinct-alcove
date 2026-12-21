@@ -48,7 +48,7 @@ func (c Card) Assignment() Card {
 		c.Body += "\n\n完成标准\n" + c.DoneMeans
 	}
 	for _, v := range c.Comments {
-		c.Body += "\n\n主人评论\n" + v.Text
+		c.Body += "\n\n评论\n" + v.Text
 	}
 	return c
 }

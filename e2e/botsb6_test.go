@@ -80,7 +80,7 @@ const (
 	// standupCanary is in the SOUL of the bot the organisation distributes.
 	standupCanary = "CANARY-STANDUP-3e9"
 	// defaultCodeSoul is a line of 编码's first-party SOUL.
-	defaultCodeSoul = "主人的编码搭档"
+	defaultCodeSoul = "编码搭档。编码的活会直接派给你"
 )
 
 // b6Model scripts the main Sessions of every bot on both devices, told

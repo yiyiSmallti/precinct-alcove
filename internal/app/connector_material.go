@@ -52,7 +52,7 @@ func chatMaterial(t connectors.Turn, text, folder string, look bool) string {
 			case v.Self:
 				who = "你"
 			case v.Owner:
-				who = "主人"
+				who = "我"
 			case who == "":
 				who = v.Sender
 			case v.Sender != "":
