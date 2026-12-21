@@ -307,8 +307,8 @@ func (s *Shell) slashFor(input *string) *runtimeSlash {
 	return st
 }
 
-// botSlashMenu is the 「/」 menu of a bot's box: the skills a `/name` loads
-// into its brain's turn (App.BotCommands). Only the device the brain runs
+// botSlashMenu is the 「/」 menu of a bot's box: /issue while cloister runs,
+// and the skills a `/name` loads into its brain's turn (App.BotCommands). Only the device the brain runs
 // on can tell them, so a bot whose home is another device, and a window
 // mirroring another device, have none.
 func (s *Shell) botSlashMenu(c *ui.Context, pal *palette, ct app.Contact, input *string) {
