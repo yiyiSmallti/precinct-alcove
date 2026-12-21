@@ -105,7 +105,10 @@ func (s *Shell) sidebarSwitch(c *ui.Context, pal *palette, sum waitSum) {
 	}
 	// The switch is never lit: lit, it would read as the page the rail is on,
 	// and the rail lights one page at a time.
-	b := s.railButton(c, pal, icSidebar, tx("侧栏"), label, false)
+	// The side-bar switch already has a visible label. Its tooltip was drawn
+	// above the rail button and could look like a dark floating strip over the
+	// title area while the pointer rested on it.
+	b := s.railButton(c, pal, icSidebar, tx("侧栏"), "", false).Label(label)
 	// 看板 put away, or scrolled off in a low window, takes its badge with
 	// it: the switch keeps a dot of the same count in the same color
 	// (waitSum), so what waits on the user is never out of sight.
@@ -241,7 +244,10 @@ func (s *Shell) railButton(c *ui.Context, pal *palette, ic *ui.SVG, name, tip st
 		high, gap = railLowH, 0
 	}
 	b := ui.Column(c).Size(railW, high).Shrink(0).Gap(gap).AlignItems(ui.Center).Justify(ui.Center).Radius(radL).
-		Cursor(ui.CursorPointer).Focusable().Label(tip).Tooltip(tip).Transition(fade)
+		Cursor(ui.CursorPointer).Focusable().Label(tip).Transition(fade)
+	if tip != "" {
+		b.Tooltip(tip)
+	}
 	col := t.TextMuted
 	switch {
 	case on:
