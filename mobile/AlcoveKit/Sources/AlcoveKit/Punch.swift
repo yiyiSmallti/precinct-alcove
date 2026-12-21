@@ -195,7 +195,21 @@ enum Puncher {
                      timeout: TimeInterval = 12,
                      onAnswer: @escaping @Sendable () -> Void = {}) async throws -> (String, NWStream) {
         if Signal.useWebRTC {
-            return try await dialWebRTC(signalURL: signalURL, desktopKey: desktopKey, deviceName: deviceName, stun: stun, timeout: timeout, onAnswer: onAnswer)
+            // Some mobile networks complete signaling and ICE gathering while
+            // dropping the final connectivity checks. Keep the existing QUIC
+            // punch as a second attempt within the same dial budget.
+            let started = Date()
+            do {
+                return try await dialWebRTC(
+                    signalURL: signalURL, desktopKey: desktopKey, deviceName: deviceName,
+                    stun: stun, timeout: min(timeout, 8), onAnswer: onAnswer)
+            } catch {
+                let remaining = timeout - Date().timeIntervalSince(started)
+                guard remaining > 1 else { throw error }
+                return try await dialLegacyQUIC(
+                    signalURL: signalURL, desktopKey: desktopKey, deviceName: deviceName,
+                    stun: stun, timeout: remaining, onAnswer: onAnswer)
+            }
         }
         return try await dialLegacyQUIC(signalURL: signalURL, desktopKey: desktopKey, deviceName: deviceName, stun: stun, timeout: timeout, onAnswer: onAnswer)
     }
@@ -254,7 +268,7 @@ enum Puncher {
         }
 
         let reply: Signal.Msg
-        do { reply = try await receive(ws, until: Date().addingTimeInterval(15.5)) } catch {
+        do { reply = try await receive(ws, until: deadline) } catch {
             webrtcSock.close()
             throw PunchFailure(.noAnswer, deviceName: deviceName)
         }
@@ -289,7 +303,7 @@ enum Puncher {
         }
         onAnswer()
 
-        let left = max(5, deadline.timeIntervalSinceNow)
+        let left = max(1, deadline.timeIntervalSinceNow)
         do {
             let stream = try await webrtcSock.completeWithAnswer(answerSDP, timeout: left)
             return ("webrtc", stream)

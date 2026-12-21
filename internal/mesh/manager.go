@@ -559,13 +559,16 @@ func (m *Manager) directAddrs(only string) []string {
 	var v6 []ipv6Cand
 	if ifaces, err := net.Interfaces(); err == nil {
 		for _, iface := range ifaces {
-			if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || only != "" && iface.Name != only {
+			if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || isTunnelName(iface.Name) || only != "" && iface.Name != only {
 				continue
 			}
 			addrs, _ := iface.Addrs()
 			for _, a := range addrs {
 				ipNet, ok := a.(*net.IPNet)
 				if !ok || ipNet.IP == nil || ipNet.IP.IsLoopback() || ipNet.IP.IsLinkLocalUnicast() {
+					continue
+				}
+				if ip, ok := netip.AddrFromSlice(ipNet.IP); ok && isFakeIP(ip) {
 					continue
 				}
 				if ip4 := ipNet.IP.To4(); ip4 != nil {
@@ -1877,6 +1880,25 @@ func (h *inboundHandler) Request(ctx context.Context, method string, params json
 func (h *inboundHandler) InOrder(method string) bool { return method == MethodScreenInput }
 
 func (h *inboundHandler) Notify(method string, params json.RawMessage) {
+	if method == MethodScreenInput {
+		// Pointer movement is a high-frequency stream. It is sent as an
+		// ordered notification so the controller does not wait for an unused
+		// JSON-RPC response for every movement. Keep the same authorization and
+		// transport checks as the request path before handing it to the app.
+		if h.m == nil || h.sess == nil {
+			return
+		}
+		h.m.mu.Lock()
+		peer := h.sess.peer
+		allowed := h.sess.local || h.m.AllowControl()
+		direct := h.sess.local || (h.sess.transport != TransportRelay && h.sess.transport != TransportAlcoveRelay)
+		h.m.mu.Unlock()
+		if !allowed || !direct || peer.Role == RoleReadOnly || h.m.Handler == nil {
+			return
+		}
+		_, _ = h.m.Handler.HandleRemoteRequest(context.Background(), peer, method, params)
+		return
+	}
 	h.m.mu.Lock()
 	rc := h.sess.reverse
 	active := rc != nil && h.m.outbound[rc.DeviceID] == rc

@@ -477,10 +477,11 @@ public enum MacKey {
 }
 
 public extension RemoteSession {
-    /// Sends an input event before returning, so events reach the computer in
-    /// the order they happened. A lost one is not worth an error.
+    /// Sends an input event without waiting for a reply. JSON-RPC notifications
+    /// are read in order by the desktop, so a lost movement is not allowed to
+    /// hold back the next one.
     func postScreenInput(_ req: ScreenInputRequest) {
         guard transport.isDirectOrPunched else { return }
-        _ = rpc.send(RemoteMethod.screenInput, req)
+        rpc.notify(RemoteMethod.screenInput, req)
     }
 }

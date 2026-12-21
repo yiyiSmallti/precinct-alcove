@@ -1,5 +1,11 @@
 import Foundation
 
+private struct RPCNotification<P: Encodable>: Encodable {
+    var jsonrpc = "2.0"
+    var method: String
+    var params: P?
+}
+
 /// What RPCConnection reads and writes: the E2EE channel to a desktop, or
 /// the demo computer inside the app (Demo.swift).
 protocol MessageChannel: AnyObject, Sendable {
@@ -206,6 +212,16 @@ final class RPCConnection: @unchecked Sendable {
             r?.settle(.failure(AlcoveError.timeout(String(localized: "请求 \(method) "))))
         }
         return reply
+    }
+
+    /// Sends an ordered notification without allocating a request id or
+    /// waiting for a response. High-frequency remote desktop input uses this
+    /// path so mouse movement does not build a queue of unused acknowledgements.
+    func notify<P: Encodable>(_ method: String, _ params: P?) {
+        guard lock.withLock({ closedError == nil }) else { return }
+        guard var data = try? GoJSON.encoder.encode(RPCNotification(method: method, params: params)) else { return }
+        data.append(0x0A)
+        try? channel.send(data)
     }
 
     func decode<R: Decodable>(_ line: Data, _ method: String, as: R.Type) throws -> R {

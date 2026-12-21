@@ -30,9 +30,6 @@ final class RemoteDesktopCanvas: UIView, UITextFieldDelegate {
 
     private weak var ctrl: RemoteDesktopController?
     private let picture: AVSampleBufferDisplayLayer
-    /// Where the pointer is going: the one in the picture trails by the trip
-    /// to the computer and back.
-    private let pointer = CAShapeLayer()
     private let keys = KeyField()
 
     private var touch = ScreenTouch(viewport: ScreenViewport(content: .zero, area: .zero), mode: .direct)
@@ -51,16 +48,6 @@ final class RemoteDesktopCanvas: UIView, UITextFieldDelegate {
         clipsToBounds = true
         isMultipleTouchEnabled = true
         layer.addSublayer(picture)
-
-        pointer.path = UIBezierPath(ovalIn: CGRect(x: -13, y: -13, width: 26, height: 26)).cgPath
-        pointer.fillColor = UIColor.white.withAlphaComponent(0.18).cgColor
-        pointer.strokeColor = UIColor.white.cgColor
-        pointer.lineWidth = 1.5
-        pointer.shadowOpacity = 0.5
-        pointer.shadowRadius = 2
-        pointer.shadowOffset = .zero
-        pointer.opacity = 0
-        layer.addSublayer(pointer)
 
         keys.delegate = self
         keys.alpha = 0.01
@@ -121,9 +108,7 @@ final class RemoteDesktopCanvas: UIView, UITextFieldDelegate {
         CATransaction.setDisableActions(!animated)
         CATransaction.setAnimationDuration(0.22)
         picture.frame = touch.viewport.frame
-        pointer.position = touch.viewport.point(touch.cursor)
         CATransaction.commit()
-        pointer.opacity = !touch.knowsPointer ? 0 : touch.mode == .trackpad ? (touch.isTouching ? 0.95 : 0.45) : (touch.isHolding ? 0.95 : 0)
         if let ctrl, ctrl.fit != touch.viewport.fit {
             // Layout runs inside SwiftUI's update, which must not change state.
             DispatchQueue.main.async { [weak self] in

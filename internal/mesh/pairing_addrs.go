@@ -3,6 +3,7 @@ package mesh
 import (
 	"errors"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 )
@@ -65,7 +66,7 @@ type PairingInterface struct{ Name, Addr string }
 func PairingInterfaces() (out []PairingInterface) {
 	ifaces, _ := net.Interfaces()
 	for _, iface := range ifaces {
-		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || isTunnelName(iface.Name) {
 			continue
 		}
 		if addrs := usableAddrs(iface); len(addrs) > 0 {
@@ -81,7 +82,11 @@ func usableAddrs(iface net.Interface) (out []string) {
 	addrs, _ := iface.Addrs()
 	for _, a := range addrs {
 		n, ok := a.(*net.IPNet)
-		if !ok || n.IP.IsLoopback() || n.IP.IsLinkLocalUnicast() {
+		if !ok || n.IP == nil || n.IP.IsLoopback() || n.IP.IsLinkLocalUnicast() {
+			continue
+		}
+		ip, ipOK := netip.AddrFromSlice(n.IP)
+		if !ipOK || isFakeIP(ip) {
 			continue
 		}
 		if n.IP.To4() != nil {
