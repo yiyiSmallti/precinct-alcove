@@ -43,6 +43,12 @@ func TestFailureOf(t *testing.T) {
 	if f := failureOf("创建独立副本失败：x"); f.Raw != "" {
 		t.Errorf("a one-line message was duplicated in 详情: %q", f.Raw)
 	}
+	// A route in the service error names the service that actually rejected
+	// the key, even when the current default has since changed.
+	f := failureOf(`403: model opencode-go/deepseek-v4.1-flash is not one of the models ticked for OpenCode Go`)
+	if f.Provider != "opencode-go" {
+		t.Fatalf("provider = %q, want opencode-go", f.Provider)
+	}
 }
 
 // TestFailedTurnSaysWhy: a turn that ended in a busy model says so in one
