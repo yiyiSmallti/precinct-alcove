@@ -522,6 +522,50 @@ func TestPluginMCP(t *testing.T) {
 	}
 	r.step("边车 pins.sync 的标注随下一条消息发出，onClearPins 回到边车", err, "")
 
+	// The preview changes v1 to v2 during the first prompt, then back to v1
+	// during the second. Only a successful second prompt supersedes v1.
+	rev := 1
+	checkRevert := func(id string, send bool) error {
+		syncPin := func(note string) error {
+			rev++
+			items := []map[string]string{{"id": id, "path": "docs/a.docx", "where": "[p3]", "note": note}}
+			return okResult(do("pins.sync", map[string]any{"workspaceId": ws.ID, "rev": rev, "items": items}))
+		}
+		if err := syncPin("v1"); err != nil {
+			return err
+		}
+		for _, edit := range []struct {
+			from, to string
+			deliver  bool
+		}{{"v1", "v2", true}, {"v2", "v1", send}} {
+			prefix, n, commit, abort := a.StageWorkspacePins(ws.ID)
+			if n != 1 || !strings.Contains(prefix, edit.from) {
+				abort()
+				return fmt.Errorf("want %s, staged %d: %s", edit.from, n, prefix)
+			}
+			if err := syncPin(edit.to); err != nil {
+				abort()
+				return err
+			}
+			if edit.deliver {
+				commit()
+			} else {
+				abort()
+			}
+		}
+		if send {
+			if prefix, n := a.TakeWorkspacePins(ws.ID); n != 1 || !strings.Contains(prefix, "v1") {
+				return fmt.Errorf("want reverted v1, staged %d: %s", n, prefix)
+			}
+		}
+		if prefix, n := a.TakeWorkspacePins(ws.ID); n != 0 {
+			return fmt.Errorf("unexpected duplicate: %s", prefix)
+		}
+		return nil
+	}
+	r.step("发送时改回原批注，第二次发送成功后原文随下一条消息发出一次", checkRevert("p2", true), "")
+	r.step("发送时改回原批注，第二次发送失败后不重复投递原文", checkRevert("p3", false), "")
+
 	// ---------- B: ALCOVE_MCP_CONFIG and alcove-plugin/1, with Index ----------
 	if index == "" || modules == "" {
 		r.skip("B 部分（运行时配置、宿主通道、Index 调插件工具、卸载）", "set ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES")
