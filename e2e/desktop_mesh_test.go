@@ -228,9 +228,10 @@ func TestDesktopMesh(t *testing.T) {
 	if snap.Device.DeviceID != b.Identity.ID {
 		t.Fatal("wrong relay peer")
 	}
-	if err := back.Call(ctx, mesh.MethodScreenList, nil, nil); err == nil || !strings.Contains(err.Error(), "仅支持直连") {
-		t.Fatalf("relay allowed direct-only RPC: %v", err)
+	var relayScreens mesh.ScreenListResponse
+	if err := back.Call(ctx, mesh.MethodScreenList, nil, &relayScreens); err != nil {
+		t.Fatalf("relay rejected remote desktop RPC: %v", err)
 	}
-	r.step("中继互连", nil, "B 仅向第四个实例发起中继连接，对方能反向读取 B 的快照，远程桌面仍限直连。")
+	r.step("中继互连", nil, "B 仅向第四个实例发起中继连接，对方能反向读取 B 的快照，并能通过中继访问远程桌面 RPC。")
 	r.write(fmt.Sprintf("%s/%s · 四个独立数据目录，本机 TCP 和本地中继 · go test -tags e2e ./e2e -run '^TestDesktopMesh$' -count=1", runtime.GOOS, runtime.GOARCH))
 }
