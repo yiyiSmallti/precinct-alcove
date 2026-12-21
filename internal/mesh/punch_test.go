@@ -524,3 +524,18 @@ func TestWatchProbesEchoesImmediately(t *testing.T) {
 		t.Fatalf("echo mismatch: got %x, want %x", buf[:n], pkt)
 	}
 }
+
+func TestFinishPunchOnlyForAuthenticatedEndpoint(t *testing.T) {
+	m := &Manager{}
+	a, b := loopback(50001), loopback(50002)
+	target := newPunchTargets([]netip.AddrPort{loopback(50000)})
+	ctx, done := m.trackAnswer(context.Background(), target)
+	defer done()
+	other, stop := m.trackAnswer(context.Background(), newPunchTargets([]netip.AddrPort{b}))
+	defer stop()
+	target.add(a) // NAT-rewritten source learned from a probe
+	m.finishPunchTo(a)
+	if ctx.Err() == nil || other.Err() != nil {
+		t.Fatal("stopped the wrong probes")
+	}
+}

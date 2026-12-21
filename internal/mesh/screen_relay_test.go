@@ -89,7 +89,7 @@ func TestDedicatedScreenRelay(t *testing.T) {
 				t.Fatal("reverse traffic on media connection")
 			}
 			route := host.ScreenRoute(id, s.rpc.ID())
-			if route.LimitedRelay || !route.FastRelay || route.Send == nil {
+			if !route.FastRelay || route.Send == nil {
 				t.Fatal("incorrect route")
 			}
 			if err := host.SetPeerRole(id, RoleReadOnly); err != nil {

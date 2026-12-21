@@ -347,6 +347,37 @@ func (m *Manager) markSIDSeen(sid []byte) {
 	m.mu.Unlock()
 }
 
+// Stop sending probes to a confirmed QUIC peer instead of retaining one
+// of the four answer slots for the full five seconds on quick reconnects.
+func (m *Manager) trackAnswer(ctx context.Context, t *punchTargets) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	m.mu.Lock()
+	if m.punch.answering == nil {
+		m.punch.answering = make(map[*punchTargets]context.CancelFunc)
+	}
+	m.punch.answering[t] = cancel
+	m.mu.Unlock()
+	return ctx, func() {
+		cancel()
+		m.mu.Lock()
+		delete(m.punch.answering, t)
+		m.mu.Unlock()
+	}
+}
+
+func (m *Manager) finishPunchTo(remote netip.AddrPort) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for targets, cancel := range m.punch.answering {
+		for _, addr := range targets.list() {
+			if addr == remote {
+				cancel()
+				break
+			}
+		}
+	}
+}
+
 // answerOffer handles one punch request: if it opens (sealed by someone who
 // knows this desktop's public key, fresh, not replayed) the desktop answers
 // with its own candidates and probes the dialer's; otherwise it does
@@ -406,6 +437,8 @@ func (m *Manager) answerOffer(ctx context.Context, ws *wsConn, keys signalKeys, 
 		return
 	}
 	t := newPunchTargets(targets)
+	ctx, stopAnswer := m.trackAnswer(ctx, t)
+	defer stopAnswer()
 	stop := run.sock.watchProbes(offer.SID, t)
 	defer stop()
 	// Open this side's NAT pinhole before the answer reaches the dialer,
@@ -546,6 +579,7 @@ type punchState struct {
 	status     PunchStatus
 	seen       map[string]time.Time
 	active     int
+	answering  map[*punchTargets]context.CancelFunc
 	listenPort int
 	// listenLoopback: the mesh listens on loopback only (tests, a desktop
 	// kept to itself), and so does the punch socket.

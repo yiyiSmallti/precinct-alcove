@@ -157,9 +157,13 @@ const (
 	NotifyScreenState      = "remote.screen.state"
 )
 
-// IsDirectOnlyMethod reports methods that must never run over a relay.
-// Remote desktop methods are relay-capable for traffic measurement.
-func IsDirectOnlyMethod(method string) bool {
+// Screen discovery can negotiate a dedicated connection over the control
+// channel. Only that connection, LAN and P2P may carry media or input.
+func requiresScreenTransport(method string) bool {
+	switch method {
+	case MethodScreenStart, MethodScreenStop, MethodScreenKeyframe, MethodScreenInput:
+		return true
+	}
 	return false
 }
 

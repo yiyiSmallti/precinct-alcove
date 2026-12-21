@@ -58,14 +58,3 @@ func TestUPnPParsers(t *testing.T) {
 		t.Fatalf("extIP = %v err = %v", ip, err)
 	}
 }
-
-func TestScreenCanUseRelay(t *testing.T) {
-	for _, m := range []string{MethodScreenList, MethodScreenStart, MethodScreenStop, MethodScreenKeyframe, MethodScreenInput} {
-		if IsDirectOnlyMethod(m) {
-			t.Fatalf("expected %s to allow relay", m)
-		}
-	}
-	if IsDirectOnlyMethod(MethodSnapshot) {
-		t.Fatal("snapshot should not be direct-only")
-	}
-}

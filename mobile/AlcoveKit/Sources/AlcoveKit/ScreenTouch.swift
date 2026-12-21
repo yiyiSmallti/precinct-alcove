@@ -481,6 +481,7 @@ public extension RemoteSession {
     /// are read in order by the desktop, so a lost movement is not allowed to
     /// hold back the next one.
     func postScreenInput(_ req: ScreenInputRequest) {
+        guard canStreamScreen else { return }
         // Movement and scrolling must not accumulate replies. Clicks, key
         // events and drags use an ordered request on relays, where a
         // notification gives no delivery signal when video is congested.

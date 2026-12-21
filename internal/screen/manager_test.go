@@ -167,15 +167,15 @@ func TestVideoRecovery(t *testing.T) {
 	}
 }
 
-func TestRelayProfile(t *testing.T) {
-	for _, req := range []mesh.ScreenStartRequest{{}, {MaxWidth: 1920, FPS: 30, BitrateKbps: 4000, LocalCursor: true, Audio: true}} {
-		got := relayProfile(req)
-		if got.MaxWidth != 1600 || got.FPS != 15 || got.BitrateKbps != 210 || got.LocalCursor != req.LocalCursor || got.Audio != req.Audio {
+func TestFastRelayProfile(t *testing.T) {
+	for _, req := range []mesh.ScreenStartRequest{{}, {MaxWidth: 3840, FPS: 120, BitrateKbps: 12000, LocalCursor: true, Audio: true}} {
+		got := fastRelayProfile(req)
+		if got.MaxWidth != 1920 || got.FPS != 60 || got.BitrateKbps != 4000 || got.LocalCursor != req.LocalCursor || got.Audio != req.Audio {
 			t.Fatalf("unexpected relay profile %+v", got)
 		}
 	}
 	old := mesh.ScreenStartRequest{MaxWidth: 1280, FPS: 15, BitrateKbps: 200, Audio: true}
-	if relayProfile(old) != old {
+	if fastRelayProfile(old) != old {
 		t.Fatal("raised the old viewer's requested limits")
 	}
 }

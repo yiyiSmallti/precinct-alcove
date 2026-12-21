@@ -67,7 +67,7 @@ func (m *Manager) prepareScreenRelay(ctx context.Context, deviceID, addr string)
 	defer cancel()
 	ticket, c, err := relay.PrepareScreen(ctx, addr, m.PrivateKey)
 	if err != nil {
-		log.Print("mesh: screen relay reservation unavailable, keeping current session")
+		log.Print("mesh: screen relay reservation unavailable")
 		return nil
 	}
 	go func() {

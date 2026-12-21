@@ -558,7 +558,7 @@ public enum Connector {
     /// How long the direct addresses are tried alone before the punch
     /// starts too: on the same network one answers well within it, and the
     /// signaling service never hears of the connection.
-    static let punchStartDelay: TimeInterval = 1.5
+    static let punchStartDelay: TimeInterval = 0.3
     /// How long, once the direct addresses failed, a punch still under way
     /// is waited for before the relay.
     static let punchRelayWait: TimeInterval = 6
@@ -618,6 +618,10 @@ public enum Connector {
                 do {
                     let timeout: TimeInterval
                     switch kind {
+                    // A proxy can accept TCP for a stale LAN address and then
+                    // stall the hello while an outside path is already ready.
+                    case .direct(let addr) where pairToken == nil && !signal.isEmpty && classify(addr) == .privateV4:
+                        timeout = 1.5
                     case .punched: timeout = 8
                     case .alcoveRelay: timeout = 10
                     default: timeout = 6
@@ -779,9 +783,15 @@ public enum Connector {
         guard base.transport.isRelayed, !base.isScreenRelay, offer.valid else {
             throw AlcoveError.refused(String(localized: "高速中继不可用"))
         }
-        let (stream, reader) = try await dialRelay(offer.address, from: nil, target: offer.ticket)
-        let ch = try await handshake(stream, reader, local, nil, base.peer.deviceID, base.peer.publicKey, timeout: 4)
-        return RemoteSession(peer: ch.peer, transport: .relay(offer.address), rpc: RPCConnection(channel: ch), isScreenRelay: true)
+        // Keep the endpoint out of session metadata and user-visible errors.
+        do {
+            let (stream, reader) = try await dialRelay(offer.address, from: nil, target: offer.ticket)
+            let ch = try await handshake(stream, reader, local, nil, base.peer.deviceID, base.peer.publicKey, timeout: 4)
+            return RemoteSession(peer: ch.peer, transport: .relay(""), rpc: RPCConnection(channel: ch), isScreenRelay: true)
+        } catch {
+            try Task.checkCancellation()
+            throw AlcoveError.refused(String(localized: "高速中继不可用"))
+        }
     }
 
     /// Asks the blind relay to splice a stream to the desktop (relay "dial").
@@ -827,7 +837,6 @@ final class StaggeredDial: @unchecked Sendable {
     private var waiter: CheckedContinuation<Result?, Never>?
     private var remaining: Int
     private var directLeft: Int
-    private var punching = false
     private var finished = false
     private var tasks: [Task<Void, Never>] = []
 
@@ -853,7 +862,6 @@ final class StaggeredDial: @unchecked Sendable {
     func add(punchAfter delay: TimeInterval, _ punch: @escaping @Sendable () async throws -> (TransportKind, NWStream)) {
         lock.lock()
         remaining += 1
-        punching = true
         lock.unlock()
         let task = Task {
             let start = Date()
@@ -881,7 +889,7 @@ final class StaggeredDial: @unchecked Sendable {
     private func deliver(_ r: Result, direct: Bool) {
         lock.lock()
         remaining -= 1
-        if direct { directLeft -= 1 } else { punching = false }
+        if direct { directLeft -= 1 }
         if finished {
             lock.unlock()
             if case .success(let (_, s)) = r { s.close() }
@@ -912,7 +920,15 @@ final class StaggeredDial: @unchecked Sendable {
             }
         }
         defer { timer?.cancel() }
-        return await withCheckedContinuation { (cont: CheckedContinuation<Result?, Never>) in
+        return await withTaskCancellationHandler {
+            await waitForResult()
+        } onCancel: {
+            self.finish()
+        }
+    }
+
+    private func waitForResult() async -> Result? {
+        await withCheckedContinuation { (cont: CheckedContinuation<Result?, Never>) in
             lock.lock()
             if !ready.isEmpty {
                 let r = ready.removeFirst()
@@ -946,6 +962,7 @@ final class StaggeredDial: @unchecked Sendable {
         let w = waiter
         waiter = nil
         let ts = tasks
+        tasks.removeAll()
         lock.unlock()
         w?.resume(returning: nil)
         for t in ts { t.cancel() }

@@ -493,3 +493,57 @@ private final class UDPServer: @unchecked Sendable {
         }
     }
 }
+
+extension PunchTests {
+    func testLateWebRTCTimerCannotCloseOpenChannel() {
+        let live = WebRTCSocket()
+        live.handleOpen()
+        live.expireOpen()
+        XCTAssertFalse(live.isClosed)
+        live.close()
+        XCTAssertTrue(live.isClosed)
+        let stalled = WebRTCSocket()
+        stalled.expireOpen()
+        stalled.handleOpen()
+        XCTAssertTrue(stalled.isClosed)
+    }
+
+    func testPunchRaceDoesNotWaitForSlowLoser() async throws {
+        let late = NWStream(webrtc: WebRTCSocket())
+        let winner = NWStream(webrtc: WebRTCSocket())
+        let (gate, start) = AsyncStream<Void>.makeStream()
+        let result = try await Puncher.race([
+            {
+                start.yield()
+                // Simulate a callback that returns a stream despite cancellation.
+                try? await Task.sleep(for: .seconds(5))
+                return ("late", late)
+            },
+            {
+                for await _ in gate { break }
+                return ("winner", winner)
+            }
+        ], timeout: 1)
+        XCTAssertEqual(result.0, "winner")
+        for _ in 0..<100 where !late.closed { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(late.closed)
+        XCTAssertFalse(winner.closed)
+        winner.close()
+    }
+
+    func testPunchRaceFailureAndDeadline() async throws {
+        let result = try await Puncher.race([
+            { throw AlcoveError.closed },
+            { ("quic", NWStream(webrtc: WebRTCSocket())) }
+        ], timeout: 1)
+        XCTAssertEqual(result.0, "quic")
+        result.1.close()
+        do {
+            _ = try await Puncher.race([{
+                try await Task.sleep(for: .seconds(5))
+                return ("late", NWStream(webrtc: WebRTCSocket()))
+            }], timeout: 0.05)
+            XCTFail("ignored punch deadline")
+        } catch is PunchFailure { }
+    }
+}

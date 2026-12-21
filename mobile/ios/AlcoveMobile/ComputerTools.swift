@@ -249,11 +249,17 @@ struct ConnectionEvent: Identifiable {
     let desktop: String
     let message: String
 
-    init(desktop: String, link: AppModel.Link, issue: ConnectionIssue?) {
+    init(desktop: String, link: AppModel.Link, issue: ConnectionIssue?, elapsed: Int? = nil) {
         self.desktop = desktop
         switch link {
         case .connecting: message = String(localized: "正在连接")
-        case .online(let transport): message = NSLocalizedString(transport.label, comment: "")
+        case .online(let transport):
+            var label = NSLocalizedString(transport.label, comment: "")
+            if case .punched(let endpoint) = transport {
+                label += endpoint == "webrtc" ? " · WebRTC" : " · QUIC"
+            }
+            if let elapsed { label += " · \(elapsed) ms" }
+            message = label
         case .offline(_, let rejected): message = issue?.message ?? (rejected ? String(localized: "连接被拒绝") : String(localized: "连接中断"))
         case .idle: message = String(localized: "已断开")
         }

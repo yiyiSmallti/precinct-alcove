@@ -1,7 +1,5 @@
 package mesh
 
-import "time"
-
 // ScreenDisplay describes one physical/virtual display on the host.
 type ScreenDisplay struct {
 	ID     uint32 `json:"id"`
@@ -97,40 +95,28 @@ type ScreenStatePush struct {
 // ScreenRoute binds media to the requesting connection. A phone may have a
 // second, slower connection open during a switch from relay to direct.
 type ScreenRoute struct {
-	LimitedRelay bool
-	FastRelay    bool
-	Busy         func() bool
-	Send         func(string, any)
+	FastRelay bool
+	Busy      func() bool
+	Send      func(string, any)
 }
 
 func (m *Manager) ScreenRoute(deviceID string, connID uint64) ScreenRoute {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, s := range m.inbound[deviceID] {
-		if s.rpc.ID() == connID {
-			return ScreenRoute{FastRelay: s.transport == TransportScreenRelay, LimitedRelay: s.transport == TransportAlcoveRelay, Busy: s.screenBusy, Send: s.enqueue}
+		if s.rpc.ID() == connID && s.canStreamScreen() {
+			return ScreenRoute{FastRelay: s.transport == TransportScreenRelay, Busy: s.screenBusy, Send: s.enqueue}
 		}
 	}
 	return ScreenRoute{}
 }
 
+func (s *inboundSession) canStreamScreen() bool {
+	return s.local || s.transport == TransportDirect || s.transport == TransportPunched || s.transport == TransportScreenRelay
+}
+
 func (s *inboundSession) screenBusy() bool {
-	// Check before serialization and encryption. Bytes already committed to
-	// the ordered stream cannot safely be discarded.
-	if s.transport == TransportScreenRelay {
-		return len(s.notifyCh) >= 6
-	}
-	if s.transport != TransportAlcoveRelay {
-		return cap(s.notifyCh) > 0 && len(s.notifyCh)*2 >= cap(s.notifyCh)
-	}
-	if len(s.notifyCh) >= 6 {
-		return true
-	}
-	if r := s.relay; r != nil {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		// Ignore normal batching, including a large IDR about to flush.
-		return len(r.pending) >= relayByteRate/8 && time.Since(r.firstAt) >= 2*relayFlushAfter
-	}
-	return false
+	// Bound the video backlog before committing frames to the ordered stream.
+	// A queue sized for chat events would hold seconds of stale frames.
+	return len(s.notifyCh) >= 6
 }

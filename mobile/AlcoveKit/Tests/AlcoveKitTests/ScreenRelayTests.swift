@@ -20,3 +20,40 @@ final class ScreenRelayTests: XCTestCase {
         XCTAssertNil(try JSONDecoder().decode(ScreenListResponse.self, from: Data(json.utf8)).screenRelay)
     }
 }
+
+extension ScreenRelayTests {
+    func testInteractiveProfileAndOrdinaryRelayBlock() async throws {
+        let request = ScreenStartRequest.interactive(displayID: 7)
+        XCTAssertEqual(request.fps, 60)
+        XCTAssertEqual(request.bitrateKbps, 4000)
+        XCTAssertEqual(request.maxWidth, 1920)
+        XCTAssertEqual(request.localCursor, false)
+        let peer = RemotePeer(deviceID: "pc", deviceName: "pc", publicKey: Data(),
+                              fingerprint: "", safetyNumber: "", directAddrs: [])
+        for kind in [TransportKind.alcoveRelay("service"), .relay("generic"), .direct("lan"), .punched("webrtc")] {
+            let control = RemoteSession(peer: peer, transport: kind, rpc: RPCConnection(channel: NoScreenChannel()))
+            defer { control.close() }
+            XCTAssertEqual(control.canStreamScreen, kind.isDirectOrPunched)
+            guard kind.isRelayed else { continue }
+            control.postScreenInput(.init(kind: "move"))
+            do {
+                _ = try await control.screenStart(request)
+                XCTFail("started video on the control relay")
+            } catch AlcoveError.refused { }
+            do {
+                try await control.screenInput(.init(kind: "leftDown"))
+                XCTFail("sent input on the control relay")
+            } catch AlcoveError.refused { }
+        }
+        let fast = RemoteSession(peer: peer, transport: .relay("screen"),
+                                 rpc: RPCConnection(channel: NoScreenChannel()), isScreenRelay: true)
+        defer { fast.close() }
+        XCTAssertTrue(fast.canStreamScreen)
+    }
+}
+
+private final class NoScreenChannel: MessageChannel {
+    func receive() async throws -> Data { throw AlcoveError.closed }
+    func send(_ p: Data) throws { XCTFail("unexpected write") }
+    func close() {}
+}
