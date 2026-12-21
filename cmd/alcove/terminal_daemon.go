@@ -47,9 +47,22 @@ func terminalDaemonMain() bool {
 type desktopUpdater struct {
 	update.MyGo
 	restarting atomic.Bool
+	request    func()
 }
 
 func (u *desktopUpdater) Relaunch() {
+	if u.request != nil {
+		u.request()
+		return
+	}
+	u.relaunchNow()
+}
+
+// relaunchNow starts MyGo's staged-update helper after the app has finished
+// its own confirmation and teardown. Calling MyGo.Relaunch before that work
+// is complete leaves a helper waiting for an app that is still asking what to
+// do with running tasks.
+func (u *desktopUpdater) relaunchNow() {
 	u.restarting.Store(true)
 	u.MyGo.Relaunch()
 }
@@ -68,6 +81,19 @@ func quitOptions(running, local int) mygo.MessageOptions {
 		Message: fmt.Sprintf("还有 %d 个任务在运行，如何处理？", running), Detail: detail,
 		Buttons:       []string{"继续在后台跑", "全部结束", "取消"},
 		DefaultButton: 0, CancelButton: 2, DestructiveButtons: []int{1},
+	}
+}
+
+func updateQuitOptions(running, local int) mygo.MessageOptions {
+	detail := "更新需要重启 Alcove。当前任务会先结束，任务记录会保存，更新后可以继续。"
+	if local > 0 {
+		detail = fmt.Sprintf("其中 %d 个任务需要 Alcove 运行。更新会先结束这些任务，任务记录会保存，更新后可以继续。", local)
+	}
+	return mygo.MessageOptions{
+		Type: mygo.MessageWarning, Title: "更新 Alcove",
+		Message: fmt.Sprintf("还有 %d 个任务在运行，需要先结束任务才能更新。", running), Detail: detail,
+		Buttons: []string{"结束任务并更新", "取消更新"}, DefaultButton: 1, CancelButton: 1,
+		DestructiveButtons: []int{0},
 	}
 }
 
