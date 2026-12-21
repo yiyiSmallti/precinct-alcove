@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -95,20 +96,22 @@ func (a *abrController) step(queued, capacity int) (int, bool) {
 }
 
 // Manager runs alcove-screen-helper on demand and bridges its H.264/AAC
-// streams and CGEvent input to a direct-only mesh peer.
+// streams and CGEvent input to the active viewer.
 type Manager struct {
 	sink Sink
 
-	mu        sync.Mutex
-	cmd       *exec.Cmd
-	stdin     io.WriteCloser
-	viewerID  string
-	connID    uint64
-	streaming bool
-	abrStop   chan struct{}
-	waitCh    chan helperReply
-	videoSeq  atomic.Uint64
-	audioSeq  atomic.Uint64
+	mu          sync.Mutex
+	cmd         *exec.Cmd
+	stdin       io.WriteCloser
+	viewerID    string
+	connID      uint64
+	streaming   bool
+	inputSent   bool
+	inputFailed bool
+	abrStop     chan struct{}
+	waitCh      chan helperReply
+	videoSeq    atomic.Uint64
+	audioSeq    atomic.Uint64
 }
 
 type helperReply struct {
@@ -540,7 +543,7 @@ func OpenPermissionSettings(kind string) error {
 	return exec.Command("open", permissionSettingsURL(kind)).Start()
 }
 
-// Start begins screen + audio capture for peerID (direct/P2P session only).
+// Start begins screen + audio capture for peerID.
 func (m *Manager) Start(ctx context.Context, peerID string, connID uint64, req mesh.ScreenStartRequest) (mesh.ScreenStartResponse, error) {
 	m.mu.Lock()
 	if err := m.ensureHelperLocked(); err != nil {
@@ -549,6 +552,7 @@ func (m *Manager) Start(ctx context.Context, peerID string, connID uint64, req m
 	}
 	m.viewerID = peerID
 	m.connID = connID
+	m.inputSent, m.inputFailed = false, false
 	m.streaming = true
 	m.videoSeq.Store(0)
 	m.audioSeq.Store(0)
@@ -585,6 +589,7 @@ func (m *Manager) Start(ctx context.Context, peerID string, connID uint64, req m
 		}
 	}
 	m.mu.Unlock()
+	log.Printf("screen: capture started, accessibility=%t", rep.Permissions.Accessibility)
 	return mesh.ScreenStartResponse{
 		DisplayID:   rep.DisplayID,
 		Width:       rep.Width,
@@ -642,7 +647,7 @@ func (m *Manager) Input(peerID string, req mesh.ScreenInputRequest) error {
 	if !m.streaming || m.viewerID != peerID {
 		return errors.New("未在投屏中")
 	}
-	return m.sendCmdLocked(map[string]any{
+	err := m.sendCmdLocked(map[string]any{
 		"cmd":       "input",
 		"kind":      req.Kind,
 		"x":         req.X,
@@ -653,6 +658,16 @@ func (m *Manager) Input(peerID string, req mesh.ScreenInputRequest) error {
 		"modifiers": req.Modifiers,
 		"text":      req.Text,
 	})
+	// Record only the first delivery and first failure per stream. Never
+	// log the input payload, which can contain typed text or key codes.
+	if err == nil && !m.inputSent {
+		m.inputSent = true
+		log.Print("screen: first input written to helper")
+	} else if err != nil && !m.inputFailed {
+		m.inputFailed = true
+		log.Print("screen: input write to helper failed")
+	}
+	return err
 }
 
 // Close shuts down the screen helper process.

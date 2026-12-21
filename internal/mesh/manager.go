@@ -1861,21 +1861,11 @@ func (h *inboundHandler) InOrder(method string) bool { return method == MethodSc
 
 func (h *inboundHandler) Notify(method string, params json.RawMessage) {
 	if method == MethodScreenInput {
-		// Pointer movement is a high-frequency stream. It is sent as an
-		// ordered notification so the controller does not wait for an unused
-		// JSON-RPC response for every movement. Keep the same authorization and
-		// transport checks as the request path before handing it to the app.
-		if h.m == nil || h.sess == nil {
-			return
+		// Use the request path's authorization without holding m.mu here.
+		// AllowControl takes that same lock. Notifications need no reply.
+		if h.m != nil && h.sess != nil {
+			_, _ = h.Request(context.Background(), method, params)
 		}
-		h.m.mu.Lock()
-		peer := h.sess.peer
-		allowed := h.sess.local || h.m.AllowControl()
-		h.m.mu.Unlock()
-		if !allowed || peer.Role == RoleReadOnly || h.m.Handler == nil {
-			return
-		}
-		_, _ = h.m.Handler.HandleRemoteRequest(context.Background(), peer, method, params)
 		return
 	}
 	h.m.mu.Lock()
