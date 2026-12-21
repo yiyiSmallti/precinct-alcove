@@ -537,6 +537,7 @@ public enum Connector {
             relayAddr: (inv.relay ?? "").isEmpty ? nil : inv.relay,
             signalURL: signal,
             pairedAt: now, lastSeen: now)
+        if signal != nil { session.refreshTraversal() }
         return (desk, session)
     }
 
@@ -555,6 +556,7 @@ public enum Connector {
         if !session.peer.directAddrs.isEmpty { updated.directAddrs = session.peer.directAddrs }
         if !session.peer.deviceName.isEmpty { updated.deviceName = session.peer.deviceName }
         updated.lastSeen = Date()
+        if desk.signalURL != nil { session.refreshTraversal() }
         return (updated, session)
     }
 

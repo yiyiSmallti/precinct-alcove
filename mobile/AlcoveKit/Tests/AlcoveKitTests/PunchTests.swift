@@ -547,3 +547,26 @@ extension PunchTests {
         } catch is PunchFailure { }
     }
 }
+
+extension PunchTests {
+    func testTraversalCacheScope() {
+        let cache = TraversalCache()
+        let a = Data(repeating: 1, count: 32)
+        let b = Data(repeating: 2, count: 32)
+        cache.update(key: a, host: "203.0.113.10")
+        XCTAssertEqual(cache.host(for: a), "203.0.113.10")
+        XCTAssertNil(cache.host(for: b))
+        for ip in ["127.0.0.1", "10.10.0.1", "100.64.1.1", "198.18.0.1", "host.example", "::1"] {
+            cache.update(key: a, host: ip)
+            XCTAssertNil(cache.host(for: a))
+        }
+    }
+
+    func testTrickleOfferBeforeCandidates() async throws {
+        let (socket, offer) = try await WebRTCSocket.startOffer(stunServer: "", trickle: true)
+        defer { socket.close() }
+        XCTAssertTrue(offer.contains("m=application"))
+        XCTAssertFalse(offer.contains("a=candidate:"))
+        XCTAssertFalse(offer.contains("a=end-of-candidates"))
+    }
+}

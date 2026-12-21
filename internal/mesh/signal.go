@@ -219,6 +219,7 @@ func punchTargetOK(ap netip.AddrPort) bool {
 // sigMsg is one alcove-signal/1 frame. Binary fields are []byte so JSON
 // carries them as standard padded base64, as the service requires.
 type sigMsg struct {
+	Trickle bool   `json:"trickle,omitempty"`
 	T       string `json:"t"`
 	V       int    `json:"v,omitempty"`
 	Nonce   []byte `json:"nonce,omitempty"`
