@@ -119,7 +119,7 @@ extension MobileSafetyTests {
         let file = mobile.appendingPathComponent("ios/AlcoveMobile/en.lproj/Localizable.strings")
         let english = try XCTUnwrap(try PropertyListSerialization.propertyList(from: Data(contentsOf: file), format: nil)
                                     as? [String: String])
-        for key in ["正在建立直连（局域网 / P2P 打洞，不走中继）…", "无法建立直连远程桌面", "重试直连",
+        for key in ["正在建立远程桌面连接（直连优先，可用中继测试）…", "无法建立远程桌面连接", "重试连接",
                     "忘记「%@」？", "加密握手失败", "网络超时", "连接中断", "中继连接中断"] {
             let value = try XCTUnwrap(english[key], key)
             XCTAssertFalse(value.isEmpty)

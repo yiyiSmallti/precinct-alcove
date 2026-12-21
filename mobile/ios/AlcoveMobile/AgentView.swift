@@ -444,7 +444,7 @@ struct MeSheet: View {
                                 nav.remoteDesktop = true
                             }
                         } label: {
-                            ContactRow(title: "远程桌面", subtitle: "纯直连投屏 + 同步音频 + 键鼠控制（不走中继）") {
+                            ContactRow(title: "远程桌面", subtitle: String(localized: "直连优先，支持中继流量测试")) {
                                 Image(systemName: "macwindow.on.rectangle")
                                     .font(.system(size: 17))
                                     .foregroundStyle(Pc.accent)

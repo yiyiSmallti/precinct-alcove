@@ -5,7 +5,7 @@ import SwiftUI
 import UIKit
 
 /// Hardware-accelerated H.264 + AAC-LC A/V player for Alcove Remote Desktop.
-/// Runs strictly over direct/P2P transport (never over relay).
+/// Uses direct or P2P transport first and permits relay for traffic testing.
 final class ScreenAVPipeline: @unchecked Sendable {
     let displayLayer = AVSampleBufferDisplayLayer()
     private let audioRenderer = AVSampleBufferAudioRenderer()
@@ -275,6 +275,7 @@ final class RemoteDesktopController {
     var bitrateKbps = 0
     var videoFramesReceived = 0
     var audioFramesReceived = 0
+    var receivedBytes = 0
     var decoderStatus = String(localized: "等待关键帧")
     var audioMuted = false
     var permissions = ScreenPermissions(screenRecording: true, accessibility: true)
@@ -308,12 +309,11 @@ final class RemoteDesktopController {
         do {
             let sess: RemoteSession
             let owned: Bool
-            if let direct = model.activeDirectSession {
+            if let direct = model.activeRemoteSession {
                 sess = direct
                 owned = false
             } else {
-                // Strictly direct/P2P only — never falls back to relay.
-                sess = try await model.openDirectOnlySession()
+                sess = try await model.openRemoteSession()
                 owned = true
             }
             guard gen == startGeneration else {
@@ -328,6 +328,7 @@ final class RemoteDesktopController {
             bitrateKbps = 0
             videoFramesReceived = 0
             audioFramesReceived = 0
+            receivedBytes = 0
             decoderStatus = String(localized: "等待关键帧")
             frameCount = 0
             windowBytes = 0
@@ -457,6 +458,7 @@ final class RemoteDesktopController {
         if let w, w > 0, w != videoWidth { videoWidth = w }
         if let h, h > 0, h != videoHeight { videoHeight = h }
         videoFramesReceived += 1
+        receivedBytes += bytes
         frameCount += 1
         windowBytes += bytes
         let now = Date()
@@ -472,6 +474,7 @@ final class RemoteDesktopController {
 
     private func recordAudioFrame(bytes: Int) {
         audioFramesReceived += 1
+        receivedBytes += bytes
         windowBytes += bytes
     }
 
@@ -553,7 +556,7 @@ struct RemoteDesktopView: View {
             case .connecting, .idle:
                 VStack(spacing: 14) {
                     ProgressView().tint(.white).scaleEffect(1.2)
-                    Text("正在建立直连（局域网 / P2P 打洞，不走中继）…")
+                    Text("正在建立远程桌面连接（直连优先，可用中继测试）…")
                         .font(.subheadline)
                         .foregroundStyle(.white.opacity(0.85))
                 }
@@ -563,7 +566,7 @@ struct RemoteDesktopView: View {
                     Image(systemName: "wifi.exclamationmark")
                         .font(.system(size: 38))
                         .foregroundStyle(.orange)
-                    Text("无法建立直连远程桌面")
+                        Text("无法建立远程桌面连接")
                         .font(.headline)
                         .foregroundStyle(.white)
                     Text(msg)
@@ -572,7 +575,7 @@ struct RemoteDesktopView: View {
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 24)
                     HStack(spacing: 12) {
-                        Button("重试直连") {
+                        Button("重试连接") {
                             Task { await ctrl.start(model: model) }
                         }
                         .buttonStyle(.borderedProminent)
@@ -760,6 +763,7 @@ struct RemoteDesktopView: View {
                    ? String(format: "%.2f Mbps", Double(ctrl.bitrateKbps) / 1000.0)
                    : "\(ctrl.bitrateKbps) kbps") + String(localized: "（自适应）"))
             netRow("已收帧数", String(localized: "视频 \(ctrl.videoFramesReceived) · 音频 \(ctrl.audioFramesReceived)"))
+            netRow("已接收流量", ByteCountFormatter.string(fromByteCount: Int64(ctrl.receivedBytes), countStyle: .file))
             netRow("解码状态", ctrl.decoderStatus)
             let recording = ctrl.permissions.screenRecording ? String(localized: "已授权") : String(localized: "未授权")
             let control = ctrl.permissions.accessibility ? String(localized: "已授权") : String(localized: "未授权")

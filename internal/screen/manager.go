@@ -28,15 +28,15 @@ const (
 	PermissionAccessibility   = "accessibility"
 )
 
-// Sink delivers live screen notifications strictly over direct/P2P sessions.
+// Sink delivers live screen notifications over the active transport.
 type Sink interface {
-	NotifyPeerDirect(deviceID, method string, params any) bool
+	NotifyPeer(deviceID, method string, params any) bool
 }
 
-// QueueStatsSink is optionally implemented by Sink to expose direct send-queue
+// QueueStatsSink is optionally implemented by Sink to expose send-queue
 // occupancy for real-time adaptive bitrate control.
 type QueueStatsSink interface {
-	DirectQueueStats(deviceID string) (queued, capacity int)
+	QueueStats(deviceID string) (queued, capacity int)
 }
 
 const (
@@ -230,7 +230,7 @@ func (m *Manager) readLoop(cmd *exec.Cmd, stdout io.Reader) {
 				default:
 				}
 				if rep.Type == "error" && viewer != "" && m.sink != nil {
-					m.sink.NotifyPeerDirect(viewer, mesh.NotifyScreenState, mesh.ScreenStatePush{
+					m.sink.NotifyPeer(viewer, mesh.NotifyScreenState, mesh.ScreenStatePush{
 						Running:     false,
 						Error:       rep.Error,
 						Permissions: rep.Permissions,
@@ -246,12 +246,12 @@ func (m *Manager) readLoop(cmd *exec.Cmd, stdout io.Reader) {
 				if active && viewer != "" && m.sink != nil {
 					if !v.Keyframe {
 						if qs, ok := m.sink.(QueueStatsSink); ok {
-							if q, c := qs.DirectQueueStats(viewer); c > 0 && q*2 >= c {
+							if q, c := qs.QueueStats(viewer); c > 0 && q*2 >= c {
 								continue
 							}
 						}
 					}
-					m.sink.NotifyPeerDirect(viewer, mesh.NotifyScreenVideo, v)
+					m.sink.NotifyPeer(viewer, mesh.NotifyScreenVideo, v)
 				}
 			}
 		case frameAudio:
@@ -261,7 +261,7 @@ func (m *Manager) readLoop(cmd *exec.Cmd, stdout io.Reader) {
 				active := m.streaming
 				m.mu.Unlock()
 				if active && viewer != "" && m.sink != nil {
-					m.sink.NotifyPeerDirect(viewer, mesh.NotifyScreenAudio, a)
+					m.sink.NotifyPeer(viewer, mesh.NotifyScreenAudio, a)
 				}
 			}
 		}
@@ -301,7 +301,7 @@ func (m *Manager) startABRLocked(peerID string, initialKbps int) {
 			case <-stop:
 				return
 			case <-ticker.C:
-				q, c := qs.DirectQueueStats(peerID)
+				q, c := qs.QueueStats(peerID)
 				nextKbps, changed := abr.step(q, c)
 				if !changed {
 					continue
