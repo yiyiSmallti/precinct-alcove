@@ -1,5 +1,7 @@
 package mesh
 
+import "time"
+
 // ScreenDisplay describes one physical/virtual display on the host.
 type ScreenDisplay struct {
 	ID     uint32 `json:"id"`
@@ -31,6 +33,7 @@ type ScreenStartRequest struct {
 	FPS         int    `json:"fps,omitempty"`
 	BitrateKbps int    `json:"bitrateKbps,omitempty"`
 	Audio       bool   `json:"audio"`
+	LocalCursor bool   `json:"localCursor,omitempty"` // viewer can draw its own pointer
 }
 
 // ScreenStartResponse is returned by MethodScreenStart.
@@ -39,7 +42,8 @@ type ScreenStartResponse struct {
 	Width       int               `json:"width"`
 	Height      int               `json:"height"`
 	FPS         int               `json:"fps"`
-	VideoCodec  string            `json:"videoCodec"` // "h264"
+	LocalCursor bool              `json:"localCursor,omitempty"` // capture excludes the pointer
+	VideoCodec  string            `json:"videoCodec"`            // "h264"
 	AudioCodec  string            `json:"audioCodec,omitempty"`
 	SampleRate  int               `json:"sampleRate,omitempty"`
 	Channels    int               `json:"channels,omitempty"`
@@ -87,4 +91,41 @@ type ScreenStatePush struct {
 	Running     bool              `json:"running"`
 	Error       string            `json:"error,omitempty"`
 	Permissions ScreenPermissions `json:"permissions,omitempty"`
+}
+
+// ScreenRoute binds media to the requesting connection. A phone may have a
+// second, slower connection open during a switch from relay to direct.
+type ScreenRoute struct {
+	LimitedRelay bool
+	Busy         func() bool
+	Send         func(string, any)
+}
+
+func (m *Manager) ScreenRoute(deviceID string, connID uint64) ScreenRoute {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, s := range m.inbound[deviceID] {
+		if s.rpc.ID() == connID {
+			return ScreenRoute{LimitedRelay: s.transport == TransportAlcoveRelay, Busy: s.screenBusy, Send: s.enqueue}
+		}
+	}
+	return ScreenRoute{}
+}
+
+func (s *inboundSession) screenBusy() bool {
+	// Check before serialization and encryption. Bytes already committed to
+	// the ordered stream cannot safely be discarded.
+	if s.transport != TransportAlcoveRelay {
+		return cap(s.notifyCh) > 0 && len(s.notifyCh)*2 >= cap(s.notifyCh)
+	}
+	if len(s.notifyCh) >= 6 {
+		return true
+	}
+	if r := s.relay; r != nil {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		// Ignore normal batching, including a large IDR about to flush.
+		return len(r.pending) >= relayByteRate/8 && time.Since(r.firstAt) >= 2*relayFlushAfter
+	}
+	return false
 }

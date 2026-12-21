@@ -156,17 +156,22 @@ final class ScreenAVPipeline: @unchecked Sendable {
                 )
             }
 
-            if self.displayLayer.isReadyForMoreMediaData {
-                self.displayLayer.enqueue(sample)
-                if self.displayLayer.status == .failed {
-                    let errText = self.displayLayer.error?.localizedDescription ?? "failed"
-                    self.onDecoderStatus?(String(localized: "解码失败：\(errText)"))
-                    self.displayLayer.flush()
-                    self.awaitingKeyframe = true
-                    self.notifyNeedKeyframe()
-                } else {
-                    self.onDecoderStatus?(String(localized: "正常"))
-                }
+            guard self.displayLayer.isReadyForMoreMediaData else {
+                // A discarded reference invalidates the following P frames.
+                self.displayLayer.flush()
+                self.awaitingKeyframe = true
+                self.notifyNeedKeyframe()
+                return
+            }
+            self.displayLayer.enqueue(sample)
+            if self.displayLayer.status == .failed {
+                let errText = self.displayLayer.error?.localizedDescription ?? "failed"
+                self.onDecoderStatus?(String(localized: "解码失败：\(errText)"))
+                self.displayLayer.flush()
+                self.awaitingKeyframe = true
+                self.notifyNeedKeyframe()
+            } else {
+                self.onDecoderStatus?(String(localized: "正常"))
             }
         }
     }
@@ -269,6 +274,7 @@ final class RemoteDesktopController {
     var transportEndpoint = ""
     var displays: [ScreenDisplay] = []
     var activeDisplayID: UInt32 = 0
+    var localCursor = false
     var videoWidth = 1920
     var videoHeight = 1080
     var fps = 0
@@ -389,6 +395,7 @@ final class RemoteDesktopController {
             let targetDisplay = activeDisplayID != 0 ? activeDisplayID : (displays.first(where: { $0.main == true })?.id ?? displays.first?.id)
             let started = try await sess.screenStart(screenStartRequest(displayID: targetDisplay, session: sess))
             guard gen == startGeneration else { return }
+            localCursor = started.localCursor == true
             activeDisplayID = started.displayId
             videoWidth = max(1, started.width)
             videoHeight = max(1, started.height)
@@ -406,6 +413,7 @@ final class RemoteDesktopController {
         pipeline.reset()
         do {
             let started = try await sess.screenStart(screenStartRequest(displayID: id, session: sess))
+            localCursor = started.localCursor == true
             activeDisplayID = started.displayId
             videoWidth = max(1, started.width)
             videoHeight = max(1, started.height)
@@ -424,9 +432,9 @@ final class RemoteDesktopController {
             // JSON/base64 framing adds overhead to the service relay's
             // bandwidth limit. Keep the stream below it instead of filling
             // the relay queue immediately.
-            return ScreenStartRequest(displayId: displayID, maxWidth: 1280, fps: 15, bitrateKbps: 200, audio: true)
+            return ScreenStartRequest(displayId: displayID, maxWidth: 1600, fps: 15, bitrateKbps: 210, audio: true, localCursor: true)
         }
-        return ScreenStartRequest(displayId: displayID, maxWidth: 1920, fps: 30, bitrateKbps: 4000, audio: true)
+        return ScreenStartRequest(displayId: displayID, maxWidth: 1920, fps: 30, bitrateKbps: 4000, audio: true, localCursor: true)
     }
 
     func toggleMute() {
@@ -558,9 +566,14 @@ struct RemoteDesktopView: View {
             switch ctrl.state {
             case .streaming:
                 RemoteDesktopStage(ctrl: ctrl, trackpad: trackpad, upright: upright,
-                                   content: CGSize(width: ctrl.videoWidth, height: ctrl.videoHeight))
+                                   localCursor: ctrl.localCursor, content: CGSize(width: ctrl.videoWidth, height: ctrl.videoHeight))
                     .ignoresSafeArea()
-                    .onAppear { ctrl.requestKeyframe() }
+                    .task {
+                        // Capture starts with an IDR. Avoid a second full desktop
+                        // on the wire unless the first frame went missing.
+                        try? await Task.sleep(for: .milliseconds(500))
+                        if !Task.isCancelled && ctrl.videoFramesReceived == 0 { ctrl.requestKeyframe() }
+                    }
             case .connecting, .idle:
                 VStack(spacing: 14) {
                     ProgressView().tint(.white).scaleEffect(1.2)

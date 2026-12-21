@@ -166,6 +166,7 @@ type inboundSession struct {
 	closer    io.Closer
 	local     bool   // a window of this computer (ServeLocal)
 	transport string // TransportDirect, TransportPunched, TransportRelay, TransportAlcoveRelay
+	relay     *relayConn
 	sc        *meshcrypto.SecureConn
 	rpc       *jsonrpc.Conn
 	notifyCh  chan notifyItem
@@ -1657,6 +1658,7 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 		notifyCh:  make(chan notifyItem, 512),
 		done:      make(chan struct{}),
 	}
+	sess.relay, _ = raw.(*relayConn)
 	sess.rpc = jsonrpc.New(sc, sc, &inboundHandler{m: m, sess: sess})
 
 	// Register the session against the trust store as it is NOW, not the

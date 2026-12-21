@@ -143,3 +143,39 @@ func TestHelperExitWakesWaiter(t *testing.T) {
 		t.Fatalf("helper exit did not wake waiter: %v", err)
 	}
 }
+
+func TestVideoRecovery(t *testing.T) {
+	var recovery videoRecovery
+	start := time.Now()
+	for _, event := range []struct {
+		ms                       int
+		busy, key, send, refresh bool
+	}{
+		{0, false, true, true, false},
+		{60, true, false, false, false},
+		{120, true, true, false, false},
+		{180, false, false, false, true},
+		{240, false, false, false, false},
+		{1200, false, false, false, true},
+		{1260, false, true, true, false},
+		{1320, false, false, true, false},
+	} {
+		send, refresh := recovery.step(event.busy, event.key, start.Add(time.Duration(event.ms)*time.Millisecond))
+		if send != event.send || refresh != event.refresh {
+			t.Fatalf("at %dms got send=%t refresh=%t", event.ms, send, refresh)
+		}
+	}
+}
+
+func TestRelayProfile(t *testing.T) {
+	for _, req := range []mesh.ScreenStartRequest{{}, {MaxWidth: 1920, FPS: 30, BitrateKbps: 4000, LocalCursor: true, Audio: true}} {
+		got := relayProfile(req)
+		if got.MaxWidth != 1600 || got.FPS != 15 || got.BitrateKbps != 210 || got.LocalCursor != req.LocalCursor || got.Audio != req.Audio {
+			t.Fatalf("unexpected relay profile %+v", got)
+		}
+	}
+	old := mesh.ScreenStartRequest{MaxWidth: 1280, FPS: 15, BitrateKbps: 200, Audio: true}
+	if relayProfile(old) != old {
+		t.Fatal("raised the old viewer's requested limits")
+	}
+}

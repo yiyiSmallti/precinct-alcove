@@ -146,3 +146,37 @@ func TestRelayScreenInputAndVideo(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestScreenRouteTracksViewerAndRelayBacklog(t *testing.T) {
+	direct := &inboundSession{rpc: jsonrpc.New(strings.NewReader(""), io.Discard, nil), transport: TransportDirect, notifyCh: make(chan notifyItem, 512)}
+	relay := &relayConn{pending: make([]byte, 12<<10), firstAt: time.Now().Add(-time.Second)}
+	slow := &inboundSession{rpc: jsonrpc.New(strings.NewReader(""), io.Discard, nil), transport: TransportAlcoveRelay, relay: relay, notifyCh: make(chan notifyItem, 512)}
+	defer direct.rpc.Serve(context.Background())
+	defer slow.rpc.Serve(context.Background())
+	m := &Manager{inbound: map[string][]*inboundSession{"phone": {slow, direct}}}
+	r := m.ScreenRoute("phone", slow.rpc.ID())
+	if !r.LimitedRelay || !r.Busy() {
+		t.Fatal("missed encrypted relay backlog")
+	}
+	relay.pending = nil
+	if r.Busy() {
+		t.Fatal("drained relay should resume")
+	}
+	for range 6 {
+		r.Send(NotifyScreenAudio, ScreenAudioPush{})
+	}
+	if !r.Busy() {
+		t.Fatal("missed notification backlog")
+	}
+	d := m.ScreenRoute("phone", direct.rpc.ID())
+	if d.LimitedRelay || d.Busy() {
+		t.Fatal("old relay throttled the direct connection")
+	}
+	d.Send(NotifyScreenVideo, ScreenVideoPush{Keyframe: true})
+	if len(slow.notifyCh) != 6 || len(direct.notifyCh) != 1 {
+		t.Fatal("media sent to wrong connection")
+	}
+	if m.ScreenRoute("other", direct.rpc.ID()).Send != nil {
+		t.Fatal("matched another viewer")
+	}
+}

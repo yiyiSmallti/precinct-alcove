@@ -388,6 +388,17 @@ final class PunchTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(start), 20)
     }
 
+    func testLocalCursorNeedsDesktopAcknowledgement() throws {
+        let request = ScreenStartRequest(localCursor: true)
+        let encoded = try JSONEncoder().encode(request)
+        XCTAssertEqual(try JSONDecoder().decode(ScreenStartRequest.self, from: encoded).localCursor, true)
+        let old = #"{"displayId":1,"width":1280,"height":720,"fps":15,"videoCodec":"h264","permissions":{"accessibility":true,"screenRecording":true}}"#
+        let response = try JSONDecoder().decode(ScreenStartResponse.self, from: Data(old.utf8))
+        XCTAssertNil(response.localCursor)
+        let current = old.dropLast() + #","localCursor":true}"#
+        XCTAssertEqual(try JSONDecoder().decode(ScreenStartResponse.self, from: Data(current.utf8)).localCursor, true)
+    }
+
     func testScreenTransportGuardAndPayloads() throws {
         XCTAssertTrue(TransportKind.direct("192.168.1.55:29443").isDirectOrPunched)
         XCTAssertTrue(TransportKind.punched("116.178.11.227:13270").isDirectOrPunched)

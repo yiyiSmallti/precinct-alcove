@@ -69,3 +69,37 @@ func TestLiveHelperOverlap(t *testing.T) {
 		}
 	}
 }
+
+type liveRelay struct{ frameSignal }
+
+func (s liveRelay) ScreenRoute(peer string, _ uint64) mesh.ScreenRoute {
+	return mesh.ScreenRoute{LimitedRelay: true, Send: func(method string, data any) {
+		if method == mesh.NotifyScreenVideo && data.(mesh.ScreenVideoPush).Keyframe {
+			s.NotifyPeer(peer, method, data)
+		}
+	}}
+}
+
+func TestLiveHelperRelay(t *testing.T) {
+	if os.Getenv("ALCOVE_LIVE_HELPER") != "1" {
+		t.Skip("opt-in macOS screen capture")
+	}
+	video := make(frameSignal, 1)
+	m := New(liveRelay{video})
+	defer m.Close()
+	start := time.Now()
+	out, err := m.Start(context.Background(), "local-test", 1, mesh.ScreenStartRequest{MaxWidth: 1920, FPS: 30, BitrateKbps: 4000, Audio: true, LocalCursor: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Stop("local-test")
+	if out.Width > 1600 || out.FPS != 15 || out.LocalCursor != out.Permissions.Accessibility {
+		t.Fatalf("bad relay profile: %+v", out)
+	}
+	select {
+	case <-video:
+		t.Log("first keyframe", time.Since(start))
+	case <-time.After(3 * time.Second):
+		t.Fatal("no keyframe after start")
+	}
+}

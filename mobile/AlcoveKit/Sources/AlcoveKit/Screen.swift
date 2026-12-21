@@ -33,13 +33,15 @@ public struct ScreenStartRequest: Codable, Sendable, Equatable {
     public var fps: Int?
     public var bitrateKbps: Int?
     public var audio: Bool
+    public var localCursor: Bool?
 
-    public init(displayId: UInt32? = nil, maxWidth: Int? = 0, fps: Int? = 60, bitrateKbps: Int? = 0, audio: Bool = true) {
+    public init(displayId: UInt32? = nil, maxWidth: Int? = 0, fps: Int? = 60, bitrateKbps: Int? = 0, audio: Bool = true, localCursor: Bool? = nil) {
         self.displayId = displayId
         self.maxWidth = maxWidth
         self.fps = fps
         self.bitrateKbps = bitrateKbps
         self.audio = audio
+        self.localCursor = localCursor
     }
 }
 
@@ -49,6 +51,7 @@ public struct ScreenStartResponse: Codable, Sendable, Equatable {
     public var height: Int
     public var fps: Int
     public var videoCodec: String
+    public var localCursor: Bool?
     public var audioCodec: String?
     public var sampleRate: Int?
     public var channels: Int?
