@@ -141,7 +141,7 @@ func (s *Shell) avatarMenu(c *ui.Context, pal *palette, ct app.Contact) {
 		stone := ct.AvatarFile == ""
 		plush, plushOn := plushCharacterOf(ct.Avatar)
 		if stone {
-			m.Submenu(tx("风格"), func(m *ui.Menu) {
+			m.Submenu(tx("Style"), func(m *ui.Menu) {
 				if m.Item(tx("Flat")).Radio(!plushOn).Chosen() && plushOn {
 					s.setAvatar(ct, stoneface.Face{Shape: cur.Shape, Colour: cur.Colour}.String(), "")
 				}
@@ -149,7 +149,7 @@ func (s *Shell) avatarMenu(c *ui.Context, pal *palette, ct app.Contact) {
 					s.setAvatar(ct, bloubPlushPrefix+"nexo", "")
 				}
 			})
-			m.Submenu(tx("Plush 角色"), func(m *ui.Menu) {
+			m.Submenu(tx("Plush character"), func(m *ui.Menu) {
 				if m.Item(tx("Nexo")).Radio(plush == "nexo").Chosen() {
 					s.setAvatar(ct, bloubPlushPrefix+"nexo", "")
 				}
