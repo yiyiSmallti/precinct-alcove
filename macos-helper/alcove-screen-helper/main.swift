@@ -416,24 +416,26 @@ final class ScreenController: NSObject, SCStreamOutput, SCStreamDelegate {
     private let videoQueue = DispatchQueue(label: "alcove.screen.video", qos: .userInteractive)
     private let audioQueue = DispatchQueue(label: "alcove.screen.audio", qos: .userInteractive)
 
-    func listDisplays() async {
-        let perms = currentPermissions()
-        do {
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            let mainID = CGMainDisplayID()
-            let list = content.displays.enumerated().map { idx, d in
-                DisplayInfo(
-                    id: d.displayID,
-                    name: d.displayID == mainID ? "主显示器" : "显示器 \(idx + 1)",
-                    width: d.width,
-                    height: d.height,
-                    main: d.displayID == mainID
-                )
-            }
-            sendJSON(ControlReply(type: "list", displays: list, permissions: perms))
-        } catch {
-            sendJSON(ControlReply(type: "list", displays: [], permissions: perms, error: error.localizedDescription))
+    // Listing monitors needs neither the window inventory nor a ReplayKit
+    // session. Only start() asks ScreenCaptureKit for shareable content.
+    func listDisplays() {
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else {
+            sendJSON(ControlReply(type: "list", displays: [], permissions: currentPermissions(), error: "未找到可用显示器"))
+            return
         }
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetActiveDisplayList(count, &ids, &count) == .success else {
+            sendJSON(ControlReply(type: "list", displays: [], permissions: currentPermissions(), error: "无法读取显示器列表"))
+            return
+        }
+        let main = CGMainDisplayID()
+        let displays = ids.prefix(Int(count)).enumerated().map { index, id in
+            let bounds = CGDisplayBounds(id)
+            return DisplayInfo(id: id, name: id == main ? "主显示器" : "显示器 \(index + 1)",
+                               width: Int(bounds.width), height: Int(bounds.height), main: id == main)
+        }
+        sendJSON(ControlReply(type: "list", displays: displays, permissions: currentPermissions()))
     }
 
     func start(displayId: UInt32?, maxWidth: Int, fps: Int, bitrateKbps: Int, captureAudio: Bool) async {
@@ -662,7 +664,6 @@ final class ScreenController: NSObject, SCStreamOutput, SCStreamDelegate {
 // MARK: - Main stdin command loop
 
 let controller = ScreenController()
-let sem = DispatchSemaphore(value: 0)
 
 Task.detached {
     while let line = readLine() {
@@ -670,7 +671,7 @@ Task.detached {
               let cmd = try? JSONDecoder().decode(StdinCommand.self, from: data) else { continue }
         switch cmd.cmd {
         case "list":
-            await controller.listDisplays()
+            controller.listDisplays()
         case "permissions":
             sendJSON(ControlReply(type: "permissions", permissions: currentPermissions()))
         case "requestPermission":
@@ -698,7 +699,8 @@ Task.detached {
         }
     }
     await controller.stop()
-    sem.signal()
+    exit(EXIT_SUCCESS)
 }
 
-sem.wait()
+// ScreenCaptureKit can deliver callbacks on the main queue.
+dispatchMain()

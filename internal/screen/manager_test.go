@@ -2,9 +2,11 @@ package screen
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 )
@@ -128,5 +130,16 @@ func TestViewerInputToHelper(t *testing.T) {
 		if err := json.Unmarshal(line, &cmd); err != nil || cmd.Cmd != "input" || cmd.ScreenInputRequest != req {
 			t.Fatalf("wrong helper frame %s (%v)", line, err)
 		}
+	}
+}
+
+func TestHelperExitWakesWaiter(t *testing.T) {
+	ch := make(chan helperReply)
+	close(ch)
+	m := New(nil)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if _, err := m.awaitReply(ctx, ch, "started"); err == nil || ctx.Err() != nil {
+		t.Fatalf("helper exit did not wake waiter: %v", err)
 	}
 }
