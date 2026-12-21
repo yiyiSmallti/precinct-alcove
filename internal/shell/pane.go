@@ -12,7 +12,9 @@ import "github.com/egoist/mygo/ui"
 // scrolls with the pane's padding and paneInset under its last row.
 //
 // The rules of its width are one: sidePanelW at rest, dragged up to
-// sideColMax, never leaving the page less than sideConv beside it. A window
+// sideColMax, never leaving the page less than sideConv beside it; a pane
+// that reads in two columns (a pull request's diff) may set its own room,
+// wider and leaving the page less (paneRoom). A window
 // with no room for both opens it over the page, hung under the title bar's
 // switch that asked for it, at the same width. The page's column centers
 // within the room beside the docked pane so its margins stay balanced.
@@ -173,10 +175,22 @@ func (s *Shell) chatGutter(c *ui.Context) float32 {
 	return cardGutter
 }
 
+// paneRoom bounds a docked pane's width: the least room it leaves the page
+// beside it, and the widest a drag takes it.
+type paneRoom struct{ conv, most float32 }
+
+// paneRest is the room of every pane but the few that set their own.
+var paneRest = paneRoom{conv: sideConv, most: sideColMax}
+
 // paneDock lays the page's body with the pane docked at its right, own wide
 // within the rules; a drag on the hairline between them sets *width.
 func (s *Shell) paneDock(c *ui.Context, pal *palette, key string, width *float32, own float32, body, pane func()) {
-	col := max(sidePanelW, min(own, s.sheetW(c)-sideEdgeW-sideConv))
+	s.paneDockIn(c, pal, key, width, own, paneRest, body, pane)
+}
+
+// paneDockIn is paneDock within room.
+func (s *Shell) paneDockIn(c *ui.Context, pal *palette, key string, width *float32, own float32, room paneRoom, body, pane func()) {
+	col := max(sidePanelW, min(own, s.sheetW(c)-sideEdgeW-room.conv))
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(body)
 		edge := ui.Box(c).Key(key + "-edge").Width(sideEdgeW).Shrink(0).Cursor(ui.CursorResizeEW)
@@ -184,7 +198,7 @@ func (s *Shell) paneDock(c *ui.Context, pal *palette, key string, width *float32
 			edge.Background(pal.hairline)
 		}
 		if dx, _, ok := edge.Dragged(); ok {
-			*width = max(sidePanelW, min(sideColMax, col-dx))
+			*width = max(sidePanelW, min(room.most, col-dx))
 		}
 		ui.Column(c).Key(key).Width(col).Shrink(0).MinHeight(0).Background(pal.content).
 			BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(pane)
