@@ -196,11 +196,18 @@ func stageOf(f *botFlow) flowStage {
 		if project && it.Deliverable != nil {
 			st.at = review
 		}
+	case project && it.Deliverable != nil && it.State == board.Waiting && it.Question == "":
+		st.at = delivered
+	case project && it.Deliverable != nil:
+		// Its pull request is open: the work now is a round of the changes
+		// asked for in review, or a question in one. Back at 编码 the steps
+		// would say no pull request was opened.
+		st.at = review
+		if it.State == board.Running {
+			st.word = tx(wordRework)
+		}
 	default:
 		st.at = 1
-		if project && it.Deliverable != nil && it.State == board.Waiting && it.Question == "" {
-			st.at = delivered
-		}
 	}
 	if it.QueueLabel != "" {
 		st.word = queueText(it.QueueLabel)

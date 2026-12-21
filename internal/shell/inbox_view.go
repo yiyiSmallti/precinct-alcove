@@ -441,7 +441,7 @@ func (s *Shell) panelEntry(task *app.PanelTask) inboxEntry {
 		who:   s.pluginTitle(task.Plugin),
 		task:  s.pluginTitle(task.Plugin),
 		title: task.Title,
-		sum:   oneLine(task.Detail),
+		sum:   oneLine(panelAsks(task)),
 		at:    task.UpdatedAt,
 		body:  func(c *ui.Context, pal *palette) { s.waitingPanelRow(c, pal, task, true) },
 	}

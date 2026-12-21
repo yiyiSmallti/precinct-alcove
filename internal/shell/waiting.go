@@ -405,11 +405,24 @@ func (s *Shell) waitingPanelRow(c *ui.Context, pal *palette, task *app.PanelTask
 			statusTag(c, pal, markWait, what)
 		})
 		ui.Text(c, task.Title).FontSize(13.5).FontWeight(600)
-		if task.State == "waiting" && task.Detail != "" {
-			ui.Text(c, clip(task.Detail, 600)).FontSize(12.5).TextColor(th.Text).Selectable()
+		if ask := panelAsks(task); task.State == "waiting" && ask != "" {
+			ui.Text(c, clip(ask, 600)).FontSize(12.5).TextColor(th.Text).Selectable()
 		}
 		s.panelChoices(c, pal, task)
 	})
+}
+
+// panelAsks is what a panel task waiting on a decision asks. A run that
+// waits on the person says why in its summary (an organisation Issue whose
+// bot's card holds a question), while the task's detail is still its plan;
+// a gate's question is in the detail (ADR 0016).
+func panelAsks(task *app.PanelTask) string {
+	if task.State == "waiting" {
+		if n := len(task.Attempts); n > 0 && task.Attempts[n-1].EndedAt == "" && strings.TrimSpace(task.Attempts[n-1].Summary) != "" {
+			return task.Attempts[n-1].Summary
+		}
+	}
+	return task.Detail
 }
 
 // The inbox and the board preview offer the same pending decision.

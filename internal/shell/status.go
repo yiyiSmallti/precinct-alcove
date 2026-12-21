@@ -43,7 +43,10 @@ const (
 	// on the organisation's forge: the user (or whoever reviews there) goes
 	// there to review, so it says so, but nothing waits in Alcove, so it
 	// stays under way and out of 待处理. Its card leads with 去评审.
-	wordInReview   = "等你评审"
+	wordInReview = "等你评审"
+	// wordRework is an organisation Issue's card at work again after its
+	// pull request was opened: a round of the changes the review asked for.
+	wordRework     = "返工中"
 	wordNotStarted = "未开始"
 	wordTermRun    = "运行中"
 	wordAgents     = "子代理在跑"

@@ -623,6 +623,9 @@ func (s *Shell) botComposer(c *ui.Context, pal *palette, ct app.Contact, ch *bot
 				ch.err = tx(err.Error())
 				return
 			}
+			// An answer typed under a request goes back to the conversation,
+			// where the bot's reply comes.
+			ch.review = nil
 			s.sendBot(ct, ch, full)
 		},
 		lead: func(fit composerFit) {
