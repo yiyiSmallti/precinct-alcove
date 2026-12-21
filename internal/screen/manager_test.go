@@ -1,8 +1,12 @@
 package screen
 
 import (
+	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"testing"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 )
 
 func TestParseVideoAndAudioFrames(t *testing.T) {
@@ -92,5 +96,37 @@ func TestABRControllerAIMD(t *testing.T) {
 	}
 	if abr.kbps <= 12000 {
 		t.Fatalf("expected uncapped ramp above 12000 kbps, got %d", abr.kbps)
+	}
+}
+
+type inputBuffer struct{ bytes.Buffer }
+
+func (*inputBuffer) Close() error { return nil }
+
+func TestViewerInputToHelper(t *testing.T) {
+	buf := new(inputBuffer)
+	m := &Manager{viewerID: "phone", streaming: true, stdin: buf}
+	if err := m.Input("other", mesh.ScreenInputRequest{Kind: "move"}); err == nil || buf.Len() != 0 {
+		t.Fatal("accepted another viewer's input")
+	}
+	for _, kind := range []string{"move", "leftDown", "leftDrag", "leftUp", "scroll"} {
+		req := mesh.ScreenInputRequest{Kind: kind, X: 0.4, Y: 0.8}
+		if kind == "scroll" {
+			req.DeltaY = 3
+		}
+		if err := m.Input("phone", req); err != nil {
+			t.Fatal(err)
+		}
+		line, err := buf.ReadBytes('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cmd struct {
+			Cmd string `json:"cmd"`
+			mesh.ScreenInputRequest
+		}
+		if err := json.Unmarshal(line, &cmd); err != nil || cmd.Cmd != "input" || cmd.ScreenInputRequest != req {
+			t.Fatalf("wrong helper frame %s (%v)", line, err)
+		}
 	}
 }

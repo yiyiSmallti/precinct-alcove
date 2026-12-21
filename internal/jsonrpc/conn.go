@@ -46,9 +46,8 @@ type Handler interface {
 	Notify(method string, params json.RawMessage)
 }
 
-// Sequencer is a Handler with requests that must be answered one at a time,
-// in the order the peer sent them, such as key presses. Those requests wait
-// for each other, so they have to be quick; the others stay concurrent.
+// Sequencer selects requests and notifications to handle in wire order
+// on one queue, such as pointer moves and button presses. Keep them quick.
 type Sequencer interface {
 	InOrder(method string) bool
 }
@@ -182,6 +181,17 @@ func (c *Conn) Serve(ctx context.Context) error {
 	var read uint64
 	sequencer, _ := c.handler.(Sequencer)
 	var inOrder chan func()
+	enqueue := func(handle func()) {
+		if inOrder == nil {
+			inOrder = make(chan func(), 256)
+			go func(queue <-chan func()) {
+				for run := range queue {
+					run()
+				}
+			}(inOrder)
+		}
+		inOrder <- handle
+	}
 	defer func() {
 		if inOrder != nil {
 			close(inOrder)
@@ -204,15 +214,7 @@ func (c *Conn) Serve(ctx context.Context) error {
 				go c.answer(ctx, m)
 				continue
 			}
-			if inOrder == nil {
-				inOrder = make(chan func(), 256)
-				go func(queue <-chan func()) {
-					for answer := range queue {
-						answer()
-					}
-				}(inOrder)
-			}
-			inOrder <- func() { c.answer(ctx, m) }
+			enqueue(func() { c.answer(ctx, m) })
 		case m.ID != nil:
 			var id int64
 			if json.Unmarshal(*m.ID, &id) != nil {
@@ -226,7 +228,9 @@ func (c *Conn) Serve(ctx context.Context) error {
 				ch <- m
 			}
 		case m.Method != "":
-			if c.handler != nil {
+			if sequencer != nil && sequencer.InOrder(m.Method) {
+				enqueue(func() { c.handler.Notify(m.Method, m.Params) })
+			} else if c.handler != nil {
 				c.handler.Notify(m.Method, m.Params)
 			}
 		}
