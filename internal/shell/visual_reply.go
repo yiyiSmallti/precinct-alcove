@@ -14,6 +14,7 @@ import (
 // The format request stays in the editable draft. No prompt is silently
 // added to other messages or sent when the user chooses a chart.
 var visualPrompts = []struct{ label, prompt string }{
+	{"智能界面", `请用 smartui 代码块输出原生交互界面，JSON 格式支持 title、state、computed 与 children（可用 metrics、chart、slider、number、input、toggle、select、segmented、tabs、table、timeline、checklist、callout、button 等组件，文本和指标支持 {{ expr | currency:¥ }} 实时联动计算）。`},
 	{"OpenUI 交互界面", strings.TrimSpace(openui.Prompt)},
 	{"柱状图", `请用 chart 代码块绘制柱状图，JSON 格式为 {"type":"bar","title":"标题","labels":["项目"],"values":[1]}，请替换成实际数据。`},
 	{"折线图", `请用 chart 代码块绘制折线图，JSON 格式为 {"type":"line","title":"标题","labels":["项目"],"values":[1]}，请替换成实际数据。`},
@@ -144,8 +145,33 @@ func (s *Shell) replyBlocks(pal *palette, draft func() *string, streaming bool) 
 		}
 		s.openUI(c, pal, b, draft)
 	}
+	onPrompt := func(prompt string) {
+		if draft == nil || strings.TrimSpace(prompt) == "" {
+			return
+		}
+		if input := draft(); input != nil {
+			appendVisualDraft(input, prompt)
+		}
+	}
+	smartFull := func(c *ui.Context, b *markdown.CodeBlockView) {
+		if b.Open && !streaming || s.chatPrefs().PlainFigures {
+			markdown.DefaultCodeBlock(c, b)
+			return
+		}
+		renderSmartUIBlock(c, pal, b, false, onPrompt)
+	}
+	smartChart := func(c *ui.Context, b *markdown.CodeBlockView) {
+		if b.Open && !streaming || s.chatPrefs().PlainFigures {
+			markdown.DefaultCodeBlock(c, b)
+			return
+		}
+		renderSmartUIBlock(c, pal, b, true, onPrompt)
+	}
 	return map[string]func(*ui.Context, *markdown.CodeBlockView){
-		"chart": render, "mermaid": render, "html": render, "openui": interactive, "openui-lang": interactive,
+		"chart": render, "mermaid": render, "html": render,
+		"openui": interactive, "openui-lang": interactive,
+		"smartui": smartFull, "ui": smartFull, "widget": smartFull, "alcove-ui": smartFull,
+		"alcove-chart": smartChart,
 	}
 }
 
