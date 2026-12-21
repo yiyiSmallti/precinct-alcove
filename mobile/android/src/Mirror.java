@@ -382,7 +382,7 @@ final class Mirror {
                     "maxWidth",
                     1920,
                     "fps",
-                    30,
+                    60,
                     "audio",
                     sound),
                 r -> {

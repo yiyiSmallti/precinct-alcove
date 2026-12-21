@@ -81,7 +81,6 @@ struct ControlReply: Codable {
     var audioCodec: String?
     var sampleRate: Int?
     var channels: Int?
-    var localCursor: Bool?
     var error: String?
 }
 
@@ -92,8 +91,6 @@ struct StdinCommand: Decodable {
     var fps: Int?
     var bitrateKbps: Int?
     var audio: Bool?
-    var limitedRelay: Bool?
-    var localCursor: Bool?
     // Input fields
     var kind: String?
     var x: Double?
@@ -131,13 +128,11 @@ final class H264Encoder {
     private var session: VTCompressionSession?
     private let width: Int32
     private let height: Int32
-    private let limitedRelay: Bool
     private var forceKeyframe = false
     private let lock = NSLock()
     private var startPTS: CMTime?
 
-    init(width: Int, height: Int, fps: Int, bitrateKbps: Int, limitedRelay: Bool) throws {
-        self.limitedRelay = limitedRelay
+    init(width: Int, height: Int, fps: Int, bitrateKbps: Int) throws {
         self.width = Int32(width)
         self.height = Int32(height)
 
@@ -170,9 +165,8 @@ final class H264Encoder {
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_H264_Main_AutoLevel)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: fps))
-        // Reliable, ordered relay: spend fewer bits repeatedly redrawing
-        // the whole desktop. The host requests an IDR after a dropped frame.
-        let seconds = limitedRelay ? 5 : 2
+        // The host also requests an IDR after a dropped frame.
+        let seconds = 2
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: fps * seconds))
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: NSNumber(value: Double(seconds)))
         setBitrate(kbps: bitrateKbps > 0 ? bitrateKbps : 8000)
@@ -185,8 +179,7 @@ final class H264Encoder {
         let clampedKbps = max(160, kbps)
         let bps = Int64(clampedKbps) * 1000
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: bps))
-        // The service allows 60 KiB/s after base64, audio and RPC headers.
-        let peak = limitedRelay ? 36_000 : max(Int64(64_000), bps / 8) * 2
+        let peak = max(Int64(64_000), bps / 8) * 2
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_DataRateLimits, value: [NSNumber(value: peak), NSNumber(value: 1)] as CFArray)
     }
 
@@ -447,8 +440,7 @@ final class ScreenController: NSObject, SCStreamOutput, SCStreamDelegate {
         sendJSON(ControlReply(type: "list", displays: displays, permissions: currentPermissions()))
     }
 
-    func start(displayId: UInt32?, maxWidth: Int, fps: Int, bitrateKbps: Int, captureAudio: Bool,
-               limitedRelay: Bool, localCursor: Bool) async {
+    func start(displayId: UInt32?, maxWidth: Int, fps: Int, bitrateKbps: Int, captureAudio: Bool) async {
         await stop(silent: true)
         let perms = currentPermissions()
         do {
@@ -469,8 +461,8 @@ final class ScreenController: NSObject, SCStreamOutput, SCStreamDelegate {
 
             captureBounds = CGDisplayBounds(display.displayID)
 
-            let vEnc = try H264Encoder(width: encW, height: encH, fps: targetFPS, bitrateKbps: bitrateKbps > 0 ? bitrateKbps : 8000, limitedRelay: limitedRelay)
-            let aEnc = captureAudio ? try AACEncoder(bitrate: limitedRelay ? 64000 : 128000) : nil
+            let vEnc = try H264Encoder(width: encW, height: encH, fps: targetFPS, bitrateKbps: bitrateKbps > 0 ? bitrateKbps : 8000)
+            let aEnc = captureAudio ? try AACEncoder(bitrate: 128000) : nil
 
             let filter = SCContentFilter(display: display, excludingWindows: [])
             let cfg = SCStreamConfiguration()
@@ -479,8 +471,8 @@ final class ScreenController: NSObject, SCStreamOutput, SCStreamDelegate {
             cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(targetFPS))
             cfg.queueDepth = 3
             cfg.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
-            let clientDrawsCursor = localCursor && perms.accessibility
-            cfg.showsCursor = !clientDrawsCursor
+            // Capture the actual macOS pointer, including hover and resize cursors.
+            cfg.showsCursor = true
             cfg.capturesAudio = captureAudio
             if captureAudio {
                 cfg.sampleRate = 48000
@@ -507,8 +499,7 @@ final class ScreenController: NSObject, SCStreamOutput, SCStreamDelegate {
                 videoCodec: "h264",
                 audioCodec: captureAudio ? "aac" : nil,
                 sampleRate: captureAudio ? 48000 : nil,
-                channels: captureAudio ? 2 : nil,
-                localCursor: clientDrawsCursor
+                channels: captureAudio ? 2 : nil
             ))
         } catch {
             videoEncoder?.close()
@@ -694,9 +685,7 @@ Task.detached {
                 maxWidth: cmd.maxWidth ?? 0,
                 fps: cmd.fps ?? 60,
                 bitrateKbps: cmd.bitrateKbps ?? 0,
-                captureAudio: cmd.audio ?? true,
-                limitedRelay: cmd.limitedRelay ?? false,
-                localCursor: cmd.localCursor ?? false
+                captureAudio: cmd.audio ?? true
             )
         case "stop":
             await controller.stop()

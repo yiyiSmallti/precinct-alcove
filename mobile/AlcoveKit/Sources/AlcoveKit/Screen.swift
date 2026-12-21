@@ -47,6 +47,10 @@ public struct ScreenStartRequest: Codable, Sendable, Equatable {
     public var audio: Bool
     public var localCursor: Bool?
 
+    public static func interactive(displayID: UInt32?) -> ScreenStartRequest {
+        ScreenStartRequest(displayId: displayID, maxWidth: 1920, fps: 60, bitrateKbps: 4000, audio: true, localCursor: false)
+    }
+
     public init(displayId: UInt32? = nil, maxWidth: Int? = 0, fps: Int? = 60, bitrateKbps: Int? = 0, audio: Bool = true, localCursor: Bool? = nil) {
         self.displayId = displayId
         self.maxWidth = maxWidth
@@ -119,6 +123,14 @@ public struct ScreenStatePush: Codable, Sendable, Equatable {
 }
 
 public extension RemoteSession {
+    var canStreamScreen: Bool { transport.isDirectOrPunched || isScreenRelay }
+
+    private func requireScreenTransport() throws {
+        guard canStreamScreen else {
+            throw AlcoveError.refused(String(localized: "远程桌面需要直连、打洞或高速中继"))
+        }
+    }
+
     func screenList(allowFastRelay: Bool = false) async throws -> ScreenListResponse {
         if allowFastRelay && transport.isRelayed && !isScreenRelay {
             return try await rpc.call(RemoteMethod.screenList, ["wantScreenRelay": true], as: ScreenListResponse.self)
@@ -127,18 +139,22 @@ public extension RemoteSession {
     }
 
     func screenStart(_ req: ScreenStartRequest = ScreenStartRequest()) async throws -> ScreenStartResponse {
+        try requireScreenTransport()
         return try await rpc.call(RemoteMethod.screenStart, req, as: ScreenStartResponse.self, timeout: isScreenRelay ? 8 : 30)
     }
 
     func screenStop() async throws {
+        try requireScreenTransport()
         _ = try await rpc.call(RemoteMethod.screenStop, RPCConnection.Empty(), as: OKResponse.self)
     }
 
     func screenKeyframe() async throws {
+        try requireScreenTransport()
         _ = try await rpc.call(RemoteMethod.screenKeyframe, RPCConnection.Empty(), as: OKResponse.self)
     }
 
     func screenInput(_ req: ScreenInputRequest) async throws {
+        try requireScreenTransport()
         _ = try await rpc.call(RemoteMethod.screenInput, req, as: OKResponse.self)
     }
 }

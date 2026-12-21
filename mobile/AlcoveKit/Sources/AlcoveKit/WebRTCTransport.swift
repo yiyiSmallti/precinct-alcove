@@ -251,7 +251,7 @@ public final class WebRTCSocket: @unchecked Sendable {
                 lock.unlock()
 
                 webrtcCleanupQueue.asyncAfter(deadline: .now() + timeout) { [weak self] in
-                    self?.fail(AlcoveError.timeout(String(localized: "WebRTC 连接")))
+                    self?.expireOpen()
                 }
             }
         } onCancel: {
@@ -332,8 +332,9 @@ public final class WebRTCSocket: @unchecked Sendable {
         w?.resume()
     }
 
-    private func handleOpen() {
+    func handleOpen() {
         lock.lock()
+        if closed { lock.unlock(); return }
         opened = true
         let w = openWaiter
         openWaiter = nil
@@ -357,9 +358,14 @@ public final class WebRTCSocket: @unchecked Sendable {
         lock.unlock()
     }
 
-    private func fail(_ err: Error) {
+    func expireOpen() {
+        fail(AlcoveError.timeout(String(localized: "WebRTC 连接")), onlyIfOpening: true)
+    }
+
+    private func fail(_ err: Error, onlyIfOpening: Bool = false) {
         lock.lock()
-        if closed {
+        // Atomically arbitrate a late timer against the data-channel callback.
+        if closed || (onlyIfOpening && opened) {
             lock.unlock()
             return
         }

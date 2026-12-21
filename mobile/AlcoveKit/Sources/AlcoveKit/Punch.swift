@@ -26,8 +26,7 @@ public enum Signal {
     static let maxAddrs = 8
     static let maxSealedBytes = 8 * 1024
     static let clockSkew: TimeInterval = 120
-    /// Prefer WebRTC ICE + DataChannel over raw QUIC hole punching when talking
-    /// through the signaling service.
+    /// Allow WebRTC ICE alongside the physical-interface QUIC attempts.
     nonisolated(unsafe) public static var useWebRTC: Bool = true
 
     /// L(name): "alcove-signal/1 " + name + 0x00.
@@ -194,24 +193,56 @@ enum Puncher {
                      stun: (host: String, port: UInt16) = Signal.stunServer,
                      timeout: TimeInterval = 12,
                      onAnswer: @escaping @Sendable () -> Void = {}) async throws -> (String, NWStream) {
+        let answered = Once()
+        let signalAnswer: @Sendable () -> Void = { answered.run(onAnswer) }
+        let quic: Attempt = {
+            try await dialLegacyQUIC(signalURL: signalURL, desktopKey: desktopKey, deviceName: deviceName,
+                                     stun: stun, timeout: timeout, onAnswer: signalAnswer)
+        }
+        var attempts = [quic]
         if Signal.useWebRTC {
-            // Some mobile networks complete signaling and ICE gathering while
-            // dropping the final connectivity checks. Keep the existing QUIC
-            // punch as a second attempt within the same dial budget.
-            let started = Date()
-            do {
-                return try await dialWebRTC(
-                    signalURL: signalURL, desktopKey: desktopKey, deviceName: deviceName,
-                    stun: stun, timeout: min(timeout, 8), onAnswer: onAnswer)
-            } catch {
-                let remaining = timeout - Date().timeIntervalSince(started)
-                guard remaining > 1 else { throw error }
-                return try await dialLegacyQUIC(
-                    signalURL: signalURL, desktopKey: desktopKey, deviceName: deviceName,
-                    stun: stun, timeout: remaining, onAnswer: onAnswer)
+            attempts.append {
+                // A fast QUIC path needs just one signaling exchange. On a
+                // slower path start ICE without waiting for QUIC to time out.
+                try await Task.sleep(for: .milliseconds(300))
+                return try await dialWebRTC(signalURL: signalURL, desktopKey: desktopKey, deviceName: deviceName,
+                                            stun: stun, timeout: min(timeout, 8), onAnswer: signalAnswer)
             }
         }
-        return try await dialLegacyQUIC(signalURL: signalURL, desktopKey: desktopKey, deviceName: deviceName, stun: stun, timeout: timeout, onAnswer: onAnswer)
+        return try await race(attempts, timeout: timeout)
+    }
+
+    typealias Attempt = @Sendable () async throws -> (String, NWStream)
+
+    /// One owner for every stream. Late successes get closed by finish()
+    /// without making the winning path wait for DNS, ICE or a slow interface.
+    static func race(_ attempts: [Attempt], timeout: TimeInterval) async throws -> (String, NWStream) {
+        try Task.checkCancellation()
+        let dials = StaggeredDial([])
+        defer { dials.finish() }
+        for attempt in attempts {
+            dials.add(punchAfter: 0) {
+                let (addr, stream) = try await attempt()
+                return (.punched(addr), stream)
+            }
+        }
+        let timer = Task {
+            try await Task.sleep(nanoseconds: UInt64(max(0, timeout) * 1e9))
+            dials.finish()
+        }
+        defer { timer.cancel() }
+        var last: Error = PunchFailure(.noAnswer)
+        while let result = await dials.next() {
+            switch result {
+            case .success(let (kind, stream)):
+                if Task.isCancelled { stream.close(); throw CancellationError() }
+                return (kind.endpoint, stream)
+            case .failure(let error):
+                last = error
+            }
+        }
+        try Task.checkCancellation()
+        throw last
     }
 
     /// Establishes a direct P2P WebRTC DataChannel (ICE + free STUN) through
@@ -245,7 +276,7 @@ enum Puncher {
         defer { ws.cancel(with: .normalClosure, reason: nil) }
 
         let hello: Signal.Msg
-        do { hello = try await receive(ws, until: Date().addingTimeInterval(8)) } catch {
+        do { hello = try await receive(ws, until: min(deadline, Date().addingTimeInterval(8))) } catch {
             if let (sock, _) = try? await offerTask { sock.close() }
             throw PunchFailure(.unreachable)
         }
@@ -316,7 +347,7 @@ enum Puncher {
         }
         onAnswer()
 
-        let left = max(1, deadline.timeIntervalSinceNow)
+        let left = max(0, deadline.timeIntervalSinceNow)
         do {
             let stream = try await webrtcSock.completeWithAnswer(answerSDP, timeout: left)
             return ("webrtc", stream)
@@ -339,32 +370,22 @@ enum Puncher {
         // and cellular can race independently. The unbound attempt stays as a
         // final compatibility path for VPNs that support peer traffic.
         if !interfaces.isEmpty {
-            let result = await withTaskGroup(of: Result<(String, NWStream), Error>.self) { group in
-                for interface in interfaces.prefix(3) {
-                    group.addTask {
-                        do {
-                            return .success(try await dialLegacyQUICOnPath(
-                                path: path, via: interface, signalURL: signalURL,
-                                desktopKey: desktopKey, deviceName: deviceName, stun: stun,
-                                timeout: timeout, onAnswer: onAnswer))
-                        } catch {
-                            return .failure(error)
-                        }
-                    }
+            // A desktop has four active probe slots. Give the preferred
+            // interface a head start so quick reconnects do not fill them.
+            let attempts: [Attempt] = interfaces.prefix(3).enumerated().map { index, interface in
+                { @Sendable in
+                    if index > 0 { try await Task.sleep(for: .milliseconds(index * 550)) }
+                    return try await dialLegacyQUICOnPath(path: path, via: interface, signalURL: signalURL,
+                                                   desktopKey: desktopKey, deviceName: deviceName, stun: stun,
+                                                   timeout: timeout, onAnswer: onAnswer)
                 }
-                var last: Error = PunchFailure(.noAnswer, deviceName: deviceName)
-                while let result = await group.next() {
-                    switch result {
-                    case .success:
-                        group.cancelAll()
-                        return result
-                    case .failure(let error):
-                        last = error
-                    }
-                }
-                return .failure(last)
             }
-            if case .success(let value) = result { return value }
+            do {
+                return try await race(attempts, timeout: timeout)
+            } catch {
+                try Task.checkCancellation()
+                if path.vpn { throw error }
+            }
         }
 
         // An unbound socket is guaranteed to follow the TUN route here. It
@@ -412,7 +433,7 @@ enum Puncher {
         defer { ws.cancel(with: .normalClosure, reason: nil) }
         let deadline = Date().addingTimeInterval(timeout)
         let hello: Signal.Msg
-        do { hello = try await receive(ws, until: Date().addingTimeInterval(8)) } catch {
+        do { hello = try await receive(ws, until: min(deadline, Date().addingTimeInterval(8))) } catch {
             throw PunchFailure(.unreachable)
         }
         guard hello.t == "hello", let nonce = hello.nonce, nonce.count == 32 else { throw PunchFailure(.unreachable) }
@@ -449,7 +470,7 @@ enum Puncher {
             try await ws.send(.string(String(data: JSONEncoder().encode(punch), encoding: .utf8)!))
         } catch { throw PunchFailure(.unreachable) }
         let reply: Signal.Msg
-        do { reply = try await receive(ws, until: Date().addingTimeInterval(15.5)) } catch {
+        do { reply = try await receive(ws, until: deadline) } catch {
             throw PunchFailure(.offline, deviceName: deviceName)
         }
         ws.cancel(with: .normalClosure, reason: nil)
@@ -467,7 +488,7 @@ enum Puncher {
         onAnswer()
 
         do {
-            let left = max(3, deadline.timeIntervalSinceNow)
+            let left = max(0, deadline.timeIntervalSinceNow)
             let end = Date().addingTimeInterval(left)
             let publicV4 = BirthdayPunch.firstPublicIPv4(targets)
             let tryBirthday = publicV4 != nil && (nat.kind == "symmetric" || nat.kind == nil)

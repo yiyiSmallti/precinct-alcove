@@ -611,17 +611,15 @@ func (m *Manager) screenRoute(peerID string, connID uint64) mesh.ScreenRoute {
 	return mesh.ScreenRoute{Send: func(method string, data any) { m.sink.NotifyPeer(peerID, method, data) }}
 }
 
-// Leave room for AAC, base64, envelope overhead and control traffic on the
-// 60 KiB/s relay, including for older clients asking for the direct profile.
-func relayProfile(req mesh.ScreenStartRequest) mesh.ScreenStartRequest {
-	if req.MaxWidth <= 0 || req.MaxWidth > 1600 {
-		req.MaxWidth = 1600
+func fastRelayProfile(req mesh.ScreenStartRequest) mesh.ScreenStartRequest {
+	if req.MaxWidth <= 0 || req.MaxWidth > 1920 {
+		req.MaxWidth = 1920
 	}
-	if req.FPS <= 0 || req.FPS > 15 {
-		req.FPS = 15
+	if req.FPS <= 0 || req.FPS > 60 {
+		req.FPS = 60
 	}
-	if req.BitrateKbps <= 0 || req.BitrateKbps > 210 {
-		req.BitrateKbps = 210
+	if req.BitrateKbps <= 0 || req.BitrateKbps > 4000 {
+		req.BitrateKbps = 4000
 	}
 	return req
 }
@@ -637,18 +635,8 @@ func (m *Manager) Start(ctx context.Context, peerID string, connID uint64, req m
 	if route.Send == nil && m.sink != nil {
 		return mesh.ScreenStartResponse{}, errors.New("远程桌面连接已断开")
 	}
-	if route.LimitedRelay {
-		req = relayProfile(req)
-	} else if route.FastRelay {
-		if req.MaxWidth <= 0 || req.MaxWidth > 1920 {
-			req.MaxWidth = 1920
-		}
-		if req.FPS <= 0 || req.FPS > 30 {
-			req.FPS = 30
-		}
-		if req.BitrateKbps <= 0 || req.BitrateKbps > 4000 {
-			req.BitrateKbps = 4000
-		}
+	if route.FastRelay {
+		req = fastRelayProfile(req)
 	}
 	m.mu.Lock()
 	if err := m.ensureHelperLocked(); err != nil {
@@ -666,14 +654,12 @@ func (m *Manager) Start(ctx context.Context, peerID string, connID uint64, req m
 	m.drainRepliesLocked()
 	ch := m.waitCh
 	err := m.sendCmdLocked(map[string]any{
-		"cmd":          "start",
-		"displayId":    req.DisplayID,
-		"maxWidth":     req.MaxWidth,
-		"fps":          req.FPS,
-		"bitrateKbps":  req.BitrateKbps,
-		"audio":        req.Audio,
-		"limitedRelay": route.LimitedRelay,
-		"localCursor":  req.LocalCursor,
+		"cmd":         "start",
+		"displayId":   req.DisplayID,
+		"maxWidth":    req.MaxWidth,
+		"fps":         req.FPS,
+		"bitrateKbps": req.BitrateKbps,
+		"audio":       req.Audio,
 	})
 	m.mu.Unlock()
 	var rep helperReply
@@ -709,7 +695,7 @@ func (m *Manager) Start(ctx context.Context, peerID string, connID uint64, req m
 		}
 	}
 	m.mu.Unlock()
-	log.Printf("screen: capture started, accessibility=%t size=%dx%d fps=%d limitedRelay=%t localCursor=%t", rep.Permissions.Accessibility, rep.Width, rep.Height, rep.FPS, route.LimitedRelay, rep.LocalCursor)
+	log.Printf("screen: capture started, accessibility=%t size=%dx%d fps=%d fastRelay=%t localCursor=%t", rep.Permissions.Accessibility, rep.Width, rep.Height, rep.FPS, route.FastRelay, rep.LocalCursor)
 	return mesh.ScreenStartResponse{
 		DisplayID:   rep.DisplayID,
 		Width:       rep.Width,

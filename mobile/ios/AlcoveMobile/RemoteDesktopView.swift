@@ -5,7 +5,7 @@ import SwiftUI
 import UIKit
 
 /// Hardware-accelerated H.264 + AAC-LC A/V player for Alcove Remote Desktop.
-/// Uses direct or P2P transport first and permits relay for traffic testing.
+/// Ordinary relays carry discovery only. Media needs P2P or a dedicated relay.
 final class ScreenAVPipeline: @unchecked Sendable {
     let displayLayer = AVSampleBufferDisplayLayer()
     private let audioRenderer = AVSampleBufferAudioRenderer()
@@ -271,10 +271,8 @@ final class RemoteDesktopController {
 
     var state: State = .idle
     var transportLabel = ""
-    var transportEndpoint = ""
     var displays: [ScreenDisplay] = []
     var activeDisplayID: UInt32 = 0
-    var localCursor = false
     var videoWidth = 1920
     var videoHeight = 1080
     var fps = 0
@@ -331,8 +329,7 @@ final class RemoteDesktopController {
             }
             session = base
             ownsSession = owned
-            transportLabel = NSLocalizedString(base.transport.label, comment: "")
-            transportEndpoint = base.transport.endpoint
+            transportLabel = base.canStreamScreen ? NSLocalizedString(base.transport.label, comment: "") : ""
             fps = 0
             bitrateKbps = 0
             videoFramesReceived = 0
@@ -358,6 +355,7 @@ final class RemoteDesktopController {
             displays = list.displays
             permissions = list.permissions
             if !list.supported {
+                cleanupSession()
                 state = .failed(list.reason ?? String(localized: "电脑端不支持屏幕共享"))
                 return
             }
@@ -369,28 +367,37 @@ final class RemoteDesktopController {
                       current.peer.deviceID == base.peer.deviceID, current.peer.publicKey == base.peer.publicKey else { return nil }
                 return current
             }
-            var fast: RemoteSession?
-            if allowFastRelay, base.transport.isRelayed, let offer = list.screenRelay,
-               directSession() == nil, let identity = model.identity {
-                fast = try? await Connector.openScreenRelay(offer, from: base, local: identity)
+            var candidate: RemoteSession?
+            if base.transport.isRelayed, directSession() == nil, let identity = model.identity {
+                if allowFastRelay, let offer = list.screenRelay {
+                    candidate = try? await Connector.openScreenRelay(offer, from: base, local: identity)
+                }
+                // An existing control relay may outlive a temporary NAT failure.
+                // Retry P2P once without replacing the shared chat session.
+                if candidate == nil, gen == startGeneration, directSession() == nil,
+                   let desk = model.active, desk.deviceID == base.peer.deviceID, desk.publicKey == base.peer.publicKey {
+                    candidate = try? await Connector.connectDirectOnly(local: identity, to: desk)
+                }
             }
-            guard gen == startGeneration else { fast?.close(); return }
+            guard gen == startGeneration else { candidate?.close(); return }
             let sess: RemoteSession
             if let direct = directSession() {
-                fast?.close()
+                candidate?.close()
                 sess = direct
                 ownsSession = false
-            } else if let fast {
-                sess = fast
+            } else if let candidate {
+                sess = candidate
                 ownsSession = true
-            } else {
+            } else if base.canStreamScreen {
                 sess = base
+            } else {
+                throw AlcoveError.refused(String(localized: "直连和打洞未成功，高速中继不可用。请检查电脑端配置后重试。"))
             }
             if owned && sess !== base { base.close() }
             session = sess
             usingFastRelay = sess.isScreenRelay
             transportLabel = usingFastRelay ? String(localized: "高速中继") : NSLocalizedString(sess.transport.label, comment: "")
-            transportEndpoint = sess.transport.endpoint
+            lastFPSAt = Date()
 
             notifToken = sess.onNotification { [weak self] n in
                 guard let self else { return }
@@ -437,9 +444,8 @@ final class RemoteDesktopController {
             }
 
             let targetDisplay = activeDisplayID != 0 ? activeDisplayID : (displays.first(where: { $0.main == true })?.id ?? displays.first?.id)
-            let started = try await sess.screenStart(screenStartRequest(displayID: targetDisplay, session: sess))
+            let started = try await sess.screenStart(.interactive(displayID: targetDisplay))
             guard gen == startGeneration, session === sess else { return }
-            localCursor = started.localCursor == true
             activeDisplayID = started.displayId
             videoWidth = max(1, started.width)
             videoHeight = max(1, started.height)
@@ -476,9 +482,8 @@ final class RemoteDesktopController {
         guard let sess = session, id != activeDisplayID else { return }
         pipeline.reset()
         do {
-            let started = try await sess.screenStart(screenStartRequest(displayID: id, session: sess))
+            let started = try await sess.screenStart(.interactive(displayID: id))
             guard session === sess else { return }
-            localCursor = started.localCursor == true
             activeDisplayID = started.displayId
             videoWidth = max(1, started.width)
             videoHeight = max(1, started.height)
@@ -491,16 +496,6 @@ final class RemoteDesktopController {
     func requestKeyframe() {
         guard let sess = session else { return }
         Task { try? await sess.screenKeyframe() }
-    }
-
-    private func screenStartRequest(displayID: UInt32?, session: RemoteSession) -> ScreenStartRequest {
-        if session.transport.isAlcoveRelay {
-            // JSON/base64 framing adds overhead to the service relay's
-            // bandwidth limit. Keep the stream below it instead of filling
-            // the relay queue immediately.
-            return ScreenStartRequest(displayId: displayID, maxWidth: 1600, fps: 15, bitrateKbps: 210, audio: true, localCursor: true)
-        }
-        return ScreenStartRequest(displayId: displayID, maxWidth: 1920, fps: 30, bitrateKbps: 4000, audio: true, localCursor: true)
     }
 
     func toggleMute() {
@@ -640,7 +635,7 @@ struct RemoteDesktopView: View {
             switch ctrl.state {
             case .streaming:
                 RemoteDesktopStage(ctrl: ctrl, trackpad: trackpad, upright: upright,
-                                   localCursor: ctrl.localCursor, content: CGSize(width: ctrl.videoWidth, height: ctrl.videoHeight))
+                                   content: CGSize(width: ctrl.videoWidth, height: ctrl.videoHeight))
                     .ignoresSafeArea()
                     .task {
                         // Capture starts with an IDR. Avoid a second full desktop
@@ -651,7 +646,7 @@ struct RemoteDesktopView: View {
             case .connecting, .idle:
                 VStack(spacing: 14) {
                     ProgressView().tint(.white).scaleEffect(1.2)
-                    Text("正在建立远程桌面连接（直连优先，可用中继测试）…")
+                    Text("正在连接远程桌面…")
                         .font(.subheadline)
                         .foregroundStyle(.white.opacity(0.85))
                 }
@@ -849,9 +844,6 @@ struct RemoteDesktopView: View {
     private var networkInfoCard: some View {
         VStack(alignment: .leading, spacing: 6) {
             netRow("连接方式", ctrl.transportLabel.isEmpty ? "—" : ctrl.transportLabel)
-            if !ctrl.transportEndpoint.isEmpty {
-                netRow("对端地址", ctrl.transportEndpoint)
-            }
             netRow("本机网络", model.currentNetworkPath?.displayLabel ?? String(localized: "检测中…"))
             netRow("画面", "\(ctrl.videoWidth)×\(ctrl.videoHeight) · \(ctrl.fps) FPS")
             netRow("实时码率", (ctrl.bitrateKbps >= 1000

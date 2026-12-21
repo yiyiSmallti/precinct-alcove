@@ -7,7 +7,6 @@ struct RemoteDesktopStage: UIViewRepresentable {
     let ctrl: RemoteDesktopController
     let trackpad: Bool
     let upright: Bool
-    let localCursor: Bool
     let content: CGSize
 
     func makeUIView(context: Context) -> RemoteDesktopCanvas {
@@ -17,7 +16,7 @@ struct RemoteDesktopStage: UIViewRepresentable {
     }
 
     func updateUIView(_ view: RemoteDesktopCanvas, context: Context) {
-        view.show(content: content, trackpad: trackpad, upright: upright, localCursor: localCursor)
+        view.show(content: content, trackpad: trackpad, upright: upright)
     }
 
     static func dismantleUIView(_ view: RemoteDesktopCanvas, coordinator: ()) { view.end() }
@@ -32,8 +31,6 @@ final class RemoteDesktopCanvas: UIView, UITextFieldDelegate {
     private weak var ctrl: RemoteDesktopController?
     private let picture: AVSampleBufferDisplayLayer
     private let keys = KeyField()
-    private let pointer = CAShapeLayer()
-    private var localCursor = false
 
     private var touch = ScreenTouch(viewport: ScreenViewport(content: .zero, area: .zero), mode: .direct)
     private var pacer = ScreenInputPacer()
@@ -52,23 +49,6 @@ final class RemoteDesktopCanvas: UIView, UITextFieldDelegate {
         isMultipleTouchEnabled = true
         layer.addSublayer(picture)
 
-        // Keep the hotspot at the origin and the arrow at a constant size
-        // as the desktop zooms. Only show it if capture omits the cursor.
-        let arrow = UIBezierPath()
-        arrow.move(to: .zero)
-        for point in [CGPoint(x: 0, y: 18), CGPoint(x: 4, y: 14), CGPoint(x: 8, y: 22),
-                      CGPoint(x: 11, y: 20), CGPoint(x: 7, y: 12), CGPoint(x: 14, y: 12)] {
-            arrow.addLine(to: point)
-        }
-        arrow.close()
-        pointer.path = arrow.cgPath
-        pointer.fillColor = UIColor.black.cgColor
-        pointer.strokeColor = UIColor.white.cgColor
-        pointer.lineWidth = 1.4
-        pointer.lineJoin = .round
-        pointer.isHidden = true
-        layer.addSublayer(pointer)
-
         keys.delegate = self
         keys.alpha = 0.01
         keys.addTarget(self, action: #selector(typed), for: .editingChanged)
@@ -80,8 +60,7 @@ final class RemoteDesktopCanvas: UIView, UITextFieldDelegate {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(content: CGSize, trackpad: Bool, upright: Bool, localCursor: Bool) {
-        self.localCursor = localCursor
+    func show(content: CGSize, trackpad: Bool, upright: Bool) {
         let mode: ScreenTouch.Mode = trackpad ? .trackpad : .direct
         if touch.mode != mode {
             send(touch.cancelled())
@@ -129,8 +108,6 @@ final class RemoteDesktopCanvas: UIView, UITextFieldDelegate {
         CATransaction.setDisableActions(!animated)
         CATransaction.setAnimationDuration(0.22)
         picture.frame = touch.viewport.frame
-        pointer.position = touch.viewport.point(touch.cursor)
-        pointer.isHidden = !localCursor || (touch.mode != .trackpad && !touch.knowsPointer)
         CATransaction.commit()
         if let ctrl, ctrl.fit != touch.viewport.fit {
             // Layout runs inside SwiftUI's update, which must not change state.

@@ -166,7 +166,6 @@ type inboundSession struct {
 	closer    io.Closer
 	local     bool   // a window of this computer (ServeLocal)
 	transport string // TransportDirect, TransportPunched, TransportRelay, TransportAlcoveRelay
-	relay     *relayConn
 	sc        *meshcrypto.SecureConn
 	rpc       *jsonrpc.Conn
 	notifyCh  chan notifyItem
@@ -182,7 +181,8 @@ func (s *inboundSession) close() error {
 }
 
 func (s *inboundSession) enqueue(method string, params any) {
-	if s.transport == TransportScreenRelay && method != NotifyScreenVideo && method != NotifyScreenAudio && method != NotifyScreenState {
+	screen := method == NotifyScreenVideo || method == NotifyScreenAudio || method == NotifyScreenState
+	if (screen && !s.canStreamScreen()) || (!screen && s.transport == TransportScreenRelay) {
 		return
 	}
 	select {
@@ -1674,7 +1674,11 @@ func (m *Manager) handleInboundFor(ctx context.Context, raw net.Conn, transport,
 	if err != nil {
 		// Knock failures from the internet are scanner noise: not logged.
 		if !errors.Is(err, meshcrypto.ErrKnockRejected) {
-			log.Printf("mesh inbound (%s) rejected: %v", transport, err)
+			if transport == TransportScreenRelay {
+				log.Print("mesh: dedicated screen relay handshake failed")
+			} else {
+				log.Printf("mesh inbound (%s) rejected: %v", transport, err)
+			}
 			lingerReject(raw)
 		}
 		return
@@ -1688,7 +1692,6 @@ func (m *Manager) handleInboundFor(ctx context.Context, raw net.Conn, transport,
 		notifyCh:  make(chan notifyItem, 512),
 		done:      make(chan struct{}),
 	}
-	sess.relay, _ = raw.(*relayConn)
 	sess.rpc = jsonrpc.New(sc, sc, &inboundHandler{m: m, sess: sess})
 
 	// Register the session against the trust store as it is NOW, not the
@@ -1709,12 +1712,20 @@ func (m *Manager) handleInboundFor(ctx context.Context, raw net.Conn, transport,
 	// The device list shows who is controlling this device right now.
 	m.notifyPeersChanged()
 
-	// A newly online computer found us. Open the return direction now,
-	// without waiting for the next directory refresh.
+	if transport == TransportPunched {
+		kind := "QUIC"
+		if _, ok := raw.(*webrtcConn); ok {
+			kind = "WebRTC"
+		} else if _, ok := raw.(*quicStreamConn); ok {
+			m.finishPunchTo(udpAddrPort(raw.RemoteAddr()))
+		}
+		log.Printf("mesh punch: authenticated %s connection", kind)
+	}
 	if transport == TransportScreenRelay {
 		log.Print("mesh: dedicated screen relay connected")
 		defer log.Print("mesh: dedicated screen relay disconnected")
 	} else if sc.Peer().ReverseRPC && !rec.ControllerOnly {
+		// Open the return direction without waiting for the directory refresh.
 		m.autoReverse(sess)
 	}
 	_ = sess.rpc.Serve(ctx)
@@ -1874,8 +1885,8 @@ func (h *inboundHandler) Request(ctx context.Context, method string, params json
 	if !h.sess.local && !h.m.AllowControl() {
 		return nil, &jsonrpc.Error{Code: -32040, Message: "remote control is disabled on this device"}
 	}
-	if IsDirectOnlyMethod(method) && !h.sess.local && (h.sess.transport == TransportRelay || h.sess.transport == TransportAlcoveRelay) {
-		return nil, &jsonrpc.Error{Code: -32042, Message: "远程桌面仅支持直连（局域网或 P2P 打洞），不支持通过中继传输"}
+	if requiresScreenTransport(method) && !h.sess.canStreamScreen() {
+		return nil, &jsonrpc.Error{Code: -32042, Message: "普通中继不传输远程桌面，请更新手机端并使用直连、打洞或高速中继"}
 	}
 	if method == MethodPing {
 		return map[string]any{"ok": true}, nil

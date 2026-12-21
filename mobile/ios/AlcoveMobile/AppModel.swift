@@ -26,11 +26,16 @@ final class AppModel {
     let mail = MobileMail()
     private(set) var connectionEvents: [ConnectionEvent] = []
     private var connectionIssue: ConnectionIssue?
+    private var dialStartedAt: TimeInterval?
     private(set) var link: Link = .idle {
         didSet {
             if case .offline = link { stale = true }
             guard oldValue != link, let desk = active else { return }
-            connectionEvents.append(ConnectionEvent(desktop: desk.deviceName, link: link, issue: connectionIssue))
+            let now = ProcessInfo.processInfo.systemUptime
+            if case .connecting = link { dialStartedAt = now }
+            let elapsed = dialStartedAt.map { Int((now - $0) * 1000) }
+            connectionEvents.append(ConnectionEvent(desktop: desk.deviceName, link: link, issue: connectionIssue, elapsed: elapsed))
+            if link != .connecting { dialStartedAt = nil }
             if connectionEvents.count > 150 { connectionEvents.removeFirst() }
         }
     }
@@ -374,12 +379,10 @@ final class AppModel {
 
     var online: Bool { if case .online = link { return true } else { return false } }
 
-    /// Returns the active session, including a relay session used for the
-    /// remote-desktop traffic experiment.
+    /// Relayed control sessions only negotiate the dedicated screen stream.
     var activeRemoteSession: RemoteSession? { session }
 
-    /// Opens a fresh session using the normal direct-first policy. A relay is
-    /// allowed so its remote-desktop traffic can be measured.
+    /// Opens a fresh control session using the normal direct-first policy.
     func openRemoteSession() async throws -> RemoteSession {
         guard let local = identity else { throw AlcoveError.refused(String(localized: "设备密钥未就绪")) }
         guard let desktop = active else { throw AlcoveError.refused(String(localized: "未选择已配对的电脑")) }

@@ -32,7 +32,7 @@ func TestPhoneScreenInput(t *testing.T) {
 {"jsonrpc":"2.0","id":3,"method":"remote.screen.input","params":{"kind":"keyDown"}}
 {"jsonrpc":"2.0","id":4,"method":"remote.screen.input","params":{"kind":"keyUp"}}
 `
-	for _, transport := range []string{TransportAlcoveRelay, TransportRelay, TransportDirect, TransportPunched, TransportScreenRelay} {
+	for _, transport := range []string{TransportDirect, TransportPunched, TransportScreenRelay} {
 		t.Run(transport, func(t *testing.T) {
 			got := make(screenInputRecorder, 6)
 			m := &Manager{allowControl: true, Handler: got}
@@ -81,19 +81,12 @@ func TestScreenInputNotificationPermissions(t *testing.T) {
 	}
 }
 
-// Exercise both directions over an encrypted stream through the local relay.
-// The original lockup also prevented NotifyPeer from forwarding the next frame.
-func TestRelayScreenInputAndVideo(t *testing.T) {
+// Pairing and discovery still work through a real encrypted control relay.
+func TestControlRelayRejectsScreenStream(t *testing.T) {
 	failPunch(t)
 	p := newPunchPair(t)
-	got := make(screenInputRecorder, 3)
-	p.host.Handler = got
-	video := make(chan struct{}, 1)
-	p.dialer.OnNotification = func(n RemoteNotification) {
-		if n.Method == NotifyScreenVideo {
-			video <- struct{}{}
-		}
-	}
+	h := &recHandler{}
+	p.host.Handler = h
 	code, _, err := p.host.GeneratePairingCode(time.Minute)
 	if err != nil {
 		t.Fatal(err)
@@ -116,67 +109,57 @@ func TestRelayScreenInputAndVideo(t *testing.T) {
 	if rc.Transport != TransportAlcoveRelay {
 		t.Fatalf("unexpected transport %s", rc.Transport)
 	}
-	if err := rc.rpc.Notify(ctx, MethodScreenInput, ScreenInputRequest{Kind: "move", X: 0.5, Y: 0.3}); err != nil {
+	if err := rc.Call(ctx, MethodScreenList, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []string{"leftDown", "leftUp"} {
-		if err := rc.Call(ctx, MethodScreenInput, ScreenInputRequest{Kind: kind, X: 0.5, Y: 0.3}, nil); err != nil {
-			t.Fatal(err)
+	if err := rc.rpc.Notify(ctx, MethodScreenInput, ScreenInputRequest{Kind: "move"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, method := range []string{MethodScreenStart, MethodScreenInput, MethodScreenKeyframe, MethodScreenStop} {
+		if err := rc.Call(ctx, method, nil, nil); err == nil {
+			t.Fatal("control relay accepted", method)
 		}
-	}
-	for _, want := range []string{"move", "leftDown", "leftUp"} {
-		select {
-		case kind := <-got:
-			if kind != want {
-				t.Fatalf("got %s, want %s", kind, want)
-			}
-		case <-ctx.Done():
-			t.Fatalf("missing %s", want)
-		}
-	}
-	if !p.host.NotifyPeer("dialer", NotifyScreenVideo, ScreenVideoPush{Seq: 1, Data: []byte{1}}) {
-		t.Fatal("viewer disconnected")
-	}
-	select {
-	case <-video:
-	case <-ctx.Done():
-		t.Fatal("no frame after tap")
 	}
 	if err := rc.Call(ctx, MethodPing, nil, nil); err != nil {
 		t.Fatal(err)
 	}
+	if calls := h.Calls(); len(calls) != 1 || !strings.HasSuffix(calls[0], MethodScreenList) {
+		t.Fatal(calls)
+	}
 }
 
-func TestScreenRouteTracksViewerAndRelayBacklog(t *testing.T) {
-	direct := &inboundSession{rpc: jsonrpc.New(strings.NewReader(""), io.Discard, nil), transport: TransportDirect, notifyCh: make(chan notifyItem, 512)}
-	relay := &relayConn{pending: make([]byte, 12<<10), firstAt: time.Now().Add(-time.Second)}
-	slow := &inboundSession{rpc: jsonrpc.New(strings.NewReader(""), io.Discard, nil), transport: TransportAlcoveRelay, relay: relay, notifyCh: make(chan notifyItem, 512)}
-	defer direct.rpc.Serve(context.Background())
-	defer slow.rpc.Serve(context.Background())
-	m := &Manager{inbound: map[string][]*inboundSession{"phone": {slow, direct}}}
-	r := m.ScreenRoute("phone", slow.rpc.ID())
-	if !r.LimitedRelay || !r.Busy() {
-		t.Fatal("missed encrypted relay backlog")
-	}
-	relay.pending = nil
-	if r.Busy() {
-		t.Fatal("drained relay should resume")
-	}
-	for range 6 {
-		r.Send(NotifyScreenAudio, ScreenAudioPush{})
-	}
-	if !r.Busy() {
-		t.Fatal("missed notification backlog")
-	}
-	d := m.ScreenRoute("phone", direct.rpc.ID())
-	if d.LimitedRelay || d.Busy() {
-		t.Fatal("old relay throttled the direct connection")
-	}
-	d.Send(NotifyScreenVideo, ScreenVideoPush{Keyframe: true})
-	if len(slow.notifyCh) != 6 || len(direct.notifyCh) != 1 {
-		t.Fatal("media sent to wrong connection")
-	}
-	if m.ScreenRoute("other", direct.rpc.ID()).Send != nil {
-		t.Fatal("matched another viewer")
+func TestScreenRouteAndBacklog(t *testing.T) {
+	for _, transport := range []string{TransportAlcoveRelay, TransportRelay, TransportDirect, TransportPunched, TransportScreenRelay} {
+		t.Run(transport, func(t *testing.T) {
+			s := &inboundSession{rpc: jsonrpc.New(strings.NewReader(""), io.Discard, nil), transport: transport, notifyCh: make(chan notifyItem, 512)}
+			defer s.rpc.Serve(context.Background())
+			m := &Manager{inbound: map[string][]*inboundSession{"phone": {s}}}
+			route := m.ScreenRoute("phone", s.rpc.ID())
+			if m.ScreenRoute("other", s.rpc.ID()).Send != nil || m.ScreenRoute("phone", s.rpc.ID()+1).Send != nil {
+				t.Fatal("matched wrong viewer")
+			}
+			if transport == TransportRelay || transport == TransportAlcoveRelay {
+				for _, method := range []string{NotifyScreenVideo, NotifyScreenAudio, NotifyScreenState} {
+					s.enqueue(method, nil)
+				}
+				if route.Send != nil || len(s.notifyCh) != 0 {
+					t.Fatal("media on ordinary relay")
+				}
+				s.enqueue(NotifyStateChanged, nil)
+				if len(s.notifyCh) != 1 {
+					t.Fatal("lost control notification")
+				}
+				return
+			}
+			if route.Send == nil || route.Busy() {
+				t.Fatal("missing route")
+			}
+			for range 6 {
+				route.Send(NotifyScreenVideo, ScreenVideoPush{})
+			}
+			if !route.Busy() {
+				t.Fatal("missed video backlog")
+			}
+		})
 	}
 }
