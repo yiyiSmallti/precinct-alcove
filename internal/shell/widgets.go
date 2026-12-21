@@ -235,7 +235,7 @@ func headIcon(c *ui.Context, ic *ui.SVG) {
 // the actions are buttons of the page's size (btnM) and icon buttons.
 func pageHeader(c *ui.Context, pal *palette, h head) {
 	topBar(c, pal, func() {
-		ui.Row(c).Grow(1).Shrink(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Grow(1).Shrink(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Clip().Children(func() {
 			if h.mark != nil {
 				ui.Row(c).Shrink(0).AlignItems(ui.Center).Children(h.mark)
 			}

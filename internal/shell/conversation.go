@@ -104,8 +104,13 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		s.taskState(c, pal, v, tk)
 	}}
 	s.agentHead(c, pal, v, tk, &h)
+	sw := s.sheetW(c)
+	wideActions := sw >= 860
+	narrowHeader := sw < 680
 	h.actions = func() {
-		tk.chat.reader.buttons(c, pal)
+		if !narrowHeader {
+			tk.chat.reader.buttons(c, pal)
+		}
 		// The bot whose work it is (ownerOf): the one that dispatched it, or
 		// whose card's hand runs it; a bot not among the contacts by name.
 		if o, ok := s.ownerOf(v, tk); ok {
@@ -121,19 +126,23 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			}
 		}
 		if tk.isTerminal() && s.isRemote() && tk.meta.Terminal != nil && termsess.Rich(tk.meta.Terminal.Program) {
-			termViewSwitch(c, pal, false, func(toTerminal bool) {
+			termViewSwitch(c, pal, false, narrowHeader, func(toTerminal bool) {
 				if toTerminal {
 					v.desk.showHostScreen(tk)
 				}
 			})
 		}
-		if tk.isTerminal() && s.isRemote() {
+		if wideActions && tk.isTerminal() && s.isRemote() {
 			s.switchAgentButton(c, pal, v, tk)
 		}
 		s.overviewButton(c, pal, v, tk, ch)
 		s.sideToggleButton(c, pal, v)
-		more := iconButton(c, pal, icMore, tx("更多操作"), false)
+		more := iconButton(c, pal, icMore, tx("更多操作"), false).Key("hdr-more")
 		more.PopoverMenuButton(func(m *ui.Menu) {
+			if narrowHeader {
+				tk.chat.reader.menuItems(m)
+				m.Separator()
+			}
 			s.deskEntry(m, v)
 			if tk.isTerminal() && s.isRemote() {
 				if tk.meta.Terminal != nil && tk.meta.Terminal.Exited {
@@ -249,7 +258,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		tk.thread.find(&tk.chat.reader, rows)
 		s.thread(c, pal, &tk.thread, &tk.scroll, tk.meta.ID, 28, 16, foldsOpen(tk.open), rows)
 		jumpToLatest(c, tk)
-		ui.Column(c).Padding(0, 32, 16).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Padding(0, s.chatGutter(c), 16).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Width(pal.chatW()).MaxWidthPercent(100).Gap(8).Children(func() {
 				if s.envBlocks(tk) {
 					// The composer knows this task's executor is gone: it is

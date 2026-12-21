@@ -67,24 +67,27 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 	if !tk.meta.CreatedAt.IsZero() {
 		parts = append(parts, fmt.Sprintf(tx("%s 开始"), when(tk.meta.CreatedAt)))
 	}
+	sw := s.sheetW(c)
+	wideActions := sw >= 860
+	narrowHeader := sw < 680
 	pageHeader(c, pal, head{mark: mark, title: taskTitle(tk), tip: taskTitle(tk) + " · " + strings.Join(parts, " · "), status: func() {
 		statusTag(c, pal, m, word)
 		s.statusHookHint(c, pal, tk)
-		if s.sheetW(c) >= 1100 {
+		if sw >= 1100 {
 			headMeta(c, pal, strings.Join(parts, " · "))
 		}
-		if !overview && s.sheetW(c) >= 1100 && tk.meta.Worktree != nil {
+		if !overview && sw >= 1100 && tk.meta.Worktree != nil {
 			tag(c, pal, tk.meta.Worktree.Branch)
 		}
 		if n := s.prLink(v, tk); !overview && n > 0 && s.sideRoom(c) {
 			tag(c, pal, fmt.Sprintf(tx("分支 PR #%d"), n))
 		}
 	}, actions: func() {
-		if overview {
+		if overview && !narrowHeader {
 			tk.chat.reader.buttons(c, pal)
 		}
 		if !tk.isACP() && termsess.Rich(meta.Program) && ts.unreadable == "" {
-			termViewSwitch(c, pal, view == viewTerminal, func(toTerminal bool) {
+			termViewSwitch(c, pal, view == viewTerminal, narrowHeader, func(toTerminal bool) {
 				if toTerminal && separate {
 					v.desk.focusTerminal(tk.meta.ID)
 				} else if toTerminal {
@@ -94,25 +97,27 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 				}
 			})
 		}
-		s.switchAgentButton(c, pal, v, tk)
-		if why := s.convertBlocked(v, tk); !tk.isACP() && why != "-" {
-			// 转成任务 (ADR 0014 决定 6): the same agent session goes on
-			// as a task of the user's own executor.
-			b := button(c, btnSecondary, tx("转成任务")).Tooltip(tx("挂断终端，由本机执行者接着这个会话做"))
-			if why != "" {
-				b.Tooltip(why)
-			}
-			if b.Clicked() {
-				s.convertToTask(v, tk)
+		if wideActions {
+			s.switchAgentButton(c, pal, v, tk)
+			if why := s.convertBlocked(v, tk); !tk.isACP() && why != "-" {
+				// 转成任务 (ADR 0014 决定 6): the same agent session goes on
+				// as a task of the user's own executor.
+				b := button(c, btnSecondary, tx("转成任务")).Key("hdr-convert").Tooltip(tx("挂断终端，由本机执行者接着这个会话做"))
+				if why != "" {
+					b.Tooltip(why)
+				}
+				if b.Clicked() {
+					s.convertToTask(v, tk)
+				}
 			}
 		}
 		switch {
 		case tk.isACP() && ts.alive():
-			if button(c, btnSecondary, tx("结束连接")).Clicked() {
+			if button(c, btnSecondary, tx("结束连接")).Key("hdr-primary").Clicked() {
 				s.hangUp(v, tk)
 			}
 		case ts.term != nil:
-			if button(c, btnSecondary, tx("结束终端")).Label(tx("结束终端")).Tooltip(tx("结束整个终端会话")).Clicked() {
+			if button(c, btnSecondary, tx("结束终端")).Key("hdr-primary").Label(tx("结束终端")).Tooltip(tx("结束整个终端会话")).Clicked() {
 				if s.termPrefs().active.ConfirmClose && ts.alive() {
 					ts.ending = true
 				} else {
@@ -120,17 +125,17 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 				}
 			}
 		case meta.Exited && !ts.launching && tk.meta.HandedTo != "":
-			if to := tk.meta.HandedTo; to != "-" && button(c, btnPrimary, tx("去接手的会话")).Clicked() {
+			if to := tk.meta.HandedTo; to != "-" && button(c, btnPrimary, tx("去接手的会话")).Key("hdr-primary").Clicked() {
 				s.openTask(v, to)
 			}
 		case meta.Exited && !ts.launching && s.linkedTask(v, tk) != nil:
 			// The session went on as a task: it comes back to the
 			// terminal from there, the hold moving with it.
-			if button(c, btnPrimary, tx("在终端里打开")).Clicked() {
+			if button(c, btnPrimary, tx("在终端里打开")).Key("hdr-primary").Clicked() {
 				s.openInTerminal(v, s.linkedTask(v, tk))
 			}
 		case meta.Exited && !ts.launching:
-			if button(c, btnPrimary, tx("继续")).Clicked() {
+			if button(c, btnPrimary, tx("继续")).Key("hdr-primary").Clicked() {
 				s.launchTerminal(v, tk, meta.Program != termsess.Shell && meta.AgentSession != "", false, "")
 			}
 		}
@@ -138,8 +143,19 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 			s.overviewButton(c, pal, v, tk, changes{})
 		}
 		s.sideToggleButton(c, pal, v)
-		more := iconButton(c, pal, icMore, tx("更多"), false)
+		more := iconButton(c, pal, icMore, tx("更多"), false).Key("hdr-more")
 		more.PopoverMenuButton(func(mn *ui.Menu) {
+			if narrowHeader && overview {
+				tk.chat.reader.menuItems(mn)
+				mn.Separator()
+			}
+			if !wideActions {
+				if why := s.convertBlocked(v, tk); !tk.isACP() && why != "-" {
+					if mn.Item(tx("转成任务")).Disabled(why != "").Chosen() {
+						s.convertToTask(v, tk)
+					}
+				}
+			}
 			if tk.meta.Worktree != nil && mn.Item(tx("查看改动")).Chosen() {
 				s.openTaskDiff(v.ws.ID, tk.meta.ID)
 			}
@@ -196,7 +212,8 @@ func (s *Shell) endTerminalDialog(c *ui.Context, pal *palette, v *wsView, tk *ta
 
 // termViewSwitch draws the segmented 「客户端 / 终端」 switch in a rich
 // terminal session's title bar (both local and resident-host sessions).
-func termViewSwitch(c *ui.Context, pal *palette, inTerminal bool, onSwitch func(toTerminal bool)) {
+// When compact is true (narrow header), it shows icons only with tooltips.
+func termViewSwitch(c *ui.Context, pal *palette, inTerminal, compact bool, onSwitch func(toTerminal bool)) {
 	segmentTrack(c, pal, "view-switch", func() {
 		for _, opt := range []struct {
 			term                  bool
@@ -210,7 +227,9 @@ func termViewSwitch(c *ui.Context, pal *palette, inTerminal bool, onSwitch func(
 			seg := segmentCell(c, pal, "view:"+opt.key, opt.label, active).Tooltip(opt.tip)
 			seg.Children(func() {
 				segmentIcon(c, opt.ic, active)
-				segmentText(c, opt.text, active)
+				if !compact {
+					segmentText(c, opt.text, active)
+				}
 			})
 			if seg.Clicked() && !active && onSwitch != nil {
 				onSwitch(opt.term)
@@ -226,7 +245,7 @@ func (s *Shell) switchAgentButton(c *ui.Context, pal *palette, v *wsView, tk *ta
 	if why == "-" {
 		return
 	}
-	b := button(c, btnSecondary, tx("切换 Agent")).Tooltip(tx("带着当前对话和目录状态，切换到别的 Agent 继续"))
+	b := button(c, btnSecondary, tx("切换 Agent")).Key("hdr-switch-agent").Tooltip(tx("带着当前对话和目录状态，切换到别的 Agent 继续"))
 	if why != "" {
 		b.Tooltip(why)
 	}
@@ -301,7 +320,7 @@ func noteBar(c *ui.Context, pal *palette, ic *ui.SVG, text, action string, click
 	ui.Row(c).Key("note:"+text).Padding(8, 12).Gap(8).AlignItems(ui.Center).Radius(radL).Background(pal.waitFill).Border(1, pal.waitEdge).Children(func() {
 		ui.Icon(c, ic).Size(15, 15).TextColor(pal.waiting.Mix(t.Text, 0.25)).Shrink(0)
 		ui.Text(c, text).FontSize(13).LineHeight(1.45).Grow(1).MinWidth(0)
-		if action != "" && button(c, btnPrimary, action).Clicked() && click != nil {
+		if action != "" && button(c, btnPrimary, action).Shrink(0).Clicked() && click != nil {
 			click()
 		}
 	})
@@ -352,7 +371,7 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 	tk.thread.find(&tk.chat.reader, rows)
 	s.thread(c, pal, &tk.thread, &tk.scroll, tk.meta.ID, 28, 36, foldsOpen(tk.open), rows)
 	jumpToLatest(c, tk)
-	ui.Column(c).Padding(0, 32, 16).AlignItems(ui.Center).Children(func() {
+	ui.Column(c).Padding(0, s.chatGutter(c), 16).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Width(pal.chatW()).MaxWidthPercent(100).Gap(8).Children(func() {
 			if ts.needsTerminal {
 				why := tx("需要在终端里操作")

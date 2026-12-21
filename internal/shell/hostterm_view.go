@@ -348,20 +348,27 @@ func (s *Shell) hostTerminalView(c *ui.Context, pal *palette, v *wsView, tk *tas
 	if meta != nil && meta.Program != "" && meta.Program != termsess.Shell {
 		sub = s.wsName(v.ws) + " · " + termsess.Title(meta.Program) + tx(" · 终端会话")
 	}
+	sw := s.sheetW(c)
+	wideActions := sw >= 860
+	narrowHeader := sw < 680
 	pageHeader(c, pal, head{mark: mark, title: tk.meta.Title, status: func() {
-		headMeta(c, pal, sub)
-		if n := s.prLink(v, tk); n > 0 {
+		if sw >= 760 {
+			headMeta(c, pal, sub)
+		}
+		if n := s.prLink(v, tk); n > 0 && sw >= 860 {
 			tag(c, pal, fmt.Sprintf("PR #%d", n))
 		}
 	}, actions: func() {
 		if meta != nil && termsess.Rich(meta.Program) {
-			termViewSwitch(c, pal, true, func(toTerminal bool) {
+			termViewSwitch(c, pal, true, narrowHeader, func(toTerminal bool) {
 				if !toTerminal {
 					tk.hostScreenOn = false
 				}
 			})
 		}
-		s.switchAgentButton(c, pal, v, tk)
+		if wideActions {
+			s.switchAgentButton(c, pal, v, tk)
+		}
 		if meta != nil && meta.Exited && s.canControlDesktop() && button(c, btnSecondary, tx("继续")).Clicked() {
 			s.resumeHostTerminal(v, tk)
 		}

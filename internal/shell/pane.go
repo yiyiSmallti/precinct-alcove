@@ -14,9 +14,8 @@ import "github.com/egoist/mygo/ui"
 // The rules of its width are one: sidePanelW at rest, dragged up to
 // sideColMax, never leaving the page less than sideConv beside it. A window
 // with no room for both opens it over the page, hung under the title bar's
-// switch that asked for it, at the same width. The page's column uses the
-// sheet's right margin first: it moves only as far as it must to clear the
-// pane, and stays on the sheet's middle where the sheet has room for it.
+// switch that asked for it, at the same width. The page's column centers
+// within the room beside the docked pane so its margins stay balanced.
 
 const (
 	paneHeadH float32 = 40
@@ -164,16 +163,21 @@ func (s *Shell) paneWide(c *ui.Context) bool {
 	return s.sheetW(c) >= pageBodyW+sidePanelW+sideEdgeW
 }
 
+// chatGutter is the horizontal padding around a conversation column:
+// cardGutter normally, tightened to 16 DIPs in narrow sheets so prose and
+// banners wrap less.
+func (s *Shell) chatGutter(c *ui.Context) float32 {
+	if s.sheetW(c) < 640 {
+		return 16
+	}
+	return cardGutter
+}
+
 // paneDock lays the page's body with the pane docked at its right, own wide
 // within the rules; a drag on the hairline between them sets *width.
 func (s *Shell) paneDock(c *ui.Context, pal *palette, key string, width *float32, own float32, body, pane func()) {
 	col := max(sidePanelW, min(own, s.sheetW(c)-sideEdgeW-sideConv))
-	room := s.sheetW(c) - pageBodyW
-	left := max(0, min(col+sideEdgeW, room-col-sideEdgeW))
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-		if left > 0 {
-			ui.Box(c).Width(left).Shrink(0)
-		}
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(body)
 		edge := ui.Box(c).Key(key + "-edge").Width(sideEdgeW).Shrink(0).Cursor(ui.CursorResizeEW)
 		if edge.Hovered() || edge.Dragging() {
