@@ -212,9 +212,79 @@ func main() {
 	// Ask before interrupting work. Closing the window does neither,
 	// Alcove stays in the menu bar (ADR 0017). Dialog.Message waits for the
 	// main thread, so it runs aside and quits again once the user agrees.
-	var quitAgreed, asking atomic.Bool
+	var quitAgreed, asking, updateAsking atomic.Bool
 	var bg *background
 	var editsAgreed atomic.Bool
+	updater.request = func() {
+		if !updateAsking.CompareAndSwap(false, true) {
+			return
+		}
+		go func() {
+			defer updateAsking.Store(false)
+			approved := false
+			defer func() {
+				if !approved {
+					editsAgreed.Store(false)
+				}
+			}()
+
+			// Do the same save check as a normal quit, before the update
+			// helper is started. A canceled confirmation must leave no helper
+			// behind waiting for this process.
+			if !editsAgreed.Load() && s.EditsUnsaved() {
+				if n := s.SaveEdits(); n > 0 {
+					where := "回到右栏的编辑器里可以保存它们。"
+					if s.EditsAside() {
+						where = "这些文件在这台电脑上：先从正在看的设备切回本机，再到右栏的编辑器里保存。"
+					}
+					if far := s.RemoteEdits(); far == n {
+						where = "这些文件在另一台设备上：切到那台设备，在右栏打开它们再保存。"
+					} else if far > 0 {
+						where += fmt.Sprintf("其中 %d 个在另一台设备上，要切到那台设备保存。", far)
+					}
+					r, err := mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning,
+						Title: "更新 Alcove", Message: fmt.Sprintf("有 %d 个文件还没保存，更新会丢掉这些修改。", n),
+						Detail: where, Buttons: []string{"不保存并更新", "取消更新"}, DefaultButton: 1, CancelButton: 1,
+						DestructiveButtons: []int{0}})
+					if err != nil || r.Button != 0 {
+						return
+					}
+				}
+				editsAgreed.Store(true)
+			}
+
+			local := s.WindowBoundTasks()
+			running, _ := s.Activity()
+			if hostData == "" {
+				running += a.PendingBackgroundTasks()
+			}
+			if running > 0 {
+				r, err := mygo.Dialog.Message(updateQuitOptions(running, local))
+				if err != nil || r.Button != 0 {
+					return
+				}
+				if err := endBeforeQuit(func() error {
+					if err := s.StopTerminalDaemon(); err != nil {
+						return err
+					}
+					if hostData == "" {
+						if err := a.StopBackgroundTasks(context.Background()); err != nil {
+							return err
+						}
+						return tasksOwner.Stop()
+					}
+					return nil
+				}, s.HangUpTerminals); err != nil {
+					mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning, Title: "更新未完成", Message: "无法确认后台任务已结束，Alcove 保持打开。", Detail: err.Error()})
+					return
+				}
+			}
+
+			approved = true
+			quitAgreed.Store(true)
+			updater.relaunchNow()
+		}()
+	}
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
 		// Files being edited are saved, or asked about, first.
 		if !editsAgreed.Load() && s.EditsUnsaved() {

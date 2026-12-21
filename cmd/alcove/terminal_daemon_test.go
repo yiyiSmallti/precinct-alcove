@@ -68,6 +68,28 @@ func TestTerminalDaemonQuitChoices(t *testing.T) {
 	}
 }
 
+func TestUpdateQuitChoicesDoNotLeaveBackgroundOption(t *testing.T) {
+	q := updateQuitOptions(2, 1)
+	if len(q.Buttons) != 2 || q.Buttons[0] != "结束任务并更新" || q.Buttons[1] != "取消更新" {
+		t.Fatal(q)
+	}
+	if q.CancelButton != 1 || q.DefaultButton != 1 || len(q.DestructiveButtons) != 1 || q.DestructiveButtons[0] != 0 {
+		t.Fatal(q)
+	}
+	if q.Message == "" || q.Detail == "" {
+		t.Fatal(q)
+	}
+}
+
+func TestDesktopUpdaterDefersRelaunchUntilRequested(t *testing.T) {
+	called := false
+	u := &desktopUpdater{request: func() { called = true }}
+	u.Relaunch()
+	if !called || u.restarting.Load() {
+		t.Fatalf("request=%v restarting=%v", called, u.restarting.Load())
+	}
+}
+
 func TestTerminalDaemonFailedQuitCanRetry(t *testing.T) {
 	finished := false
 	finish := func() { finished = true }
