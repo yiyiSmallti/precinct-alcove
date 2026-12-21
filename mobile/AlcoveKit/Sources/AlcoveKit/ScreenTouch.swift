@@ -481,6 +481,14 @@ public extension RemoteSession {
     /// are read in order by the desktop, so a lost movement is not allowed to
     /// hold back the next one.
     func postScreenInput(_ req: ScreenInputRequest) {
-        rpc.notify(RemoteMethod.screenInput, req)
+        // Movement and scrolling must not accumulate replies. Clicks, key
+        // events and drags use an ordered request on relays, where a
+        // notification gives no delivery signal when video is congested.
+        switch req.kind {
+        case "move", "scroll":
+            rpc.notify(RemoteMethod.screenInput, req)
+        default:
+            rpc.sendNoReply(RemoteMethod.screenInput, req)
+        }
     }
 }

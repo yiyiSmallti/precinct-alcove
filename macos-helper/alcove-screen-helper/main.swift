@@ -171,11 +171,10 @@ final class H264Encoder {
         VTCompressionSessionPrepareToEncodeFrames(session)
     }
 
-    /// Dynamically updates target bitrate on the running VideoToolbox session
-    /// with no artificial upper cap (minimum 300 kbps for watchable quality).
+    /// Dynamically updates target bitrate on the running VideoToolbox session.
     func setBitrate(kbps: Int) {
         guard let session else { return }
-        let clampedKbps = max(300, kbps)
+        let clampedKbps = max(160, kbps)
         let bps = Int64(clampedKbps) * 1000
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: bps))
         let bytesPerSec = max(Int64(64_000), bps / 8)

@@ -224,6 +224,20 @@ final class RPCConnection: @unchecked Sendable {
         try? channel.send(data)
     }
 
+    /// Sends an ordered request without retaining a reply. The desktop still
+    /// processes it through its request sequencer, which is useful for input
+    /// events that must be applied even when the session is relayed.
+    func sendNoReply<P: Encodable>(_ method: String, _ params: P?) {
+        guard lock.withLock({ closedError == nil }) else { return }
+        lock.lock()
+        nextID += 1
+        let id = nextID
+        lock.unlock()
+        guard var data = try? GoJSON.encoder.encode(Request(id: id, method: method, params: params)) else { return }
+        data.append(0x0A)
+        try? channel.send(data)
+    }
+
     func decode<R: Decodable>(_ line: Data, _ method: String, as: R.Type) throws -> R {
         let head = try JSONDecoder().decode(Head.self, from: line)
         if let e = head.error { throw AlcoveError.rpc(code: e.code, message: e.message) }
