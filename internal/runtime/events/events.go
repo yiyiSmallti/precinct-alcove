@@ -1330,8 +1330,9 @@ type turnEnd struct {
 	Kind    string `json:"kind"`
 	Message string `json:"message"`
 	Error   struct {
-		Message string `json:"message"`
-		Code    string `json:"code"`
+		Message string          `json:"message"`
+		Code    string          `json:"code"`
+		Status  json.RawMessage `json:"status"`
 	} `json:"error"`
 	By json.RawMessage `json:"reason"` // dsh: {"kind":"user"}
 	// ByName is who stopped it as Index says it: "user".
@@ -1346,13 +1347,20 @@ var failures = []struct {
 }{
 	{"模型服务繁忙，稍后再试", []string{"529", "503", "overloaded"}},
 	{"模型服务限流了，稍后再试", []string{"429", "rate limit", "rate_limit", "too many requests"}},
-	{"模型服务不认这个 key，请到设置里检查", []string{"401", "403", "invalid api key", "invalid_api_key", "unauthorized", "authentication"}},
 	{"对话超出了模型的上下文上限", []string{"context length", "context_length", "context window", "too long", "maximum context"}},
 	{"连不上模型服务，检查网络或接口地址", []string{"econnrefused", "enotfound", "etimedout", "timeout", "timed out", "fetch failed", "socket hang up"}},
 }
 
 // failureHead is what a failed turn says happened, from its why.
 func failureHead(why string) string {
+	switch access, model := ClassifyModelAccess(why); access {
+	case ModelNotSelected:
+		return "请在 Magpie 中勾选 " + model + "，或换用已启用的模型"
+	case AccessDenied:
+		return "模型服务拒绝访问，请检查权限或换模型"
+	case KeyRejected:
+		return "模型服务不认这个 key，请到设置里检查"
+	}
 	low := strings.ToLower(why)
 	for _, f := range failures {
 		for _, m := range f.match {
@@ -1379,6 +1387,10 @@ func (r turnEnd) notice() string {
 			if why == "" {
 				why = w
 			}
+		}
+		// Some runtimes send the HTTP status separately from the message.
+		if status := strings.Trim(string(r.Error.Status), `"`); (status == "403" || status == "401") && !accessStatus.MatchString(why) {
+			why = strings.TrimSpace(status + " " + why)
 		}
 		head = failureHead(why)
 	case "aborted":

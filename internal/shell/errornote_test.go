@@ -19,6 +19,9 @@ func TestFailureOf(t *testing.T) {
 		{"busy", "529 overloaded: the model provider is busy", "模型服务现在很忙，这一轮没跑完", actRetry},
 		{"rate", "429 Too Many Requests", "请求太频繁，被模型服务限流了", actRetry},
 		{"key", "401 invalid api key", "模型服务的 API 密钥无效", actKey},
+		{"forbidden", "403 Forbidden", "模型服务拒绝访问", actModel},
+		{"permission", "403 authentication succeeded but scope is missing", "模型服务拒绝访问", actModel},
+		{"explicit invalid key", "403 invalid_api_key", "模型服务的 API 密钥无效", actKey},
 		{"context", "maximum context length exceeded", "对话超出了这个模型的上下文上限", actNone},
 		{"network", "fetch failed: ECONNREFUSED", "连不上模型服务", actRetry},
 		{"missing runtime", "Codex 运行时未安装或未就绪", "", actInstall},
@@ -43,11 +46,46 @@ func TestFailureOf(t *testing.T) {
 	if f := failureOf("创建独立副本失败：x"); f.Raw != "" {
 		t.Errorf("a one-line message was duplicated in 详情: %q", f.Raw)
 	}
-	// A route in the service error names the service that actually rejected
-	// the key, even when the current default has since changed.
-	f := failureOf(`403: model opencode-go/deepseek-v4.1-flash is not one of the models ticked for OpenCode Go`)
-	if f.Provider != "opencode-go" {
-		t.Fatalf("provider = %q, want opencode-go", f.Provider)
+}
+
+const magpieDenied = `403: {"code":null,"message":"model opencode-go/deepseek-v4.1-flash is not one of the models ticked for OpenCode Go in magpie, so magpie doesn't send it there; tick deepseek-v4.1-flash in that provider's models to use it, or ask for one that is ticked","param":null,"type":"permission_error"}`
+
+func TestUnselectedModelNotice(t *testing.T) {
+	// A saved notice from an older client can still carry the wrong headline.
+	f := noticeFailure(noticeParts("模型服务不认这个 key，请到设置里检查（" + magpieDenied + "）"))
+	if f.Provider != "opencode-go" || f.Action != actModel || f.Raw != magpieDenied ||
+		failReason(&f) != "Magpie 未启用这个模型" || !strings.Contains(f.Note, "opencode-go/deepseek-v4.1-flash") {
+		t.Fatalf("unexpected failure: %+v", f)
+	}
+}
+
+func TestUnselectedModelCard(t *testing.T) {
+	s, tt := newShell(t)
+	v := openWorkspace(s, "rt1")
+	e := &ev{sid: "chat-model"}
+	e.user(s, "你好")
+	e.emit(s, "turn/end", map[string]any{"turn": 1, "reason": map[string]any{"kind": "error", "message": magpieDenied}})
+	s.mu.Lock()
+	v.tasks[e.sid].meta.Runtime = "index"
+	s.openTask(v, e.sid)
+	s.mu.Unlock()
+	tt.Frame()
+	for _, want := range []string{"Magpie 未启用这个模型", "opencode-go/deepseek-v4.1-flash", "换模型", "详情"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q: %v", want, tt.Texts())
+		}
+	}
+	for _, bad := range []string{"密钥无效", "不认这个 key", "去设置", "models ticked"} {
+		if tt.HasText(bad) {
+			t.Fatalf("wrong guidance %q: %v", bad, tt.Texts())
+		}
+	}
+	if err := tt.Click("详情"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("models ticked") {
+		t.Fatalf("missing original detail: %v", tt.Texts())
 	}
 }
 

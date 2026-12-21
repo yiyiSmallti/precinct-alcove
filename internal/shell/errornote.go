@@ -4,6 +4,7 @@ package shell
 // 错误收进「详情」。(queue-r5-states 2)
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -45,15 +46,20 @@ func failureOf(raw string) failure {
 	known := func(reason, note string, action failAction) failure {
 		return failure{Reason: reason, Note: note, Action: action, Provider: providerInError(raw), Raw: strings.TrimSpace(raw)}
 	}
+	access, model := events.ClassifyModelAccess(raw)
 	switch {
 	case strings.Contains(low, "invalid_encrypted_content"):
 		// Codex history holds reasoning only its own account can read.
 		return known(tx("这个任务的历史来自另一个账号"), tx("换回原来的账号可以继续；也可以新开任务，用现在的账号做。"), actAccount)
+	case access == events.ModelNotSelected:
+		return known(tx("Magpie 未启用这个模型"), fmt.Sprintf(tx("请在 Magpie 的模型列表中勾选 %s 后重试，或换用已启用的模型。"), model), actModel)
+	case access == events.AccessDenied:
+		return known(tx("模型服务拒绝访问"), tx("请检查账号权限和可用模型，或换一个模型重试。"), actModel)
 	case containsAny(low, "529", "503", "overloaded", "service unavailable"):
 		return known(tx("模型服务现在很忙，这一轮没跑完"), tx("已经做完的步骤都在，稍等一会儿重试，会从这里接着做。"), actRetry)
 	case containsAny(low, "429", "rate limit", "rate_limit", "too many requests"):
 		return known(tx("请求太频繁，被模型服务限流了"), tx("这一轮停在这里，已经做完的步骤都在；过一会儿重试就行。"), actRetry)
-	case containsAny(low, "401", "403", "invalid api key", "invalid_api_key", "unauthorized", "authentication"):
+	case access == events.KeyRejected:
 		return known(tx("模型服务的 API 密钥无效"), tx("服务没有接受这个密钥，这一轮没有开始；在设置里换好密钥，再发一次就行。"), actKey)
 	case containsAny(low, "context length", "context_length", "context window", "too long", "maximum context"):
 		return known(tx("对话超出了这个模型的上下文上限"), tx("这个任务没法再往下接；换一个上下文更大的模型，或者开个新任务接着做。"), actNone)
@@ -119,7 +125,12 @@ func (s *Shell) errorCard(c *ui.Context, pal *palette, key string, f failure, re
 		} else {
 			sp.Main, sp.MainOn, sp.MainUsable = tx("换模型"), changeModel, true
 		}
-	case actModel, actNone:
+	case actModel:
+		sp.Main, sp.MainOn, sp.MainUsable = tx("换模型"), changeModel, true
+		if retry != nil {
+			sp.Second, sp.SecondOn = tx("重试"), retry
+		}
+	case actNone:
 		sp.Main, sp.MainOn, sp.MainUsable = tx("换模型"), changeModel, true
 	case actInstall:
 		sp.Main, sp.MainUsable = tx("重新安装"), true
