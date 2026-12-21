@@ -225,7 +225,20 @@ enum Puncher {
 
         let deadline = Date().addingTimeInterval(timeout)
         let stunAddr = "\(stun.host):\(stun.port)"
-        async let offerTask = WebRTCSocket.startOffer(stunServer: stunAddr, gatherTimeout: 3.5)
+        // URLSession signaling may use the system VPN, while ICE must use a
+        // physical interface. Without bindAddress, a TUN proxy can capture
+        // libdatachannel's UDP socket and advertise an unusable proxy path.
+        let path = await PathInfo.current()
+        let physical = path.physicalInterfaces.first ?? path.physical
+        let bindAddress = physical.flatMap {
+            let addrs = LocalAddrs.list(on: $0)
+            return addrs.v4.first ?? addrs.v6.first
+        }
+        if path.vpn && bindAddress == nil {
+            throw PunchFailure(.vpn, deviceName: deviceName)
+        }
+        async let offerTask = WebRTCSocket.startOffer(
+            stunServer: stunAddr, gatherTimeout: 3.5, bindAddress: bindAddress)
 
         let ws = URLSession.shared.webSocketTask(with: url)
         ws.resume()
@@ -354,6 +367,13 @@ enum Puncher {
             if case .success(let value) = result { return value }
         }
 
+        // An unbound socket is guaranteed to follow the TUN route here. It
+        // cannot punch the peer's public UDP endpoint and may report the
+        // proxy's mapping as if it were the phone's. Fail quickly so the
+        // normal connection flow can keep its low-bandwidth fallback alive.
+        if path.vpn {
+            throw PunchFailure(.vpn, deviceName: deviceName)
+        }
         return try await dialLegacyQUICOnPath(path: path, via: nil, signalURL: signalURL,
                                               desktopKey: desktopKey, deviceName: deviceName,
                                               stun: stun, timeout: timeout, onAnswer: onAnswer)

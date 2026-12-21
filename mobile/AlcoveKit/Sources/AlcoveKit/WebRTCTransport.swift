@@ -75,10 +75,11 @@ public final class WebRTCSocket: @unchecked Sendable {
     /// DataChannel, and gathers ICE candidates into a single non-trickle SDP.
     public static func startOffer(
         stunServer: String = "stun.cloudflare.com:3478",
-        gatherTimeout: TimeInterval = 3.5
+        gatherTimeout: TimeInterval = 3.5,
+        bindAddress: String? = nil
     ) async throws -> (WebRTCSocket, String) {
         let sock = WebRTCSocket()
-        try sock.createOfferPC(stunServer: stunServer)
+        try sock.createOfferPC(stunServer: stunServer, bindAddress: bindAddress)
         do {
             try await sock.waitGathering(timeout: gatherTimeout)
             let sdp = try sock.localDescriptionSDP()
@@ -89,7 +90,7 @@ public final class WebRTCSocket: @unchecked Sendable {
         }
     }
 
-    private func createOfferPC(stunServer: String) throws {
+    private func createOfferPC(stunServer: String, bindAddress: String?) throws {
         var urls: [String] = []
         let trimmed = stunServer.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
@@ -97,7 +98,11 @@ public final class WebRTCSocket: @unchecked Sendable {
         }
 
         let cStrings = urls.map { strdup($0) }
-        defer { cStrings.forEach { free($0) } }
+        let bindCString = bindAddress.map { strdup($0) }
+        defer {
+            cStrings.forEach { free($0) }
+            if let bindCString { free(bindCString) }
+        }
 
         var cfg = rtcConfiguration()
         cfg.iceTransportPolicy = RTC_TRANSPORT_POLICY_ALL
@@ -111,6 +116,7 @@ public final class WebRTCSocket: @unchecked Sendable {
             return ptrs.withUnsafeMutableBufferPointer { pbuf in
                 cfg.iceServers = pbuf.baseAddress
                 cfg.iceServersCount = Int32(urls.count)
+                if let bindCString { cfg.bindAddress = UnsafePointer(bindCString) }
                 return rtcCreatePeerConnection(&cfg)
             }
         }
