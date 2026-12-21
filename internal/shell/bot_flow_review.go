@@ -4,12 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"path"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/fileops"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/linediff"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 )
@@ -36,7 +40,11 @@ type flowReview struct {
 	loaded    bool
 	files     []worktree.FileDiff
 	truncated bool
-	open      map[string]bool // files and gaps opened in the diff
+	open      map[string]bool // gaps opened in the diff
+	// sel is the file of the tree whose diff shows; shut the tree's closed
+	// folders.
+	sel  string
+	shut map[string]bool
 
 	confirm bool // 合并 clicked once: 确认合并 or 取消
 	asking  bool // the 要求修改 box is open
@@ -50,11 +58,12 @@ func (ch *botChat) flowReviewOf(it *app.BoardItem) *flowReview {
 	}
 	r := ch.flowReviews[it.ID]
 	if r == nil {
-		r = &flowReview{stamp: it.UpdatedAt, open: map[string]bool{}}
+		r = &flowReview{stamp: it.UpdatedAt, open: map[string]bool{}, shut: map[string]bool{}}
 		ch.flowReviews[it.ID] = r
 	}
 	if !r.stamp.Equal(it.UpdatedAt) && r.busy == "" {
-		*r = flowReview{stamp: it.UpdatedAt, open: map[string]bool{}}
+		// The file looked at stays chosen in the new round's diff.
+		*r = flowReview{stamp: it.UpdatedAt, open: map[string]bool{}, shut: r.shut, sel: r.sel}
 	}
 	return r
 }
@@ -122,10 +131,10 @@ func (s *Shell) flowReviewBody(c *ui.Context, pal *palette, ch *botChat, ct app.
 	}
 }
 
-// flowReviewDiff draws the pull request's diff in the pane: a line per
-// file, opened by a click (all of them when there are few), as the task's
-// changes are. A diff not read yet, or read before the card moved to a new
-// round, is read now.
+// flowReviewDiff draws the pull request's diff in the pane: its files as a
+// tree, as the files column draws a folder, and under it the diff of the
+// file chosen in it (the first at the start). A diff not read yet, or read
+// before the card moved to a new round, is read now.
 func (s *Shell) flowReviewDiff(c *ui.Context, pal *palette, ch *botChat, it *app.BoardItem, r *flowReview) {
 	if !r.loaded && r.busy == "" && r.diffErr == "" {
 		s.flowReviewDo(ch, it, r, app.OrgReviewDiff)
@@ -146,44 +155,172 @@ func (s *Shell) flowReviewDiff(c *ui.Context, pal *palette, ch *botChat, it *app
 		return
 	}
 	added, removed := 0, 0
-	for _, f := range r.files {
+	chosen := -1
+	for i, f := range r.files {
 		added, removed = added+f.Added, removed+f.Removed
+		if f.Path == r.sel {
+			chosen = i
+		}
+	}
+	rows := prTree(r.files, r.shut)
+	if chosen < 0 {
+		// Nothing chosen yet, or a new round without that file: the
+		// tree's first file.
+		for _, row := range prTree(r.files, nil) {
+			if row.file >= 0 {
+				chosen, r.sel = row.file, row.path
+				break
+			}
+		}
 	}
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, fmt.Sprintf(tx("%d 个文件"), len(r.files))).FontSize(12).TextColor(pal.subtle)
 		changeStat(c, pal, pal.content, added, removed)
 	})
-	for _, f := range r.files {
-		key := "flow-diff:" + it.ID + "\x00" + f.Path
-		row := ui.Row(c).Key(key).Gap(8).Padding(4).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(fmt.Sprintf(tx("展开 %s"), f.Path))
-		if row.Hovered() {
-			row.Background(pal.hover)
+	tree := func() {
+		for _, row := range rows {
+			var f *worktree.FileDiff
+			if row.file >= 0 {
+				f = &r.files[row.file]
+			}
+			prTreeLine(c, pal, r, row, f)
 		}
-		row.Children(func() {
-			tag(c, pal, tx(diffStatusLabels[f.Status]))
-			ui.Text(c, f.Path).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").FontSize(12.5)
+	}
+	// A long tree scrolls by itself so the chosen file's diff stays near.
+	if len(rows) > prTreeRows {
+		ui.Scroll(c).Key("flow-tree:" + it.ID).MaxHeight(prTreeRows * 28).Children(func() { ui.Column(c).Children(tree) })
+	} else {
+		ui.Column(c).Children(tree)
+	}
+	f := r.files[chosen]
+	ui.Column(c).Key("flow-file:"+f.Path).Gap(2).Padding(8, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			fileTypeIcon(c, pal, f.Path, 14)
+			ui.Text(c, path.Base(f.Path)).FontSize(12.5).FontWeight(600).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			ui.Text(c, tx(diffStatusLabels[f.Status])).FontSize(11.5).TextColor(pal.subtle).Shrink(0)
 			changeStat(c, pal, pal.content, f.Added, f.Removed)
 		})
-		if row.Clicked() {
-			r.open[key] = !r.open[key]
+		if dir := path.Dir(f.Path); dir != "." {
+			ui.Text(c, dir).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…").Tooltip(f.Path)
 		}
-		if !r.open[key] {
-			continue
-		}
-		switch {
-		case f.Binary:
-			spaceHint(c, tx("二进制文件"))
-		default:
-			s.drawDiff(c, pal, diffDraw{lines: linediff.Patch(f.Text), path: f.Path, noHead: true, key: key, open: r.open, fold: diffFold})
-		}
+	})
+	if f.Binary {
+		spaceHint(c, tx("二进制文件"))
+	} else {
+		key := "flow-diff:" + it.ID + "\x00" + f.Path
+		s.drawDiff(c, pal, diffDraw{lines: linediff.Patch(f.Text), path: f.Path, noHead: true, key: key, open: r.open, fold: diffFold})
 	}
 	if r.truncated {
 		spaceHint(c, tx("改动太长，只显示了前面一部分"))
 	}
 }
 
-// flowReviewFiles is how many files of a diff open by themselves.
-const flowReviewFiles = 3
+// prTreeRows is how many rows of a pull request's file tree show before it
+// scrolls.
+const prTreeRows = 12
+
+// prTreeRow is one row of a pull request's file tree: a folder (file -1),
+// those holding just one folder joined with it, or a file of the diff.
+type prTreeRow struct {
+	name, path  string
+	file, depth int
+}
+
+// prTree lays a diff's files out as a tree: in a folder its folders first,
+// then its files, each by name; a folder holding only one folder is one row
+// with it (src/main/java); the folders in shut are closed.
+func prTree(files []worktree.FileDiff, shut map[string]bool) []prTreeRow {
+	type dir struct {
+		name, path string
+		dirs       map[string]*dir
+		files      []int
+	}
+	root := &dir{dirs: map[string]*dir{}}
+	for i, f := range files {
+		d := root
+		parts := strings.Split(f.Path, "/")
+		for _, p := range parts[:len(parts)-1] {
+			next := d.dirs[p]
+			if next == nil {
+				next = &dir{name: p, path: path.Join(d.path, p), dirs: map[string]*dir{}}
+				d.dirs[p] = next
+			}
+			d = next
+		}
+		d.files = append(d.files, i)
+	}
+	var rows []prTreeRow
+	var walk func(d *dir, depth int)
+	walk = func(d *dir, depth int) {
+		for _, name := range slices.Sorted(maps.Keys(d.dirs)) {
+			sub, label := d.dirs[name], name
+			for len(sub.files) == 0 && len(sub.dirs) == 1 {
+				for _, only := range sub.dirs {
+					sub = only
+				}
+				label += "/" + sub.name
+			}
+			rows = append(rows, prTreeRow{name: label, path: sub.path, file: -1, depth: depth})
+			if !shut[sub.path] {
+				walk(sub, depth+1)
+			}
+		}
+		slices.SortFunc(d.files, func(a, b int) int { return strings.Compare(path.Base(files[a].Path), path.Base(files[b].Path)) })
+		for _, i := range d.files {
+			rows = append(rows, prTreeRow{name: path.Base(files[i].Path), path: files[i].Path, file: i, depth: depth})
+		}
+	}
+	walk(root, 0)
+	return rows
+}
+
+// prTreeLine is a row of the tree, drawn as the files column draws one: a
+// folder opens and closes, a file is chosen, its name in its change's
+// color with the change's letter and lines.
+func prTreeLine(c *ui.Context, pal *palette, r *flowReview, row prTreeRow, f *worktree.FileDiff) {
+	line := ui.Row(c).Key("flow-tree-row:"+row.path).Height(28).Gap(8).Padding(0, 8, 0, treeIndent(row.depth)).
+		AlignItems(ui.Center).Radius(7).Cursor(ui.CursorPointer).Focusable().Label(row.name).Transition(fade)
+	switch {
+	case f != nil && r.sel == row.path:
+		line.Background(pal.selected)
+	case line.Hovered():
+		line.Background(pal.hover)
+	}
+	line.Children(func() {
+		ui.Row(c).Width(10).Shrink(0).Justify(ui.Center).Children(func() {
+			if f == nil {
+				arrow := ui.Icon(c, icChevron).Size(10, 10).TextColor(pal.subtle)
+				target := float32(0)
+				if r.shut[row.path] {
+					target = -90
+				}
+				arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
+			}
+		})
+		if f == nil {
+			ui.Icon(c, icFolder).Size(14, 14).TextColor(c.Theme().Accent.Alpha(0.8)).Shrink(0)
+			ui.Text(c, row.name).FontSize(12.5).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Tooltip(row.path)
+			return
+		}
+		fileTypeIcon(c, pal, row.path, 14)
+		name := ui.Text(c, row.name).FontSize(12.5).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Tooltip(row.path)
+		st := fileops.GitFileStatus(f.Status)
+		if col, ok := gitColor(c, pal, st); ok {
+			name.TextColor(col)
+			if b := st.Badge(); b != "" {
+				ui.Text(c, b).FontSize(10.5).FontWeight(600).TextColor(col).Shrink(0).Tooltip(tx(diffStatusLabels[f.Status]))
+			}
+		}
+		changeStat(c, pal, pal.content, f.Added, f.Removed)
+	})
+	if line.Clicked() {
+		if f == nil {
+			r.shut[row.path] = !r.shut[row.path]
+		} else {
+			r.sel = row.path
+		}
+	}
+}
 
 // flowReviewDo runs a review action through the 连廊 plugin and puts its
 // answer on the card.
@@ -214,11 +351,6 @@ func (s *Shell) flowReviewDo(ch *botChat, it *app.BoardItem, r *flowReview, acti
 			switch action {
 			case app.OrgReviewDiff:
 				r.files, r.truncated, r.loaded = worktree.ParseGitDiff(out.Diff), out.Truncated, true
-				if len(r.files) <= flowReviewFiles {
-					for _, f := range r.files {
-						r.open["flow-diff:"+it.ID+"\x00"+f.Path] = true
-					}
-				}
 			case app.OrgReviewMerge:
 				r.confirm = false
 				r.done = fmt.Sprintf(tx("已合并 PR #%d，连廊会把这个 Issue 记为完成。"), out.Number)
