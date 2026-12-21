@@ -62,10 +62,11 @@ type palette struct {
 	// inkAccent is an institution color that is ink (松烟): black on paper,
 	// near white in the dark. What the accent would light (a link, the
 	// agent at work in the browser, a glow under a button) takes 石青 then.
-	inkAccent bool
-	md        *markdown.Options // ordinary Markdown
-	voice     *Shell            // the window composers take dictation for; nil outside one
-	reply     *markdown.Options // conversation figures without a workspace file loader
+	inkAccent   bool
+	chartColors []ui.Color        // series colors for Smart UI charts
+	md          *markdown.Options // ordinary Markdown
+	voice       *Shell            // the window composers take dictation for; nil outside one
+	reply       *markdown.Options // conversation figures without a workspace file loader
 
 	mono    string // the code font
 	vibrant bool   // the side columns show the window's material
@@ -344,6 +345,21 @@ var looks sync.Map // look key → *look
 
 // lookFor builds (once) the theme and palette of an appearance in light
 // or dark.
+func chartPalette(primary ui.Color, dark bool) []ui.Color {
+	hexes := []string{"#0F6E73", "#5A3F8E", "#9E2F4D", "#9A5B00", "#1E7A52"}
+	out := make([]ui.Color, 0, 1+len(hexes))
+	out = append(out, primary)
+	for _, h := range hexes {
+		d := derive(h)
+		if dark {
+			out = append(out, d.dark)
+		} else {
+			out = append(out, d.light)
+		}
+	}
+	return out
+}
+
 func lookFor(ap app.Appearance, dark bool) *look {
 	return lookForThemes(ap, nil, dark)
 }

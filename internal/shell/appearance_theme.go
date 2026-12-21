@@ -191,6 +191,7 @@ func buildAppearanceLook(ap app.Appearance, dark bool, appDef, editorDef corethe
 		FontSize: p.chatSize, Font: chatFamily(&p), LineHeight: p.chatLead,
 		Link: p.link, CodeBlockBorder: p.edge, CodeFont: p.mono, CodeColors: p.editor.theme,
 	}
+	p.chartColors = chartPalette(p.running, dark)
 	p.md = &markdown.Options{Theme: mt}
 	return t, p
 }
