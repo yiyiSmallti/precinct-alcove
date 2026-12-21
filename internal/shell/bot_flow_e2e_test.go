@@ -549,7 +549,10 @@ func TestBotFlowEndToEnd(t *testing.T) {
 				return false
 			}
 		}
-		return onScreen("2 个文件") && onScreen("receiptStatusFilter") && !onScreen(`id="export"`) && !onScreen("src/main/java/com/guoxinqitong/workrecord/"+controller)
+		// A row names its file and its change's letter; the lines it
+		// gained are in the chosen file's head, so list.jsp's +1 is not up.
+		return onScreen("2 个文件") && onScreen("receiptStatusFilter") && !onScreen(`id="export"`) && !onScreen("src/main/java/com/guoxinqitong/workrecord/"+controller) &&
+			!hasExact(tt, "+1")
 	})
 	if err == nil {
 		// Two columns: the chosen file's head stands right of the tree and
@@ -574,7 +577,7 @@ func TestBotFlowEndToEnd(t *testing.T) {
 	}
 	if err == nil {
 		err = wait("点另一个文件看它的差异", 10*time.Second, func() bool {
-			return onScreen(`id="export"`) && !onScreen("receiptStatusFilter") && chat.flowReviews[cardID].sel == "src/main/webapp/workrecord/"+jsp
+			return onScreen(`id="export"`) && !onScreen("receiptStatusFilter") && chat.flowReviews[cardID].sel == "src/main/webapp/workrecord/"+jsp && countExact("+1") == 1
 		})
 	}
 	shot("03e3-flow-diff-tree-file")
@@ -590,7 +593,7 @@ func TestBotFlowEndToEnd(t *testing.T) {
 	if err == nil {
 		err = wait("再展开文件夹", 10*time.Second, func() bool { return hasExact(tt, controller) })
 	}
-	fatal("右栏分两列：左边 PR 的文件树（只有一个子文件夹的连成一行，如 src/main），右边所选文件的差异，对话被挤窄时卡片步骤只留当前一步的名字；先显示第一个文件，点哪个文件看哪个，文件夹能收起展开", err, "")
+	fatal("右栏分两列：左边 PR 的文件树（只有一个子文件夹的连成一行，如 src/main；行里只有文件名和改动字母，行数在右边文件头），右边所选文件的差异，对话被挤窄时卡片步骤只留当前一步的名字；先显示第一个文件，点哪个文件看哪个，文件夹能收起展开", err, "")
 
 	err = tt.Click("收起改动")
 	if err == nil {
