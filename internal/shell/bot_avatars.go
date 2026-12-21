@@ -91,15 +91,14 @@ func (s *Shell) botAvatar(ct app.Contact) *ui.Bitmap {
 	return stoneBitmap(botFaceOf(ct))
 }
 
-// botPicture draws a contact's picture size across, cropped round: the one
-// its owner uploaded, as it is, else its stone, alive (stoneFace).
+// botPicture draws the uploaded image first, then the selected Plush or Flat face.
 func (s *Shell) botPicture(c *ui.Context, ct app.Contact, size float32) {
 	if b := s.bots.faces[ct.Home+"/"+ct.ID]; b != nil {
 		avatar(c, b, size)
 		return
 	}
-	if character, ok := plushCharacterOf(ct.Avatar); ok {
-		s.plushFace(c, ct, character, s.botMood(ct), size)
+	if ct.Avatar == app.PlushNexoAvatar {
+		s.plushFace(c, ct, s.botMood(ct), size)
 		return
 	}
 	s.bloubFace(c, ct, botFaceOf(ct), s.botMood(ct), size)
@@ -126,9 +125,7 @@ func uploadedFaces(list []app.Contact) map[string]*ui.Bitmap {
 	return out
 }
 
-// avatarMenu is the menu of a bot's picture: its stone's shape and
-// colour, an image of the owner's, or the default again. Only a bot whose
-// home is here, and not the organisation's, takes one.
+// avatarMenu offers built-in faces, uploads and reset for local, non-organisation bots.
 func (s *Shell) avatarMenu(c *ui.Context, pal *palette, ct app.Contact) {
 	// design-value: 圆形头像: 半径是边长的一半
 	b := ui.Row(c).Key("face").Cursor(ui.CursorPointer).Focusable().Label(tx("换头像")).Tooltip(tx("换头像")).Radius(headFace / 2)
@@ -139,19 +136,19 @@ func (s *Shell) avatarMenu(c *ui.Context, pal *palette, ct app.Contact) {
 	b.PopoverMenuButton(func(m *ui.Menu) {
 		cur := botFaceOf(ct)
 		stone := ct.AvatarFile == ""
-		plush, plushOn := plushCharacterOf(ct.Avatar)
+		plushOn := ct.Avatar == app.PlushNexoAvatar
 		if stone {
 			m.Submenu(tx("Style"), func(m *ui.Menu) {
 				if m.Item(tx("Flat")).Radio(!plushOn).Chosen() && plushOn {
 					s.setAvatar(ct, stoneface.Face{Shape: cur.Shape, Colour: cur.Colour}.String(), "")
 				}
 				if m.Item(tx("Plush")).Radio(plushOn).Chosen() && !plushOn {
-					s.setAvatar(ct, bloubPlushPrefix+"nexo", "")
+					s.setAvatar(ct, app.PlushNexoAvatar, "")
 				}
 			})
 			m.Submenu(tx("Plush character"), func(m *ui.Menu) {
-				if m.Item(tx("Nexo")).Radio(plush == "nexo").Chosen() {
-					s.setAvatar(ct, bloubPlushPrefix+"nexo", "")
+				if m.Item(tx("Nexo")).Radio(plushOn).Chosen() {
+					s.setAvatar(ct, app.PlushNexoAvatar, "")
 				}
 			})
 		}
