@@ -413,7 +413,16 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 						if picks {
 							s.botModelChip(c, pal, ct, ch, fit)
 						}
-					}, disabled)
+					}, disabled, func() []string {
+						// The bot conversation's own words, for the box's prediction.
+						var out []string
+						for _, m := range conv.Messages {
+							if m.From == "me" && strings.TrimSpace(m.Text) != "" {
+								out = append(out, m.Text)
+							}
+						}
+						return out
+					})
 				})
 			})
 		})

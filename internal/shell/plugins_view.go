@@ -1253,7 +1253,16 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 			}
 			messageBox(c, pal, &ch.input, "plugin:"+name, "给"+s.pluginTitle(name)+"发消息…", 1, false, func(text string) {
 				s.sendInbox(name, ch, text)
-			}, nil, lead, nil)
+			}, nil, lead, nil, func() []string {
+				// The plugin conversation's own words, for the box's prediction.
+				var out []string
+				for _, e := range ch.entries {
+					if e.out != nil && strings.TrimSpace(e.out.text) != "" {
+						out = append(out, e.out.text)
+					}
+				}
+				return out
+			})
 		})
 	})
 }

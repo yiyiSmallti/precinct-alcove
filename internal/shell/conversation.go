@@ -582,6 +582,7 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 		input: input, draft: draft, placeholder: placeholder, lines: lines,
 		busy: busy || unavailable, disabled: disabled,
 		send: attach(send), immediate: attach(immediate), stop: stop,
+		history: func() []string { return userWords(tk) },
 		lead: func(fit composerFit) {
 			// How the message goes: what it carries, who runs it, what that
 			// one may do without asking. A task handed to a bot runs as the
@@ -607,15 +608,15 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 // messageBox is the rounded input with its send (and stop) button, shared by
 // plugin conversations and terminals; lead and trail, if any, stand left and
 // right of its foot.
-func messageBox(c *ui.Context, pal *palette, input *string, draft, placeholder string, lines int, busy bool, send func(string), stop func(), lead, trail func(composerFit)) {
-	messageBoxState(c, pal, input, draft, placeholder, lines, busy, send, stop, lead, trail, false)
+func messageBox(c *ui.Context, pal *palette, input *string, draft, placeholder string, lines int, busy bool, send func(string), stop func(), lead, trail func(composerFit), history func() []string) {
+	messageBoxState(c, pal, input, draft, placeholder, lines, busy, send, stop, lead, trail, false, history)
 }
 
-func messageBoxState(c *ui.Context, pal *palette, input *string, draft, placeholder string, lines int, busy bool, send func(string), stop func(), lead, trail func(composerFit), disabled bool) {
+func messageBoxState(c *ui.Context, pal *palette, input *string, draft, placeholder string, lines int, busy bool, send func(string), stop func(), lead, trail func(composerFit), disabled bool, history func() []string) {
 	composerCard(c, pal, composerSpec{
 		input: input, draft: draft, placeholder: placeholder, lines: lines,
 		busy: busy, disabled: disabled, send: send, stop: stop,
-		lead: lead, trail: trail,
+		lead: lead, trail: trail, history: history,
 	})
 }
 

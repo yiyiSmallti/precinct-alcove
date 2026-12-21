@@ -89,6 +89,7 @@ type composerSpec struct {
 	stop        func()
 	lead        func(fit composerFit) // ＋, who runs it, what it may do
 	trail       func(fit composerFit) // the model, the context
+	history     func() []string       // the page's own past words, for the prediction's line; nil: none
 }
 
 // composerEditor says which editor a box gets: the draft it edits and how
@@ -166,6 +167,11 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 	cardW := composerCardW(c, box)
 	fit := composerFitAt(cardW)
 	box.Children(func() {
+		// The prediction's line above the words, when the page has words of
+		// its own to go on with.
+		if sp.history != nil {
+			predictRow(c, pal, sp.input, sp.history)
+		}
 		// A text area reports no Submitted: Enter sends through OnTextKey,
 		// Shift+Enter (any modifier) breaks the line, and an input method's
 		// own Enter never reaches it.
@@ -188,6 +194,9 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 			}
 			area.OnTextKey(func(k ui.TextKey) bool {
 				if slashKey(sp.input, k) {
+					return true
+				}
+				if predictKey(sp.input, k, sp.history) {
 					return true
 				}
 				if k.Key != ui.KeyEnter {
