@@ -524,6 +524,73 @@ func TestBotFlowEndToEnd(t *testing.T) {
 	s.mu.Unlock()
 	fatal("阿桂的设定里「手上的任务」把这件活写成「"+wordInReview+"」，不是「"+wordWaits+"」", err, "")
 
+	// 6b. Changes asked in review (2026-12-21): the card works again with
+	// its pull request open, so its steps keep 开 PR ticked and say 返工中,
+	// never back at 编码 as if no pull request were opened.
+	reviewing := false
+	_, err = a.Sidecars.Services.Bots.UpdateCard(ctx, dailySource, sidecar.CardUpdate{ID: cardID, State: board.Running, Review: &reviewing})
+	if err == nil {
+		reload()
+		err = wait("返工中的卡片", 30*time.Second, func() bool { return countExact(title) == 1 && hasExact(tt, wordRework) })
+	}
+	if err == nil {
+		s.mu.Lock()
+		conv, _ := a.Chats.Get(home, "agui")
+		flows, _ := s.botFlows(ct, conv.Messages)
+		if len(flows) != 1 {
+			err = fmt.Errorf("对话连出 %d 件活", len(flows))
+		} else if stage = stageOf(&flows[0]); stage.at != 3 || stage.word != wordRework {
+			err = fmt.Errorf("卡片停在第 %d 步「%s」，不是组织评审 · %s", stage.at, stage.word, wordRework)
+		}
+		s.mu.Unlock()
+	}
+	shot("03f-flow-rework")
+	fatal("评审要求修改后卡片重新干活：PR 已开，进度停在「组织评审」、写「"+wordRework+"」，不退回「编码」", err, "")
+
+	// A question in that round is mirrored on the organisation's ticket,
+	// whose detail is still the plan: 查看请求 shows the question and where
+	// to answer it, and an answer typed there goes back to the conversation.
+	ask := "主理停下了：没看到别的修改意见，把意见原文贴过来，我马上继续处理。"
+	_, err = a.Sidecars.Services.Bots.UpdateCard(ctx, dailySource, sidecar.CardUpdate{ID: cardID, State: board.Waiting, Question: &ask, Review: &reviewing})
+	ticket := app.PanelTask{Plugin: dailySource, PanelTask: sidecar.PanelTask{ID: "tkt-export", Title: title, State: "waiting", Origin: "daily",
+		Executor: "bot:agui", Detail: "**执行方案**\n\n只在工单详情里的方案原文。",
+		Actions:  []sidecar.PanelAction{{ID: "cancel", Label: "取消", Style: "danger"}},
+		Attempts: []sidecar.PanelAttempt{{ID: "run-1", Attempt: 1, State: "running", Executor: "bot:agui", Summary: ask}}}}
+	s.mu.Lock()
+	s.panelTasks = func() []app.PanelTask { return []app.PanelTask{ticket} }
+	s.mu.Unlock()
+	if err == nil {
+		reload()
+		err = wait("查看请求", 30*time.Second, func() bool { return hasExact(tt, "查看请求") })
+	}
+	if err == nil {
+		err = tt.Click("查看请求")
+	}
+	hint := "在下面的输入框回复阿桂，它接着做"
+	if err == nil {
+		err = wait("请求页写出要定的事", 10*time.Second, func() bool {
+			return hasExact(tt, "返回对话") && onScreen(ask) && onScreen(hint)
+		})
+	}
+	if err == nil && onScreen("只在工单详情里的方案原文") {
+		err = fmt.Errorf("请求页还在写方案原文：%v", tt.Texts())
+	}
+	shot("03g-flow-request")
+	if err == nil {
+		err = tt.Click("消息")
+	}
+	if err == nil {
+		tt.Type("没有别的意见，就是评审里那一条。")
+		tt.Key(0, ui.KeyEnter)
+		err = wait("回到对话", 10*time.Second, func() bool {
+			return s.botChatState(botPage(home, "agui")).review == nil && !hasExact(tt, "返回对话")
+		})
+	}
+	s.mu.Lock()
+	s.panelTasks = nil
+	s.mu.Unlock()
+	fatal("返工里主理停下问人：「查看请求」页写的是要定的事（不是方案原文）和「"+hint+"」，在下面输入框回复后回到对话", err, "")
+
 	// 7. The organisation's review passes.
 	_, err = a.Sidecars.Services.Bots.UpdateCard(ctx, dailySource, sidecar.CardUpdate{ID: cardID, State: board.Done})
 	if err == nil {

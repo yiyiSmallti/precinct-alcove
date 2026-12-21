@@ -325,6 +325,11 @@ func (s *Shell) botReview(c *ui.Context, pal *palette, ch *botChat, w botWorkVie
 					default:
 						if r.panel != nil {
 							s.waitingPanelRow(c, pal, r.panel, true)
+							// The bot takes the answer as words to it: the
+							// message box under this is its conversation's.
+							if r.panel.State == "waiting" {
+								ui.Text(c, fmt.Sprintf(tx("在下面的输入框回复%s，它接着做"), s.requestWho(r))).FontSize(12).TextColor(pal.subtle).Padding(0, 12)
+							}
 						}
 					}
 				})

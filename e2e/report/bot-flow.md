@@ -1,6 +1,6 @@
 # Bot 对话里的进度卡片、交付提醒和侧栏排序
 
-darwin/arm64 · 2026-12-21T03:36:35Z
+darwin/arm64 · 2026-12-21T07:28:41Z
 
 复现：`ALCOVE_E2E_NODE=… ALCOVE_E2E_INDEX_BIN=… ALCOVE_RUNTIME_MODULES=… go test -tags e2e ./internal/shell -run '^TestBotFlowEndToEnd$' -count=1 -v`（三个路径写绝对路径）。真实 Index 运行时；模型是假模型；方案和开工通知走宿主的 bots.post，卡片的手和执行者走 App.SandboxOpen / App.CardTaskStart，开 PR 和评审通过走宿主的 cards.update。
 
@@ -18,4 +18,6 @@ darwin/arm64 · 2026-12-21T03:36:35Z
 | 点「要求修改」在卡片上展开写修改意见的框，写好点「发回修改」交给连廊插件（这里没装，卡片上说原因、写的话留着），「取消」收起 | PASS |  |
 | 点「看改动」在卡片上读 PR 的差异；没装连廊插件时卡片上直接说原因；整个评审没有打开任何网页 | PASS | https://gitea.example/rc001/gxqt-fdyworkbench/pulls/13 |
 | 阿桂的设定里「手上的任务」把这件活写成「等你评审」，不是「等你确认」 | PASS |  |
+| 评审要求修改后卡片重新干活：PR 已开，进度停在「组织评审」、写「返工中」，不退回「编码」 | PASS |  |
+| 返工里主理停下问人：「查看请求」页写的是要定的事（不是方案原文）和「在下面的输入框回复阿桂，它接着做」，在下面输入框回复后回到对话 | PASS |  |
 | 组织评审通过：卡片五步全勾上、写「已完成」，阿桂说一句完成了 | PASS |  |
