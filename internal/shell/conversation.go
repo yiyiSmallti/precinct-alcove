@@ -2656,7 +2656,7 @@ func (s *Shell) replyMarkdown(pal *palette, v *wsView, tk *taskView) *markdown.O
 }
 
 // liveRow is a turn at work between its steps as one line, in the place
-// the next will stand: a spinner while it works, and the 等你 diamond when
+// the next will stand: the thinking orb while it works, and the 等你 diamond when
 // what it is doing is waiting on the user, which is not work. Before
 // anything comes back, the reply's head row (replyHead) says it instead.
 func (s *Shell) liveRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
@@ -2667,8 +2667,8 @@ func (s *Shell) liveRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	ui.Column(c).Key("live").Children(func() { s.liveLine(c, pal, v, tk) })
 }
 
-// liveLine is what a turn at work is doing now in one line; its mark stands
-// where the steps' do. How long the turn has run is said once: a task's
+// liveLine is what a turn at work is doing now in one line; its mark, the
+// thinking orb (orb.go), stands where the steps' do. How long the turn has run is said once: a task's
 // header chip counts it (taskState), so the line under it does not; a bot's
 // turn, with no such header, counts it here once it is more than a moment.
 func (s *Shell) liveLine(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
@@ -2680,7 +2680,7 @@ func (s *Shell) liveLine(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		if asking {
 			stateMark(c, pal, markWait)
 		} else {
-			stepGutter(c, pal, gutterRun)
+			thinkingOrb(c, pal, liveOrb(tk))
 		}
 		ui.Text(c, nowLine(v, tk, moodWorking)).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		if !asking && tk.botTurn && !tk.turnAt.IsZero() {
