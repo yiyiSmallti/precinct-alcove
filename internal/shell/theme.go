@@ -143,7 +143,7 @@ type institution struct{ name, hex string }
 
 // institutions are the presets; the first is the default, stored as "".
 var institutions = []institution{
-	{"石青", defaultInstitution}, {"铜青", "#0F6E73"}, {"黛紫", "#5A3F8E"}, {"胭脂", "#9E2F4D"}, {"松烟", "#172027"},
+	{"石青", defaultInstitution}, {"铜青", "#0F6E73"}, {"雾青", "#2B7A78"}, {"黛紫", "#5A3F8E"}, {"胭脂", "#9E2F4D"}, {"松烟", "#172027"},
 }
 
 // institutionHex is the institution color an appearance shows: its own

@@ -85,10 +85,10 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 		s.project.leave()
 	}
 	row.Padding(gutter).Gap(gutter).AlignItems(ui.Stretch).Children(func() {
-		rail := ui.Column(c).Width(railW).Shrink(0)
+		rail := ui.Column(c).Width(railW).Shrink(0).Background(pal.sidebar)
 		rail.Children(func() { s.rail(c, pal, rail.LayoutBounds().H) })
 		if s.sidebarShown(c) {
-			ui.Column(c).Width(s.sidebarWidth()).Shrink(0).Children(func() { s.sidebar(c, pal) })
+			ui.Column(c).Width(s.sidebarWidth()).Shrink(0).Background(pal.sidebar).Children(func() { s.sidebar(c, pal) })
 		}
 		if g := s.gitReview; g != nil && !s.isRemote() {
 			s.onSheet(c, pal, func() { s.gitOverlay(c, pal, g) })
