@@ -22,7 +22,10 @@ package shell
 // window computes it, and from the screen; the reminder is read from the
 // conversation file and the app's alerts, and a repeated report must not
 // say it twice; the sidebar's order is read before 阿桂 had work (name
-// order, 老周 first) so 阿桂 coming first after is the work's doing.
+// order, 老周 first) so 阿桂 coming first after is the work's doing; the
+// light round a working card is read from the frame's pixels on the
+// card's edge, must move between frames, and must be gone once the card
+// waits on review.
 //
 // Needs ALCOVE_E2E_NODE, ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES
 // (absolute paths). Writes e2e/report/bot-flow.md; with ALCOVE_SCREENS
@@ -32,6 +35,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -360,6 +365,53 @@ func TestBotFlowEndToEnd(t *testing.T) {
 	shot("01-flow-running")
 	fatal("对话里这件活只剩一张进度卡片，停在「编码」、写着编码 1 次 · 审查 1 次；方案卡片、设备那句和两条开工通知不再各占一行；阿桂说的别的话照旧", err, "")
 
+	// While the work goes on, a light runs round the card's edge
+	// (2026-12-21), read from the frame, not from the code that draws it:
+	// lit points on the edge, elsewhere a second later; with less motion
+	// asked for, the whole edge lit and still.
+	s.mu.Lock()
+	ap, _ := s.extensionAppearance()
+	s.mu.Unlock()
+	lit := lookFor(ap, false).pal.running
+	var edge image.Rectangle
+	litNow := func() []image.Point {
+		tt.Frame()
+		r, ok := tt.Find(title)
+		if !ok {
+			return nil
+		}
+		var pts []image.Point
+		pts, edge = edgeLight(tt.Image(), r, lit)
+		return pts
+	}
+	a1 := litNow()
+	tt.Advance(time.Second)
+	a2 := litNow()
+	var b1, b2 []image.Point
+	switch {
+	case len(a1) < 20 || len(a2) < 20:
+		err = fmt.Errorf("卡片边上亮的点只有 %d、%d 个", len(a1), len(a2))
+	case pointDist(centroid(a1), centroid(a2)) < 8:
+		err = fmt.Errorf("隔一秒光还在原处：%v → %v", centroid(a1), centroid(a2))
+	}
+	shot("01b-flow-beam")
+	if err == nil {
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+		b1 = litNow()
+		tt.Advance(time.Second)
+		b2 = litNow()
+		shot("01c-flow-beam-still")
+		tt.SetPreferences(ui.Preferences{})
+		tt.SetDark(true)
+		shot("01d-flow-beam-dark")
+		tt.SetDark(false)
+		if len(b1) <= len(a1) || !slices.Equal(b1, b2) {
+			err = fmt.Errorf("少动画时边上亮 %d、%d 个点（动着时 %d 个），应当整圈亮着、不动", len(b1), len(b2), len(a1))
+		}
+	}
+	fatal("干活中的卡片边上有一道光绕着走，一秒后换了位置；系统要少动画时整圈静静亮着", err,
+		fmt.Sprintf("亮点 %d → %d，中心 %v → %v；少动画 %d / %d", len(a1), len(a2), centroid(a1), centroid(a2), len(b1), len(b2)))
+
 	// 5. The plan opens in the pane beside the conversation (2026-12-21),
 	// not on the card, and closes from the card or the pane's head; its
 	// task opens.
@@ -468,8 +520,13 @@ func TestBotFlowEndToEnd(t *testing.T) {
 		}
 		s.mu.Unlock()
 	}
+	if err == nil {
+		if pts := litNow(); len(pts) > 2 {
+			err = fmt.Errorf("等评审的卡片边上还亮着 %d 个点（%v…，边 %v）：光只在干活时有", len(pts), pts[:8], edge)
+		}
+	}
 	shot("03-flow-review")
-	fatal("进度卡片挪到最新一行：走到「组织评审」、写「"+wordInReview+"」，评审就在卡片上：「合并」「要求修改」「看改动」（不再有跳到网页的「去评审」「查看 PR」），带阿桂那句做好了", err, "")
+	fatal("进度卡片挪到最新一行：走到「组织评审」、写「"+wordInReview+"」，评审就在卡片上：「合并」「要求修改」「看改动」（不再有跳到网页的「去评审」「查看 PR」），带阿桂那句做好了；轮到评审，边上的光熄了", err, "")
 
 	// The review is done on the card (2026-12-21), never in a browser: 合并
 	// asks once more, 要求修改 opens a box for what to change, and 看改动
@@ -716,6 +773,84 @@ func TestBotFlowEndToEnd(t *testing.T) {
 	}
 	shot("04-flow-done")
 	fatal("组织评审通过：卡片五步全勾上、写「已完成」，阿桂说一句完成了", err, "")
+}
+
+// edgeLight is where the card around the text at r is lit in col on its
+// edge in a frame: points of a band 4 DIPs either side of its border, the
+// border found from beside the text out to the first pixel unlike the
+// card's ground; a point is lit when nearer col than that ground and well
+// off it.
+func edgeLight(img *image.RGBA, r ui.Rect, col ui.Color) ([]image.Point, image.Rectangle) {
+	s := float32(img.Bounds().Dx()) / 1280
+	px := func(v float32) int { return int(v * s) }
+	dist := func(a, b color.RGBA) int {
+		d := func(x, y uint8) int { return max(int(x), int(y)) - min(int(x), int(y)) }
+		return d(a.R, b.R) + d(a.G, b.G) + d(a.B, b.B)
+	}
+	x0, ym := px(r.X-4), px(r.Y+r.H/2)
+	ground := img.RGBAAt(x0, ym)
+	same := func(x, y int) bool {
+		return image.Pt(x, y).In(img.Bounds()) && dist(img.RGBAAt(x, y), ground) < 12
+	}
+	left, top := x0, px(r.Y-2)
+	for same(left-1, ym) {
+		left--
+	}
+	for same(x0, top-1) {
+		top--
+	}
+	// Right along the foot's padding: a toast over the card's top right
+	// casts its shadow into the head's.
+	right, bottom := x0, ym
+	for same(x0, bottom+1) {
+		bottom++
+	}
+	for same(right+1, bottom-px(4)) {
+		right++
+	}
+	left, top, right, bottom = left-1, top-1, right+1, bottom+1
+	c := color.RGBA{col.R, col.G, col.B, 255}
+	seen := map[image.Point]bool{}
+	var pts []image.Point
+	add := func(x, y int) {
+		pt := image.Pt(x, y)
+		if !pt.In(img.Bounds()) || seen[pt] {
+			return
+		}
+		seen[pt] = true
+		if p := img.RGBAAt(x, y); dist(p, c) < dist(p, ground) && dist(p, ground) > 48 {
+			pts = append(pts, pt)
+		}
+	}
+	b := px(4)
+	for x := left - b; x <= right+b; x++ {
+		for d := -b; d <= b; d++ {
+			add(x, top+d)
+			add(x, bottom+d)
+		}
+	}
+	for y := top - b; y <= bottom+b; y++ {
+		for d := -b; d <= b; d++ {
+			add(left+d, y)
+			add(right+d, y)
+		}
+	}
+	return pts, image.Rect(left, top, right, bottom)
+}
+
+// centroid is the middle of pts.
+func centroid(pts []image.Point) image.Point {
+	var sum image.Point
+	for _, p := range pts {
+		sum = sum.Add(p)
+	}
+	return sum.Div(max(len(pts), 1))
+}
+
+// pointDist is how far apart a and b are, across and down together.
+func pointDist(a, b image.Point) int {
+	d := a.Sub(b)
+	return max(d.X, -d.X) + max(d.Y, -d.Y)
 }
 
 // flowSampleDiff stands for a pull request's diff as the 连廊 plugin hands
