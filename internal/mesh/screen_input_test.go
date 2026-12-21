@@ -32,7 +32,7 @@ func TestPhoneScreenInput(t *testing.T) {
 {"jsonrpc":"2.0","id":3,"method":"remote.screen.input","params":{"kind":"keyDown"}}
 {"jsonrpc":"2.0","id":4,"method":"remote.screen.input","params":{"kind":"keyUp"}}
 `
-	for _, transport := range []string{TransportAlcoveRelay, TransportRelay, TransportDirect, TransportPunched} {
+	for _, transport := range []string{TransportAlcoveRelay, TransportRelay, TransportDirect, TransportPunched, TransportScreenRelay} {
 		t.Run(transport, func(t *testing.T) {
 			got := make(screenInputRecorder, 6)
 			m := &Manager{allowControl: true, Handler: got}

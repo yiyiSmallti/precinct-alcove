@@ -20,6 +20,7 @@ type ScreenPermissions struct {
 
 // ScreenListResponse is returned by MethodScreenList.
 type ScreenListResponse struct {
+	ScreenRelay *ScreenRelayOffer `json:"screenRelay,omitempty"`
 	Supported   bool              `json:"supported"`
 	Displays    []ScreenDisplay   `json:"displays"`
 	Permissions ScreenPermissions `json:"permissions"`
@@ -97,6 +98,7 @@ type ScreenStatePush struct {
 // second, slower connection open during a switch from relay to direct.
 type ScreenRoute struct {
 	LimitedRelay bool
+	FastRelay    bool
 	Busy         func() bool
 	Send         func(string, any)
 }
@@ -106,7 +108,7 @@ func (m *Manager) ScreenRoute(deviceID string, connID uint64) ScreenRoute {
 	defer m.mu.Unlock()
 	for _, s := range m.inbound[deviceID] {
 		if s.rpc.ID() == connID {
-			return ScreenRoute{LimitedRelay: s.transport == TransportAlcoveRelay, Busy: s.screenBusy, Send: s.enqueue}
+			return ScreenRoute{FastRelay: s.transport == TransportScreenRelay, LimitedRelay: s.transport == TransportAlcoveRelay, Busy: s.screenBusy, Send: s.enqueue}
 		}
 	}
 	return ScreenRoute{}
@@ -115,6 +117,9 @@ func (m *Manager) ScreenRoute(deviceID string, connID uint64) ScreenRoute {
 func (s *inboundSession) screenBusy() bool {
 	// Check before serialization and encryption. Bytes already committed to
 	// the ordered stream cannot safely be discarded.
+	if s.transport == TransportScreenRelay {
+		return len(s.notifyCh) >= 6
+	}
 	if s.transport != TransportAlcoveRelay {
 		return cap(s.notifyCh) > 0 && len(s.notifyCh)*2 >= cap(s.notifyCh)
 	}
