@@ -115,7 +115,10 @@ jobs:
       # forbids unprivileged user namespaces unless relaxed.
       - name: Install bubblewrap for the bot sandbox
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
+          # A source of the runner's that fails (packages.microsoft.com once
+          # answered 403) fails apt-get update though Ubuntu's lists came in.
+          sudo apt-get update -qq || echo "::warning::apt-get update failed; installing from the lists it got"
+          sudo apt-get install -y -qq bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           go test ./internal/runtime -run '^TestBotMemoryConfinesExecutor$' -count=1
       - name: Index e2e

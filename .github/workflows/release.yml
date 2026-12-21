@@ -223,9 +223,14 @@ jobs:
           path: ${{ runner.temp }}/signed-plugins
           key: signed-plugins-${{ matrix.target }}-none
           restore-keys: signed-plugins-${{ matrix.target }}-
+      # The runner's own sources (packages.microsoft.com) answered 403 once,
+      # which fails apt-get update though Ubuntu's lists came in; the install
+      # still fails when nsis is really missing.
       - name: Install NSIS
         if: matrix.target == 'windows-amd64'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq nsis >/dev/null
+        run: |
+          sudo apt-get update -qq || echo "::warning::apt-get update failed; installing from the lists it got"
+          sudo apt-get install -y -qq nsis >/dev/null
       - name: Build Linux host
         if: startsWith(matrix.target, 'linux-')
         timeout-minutes: 40
