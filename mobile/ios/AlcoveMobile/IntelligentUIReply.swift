@@ -1,30 +1,28 @@
 import SwiftUI
 import WebKit
 
-/// These exact resources also ship in the Go binary. The model's response
-/// is always a structured argument to the page, never part of its source.
-enum OpenUIAssets {
-    private static func resource(_ name: String) -> Data? {
-        guard let url = Bundle.main.url(forResource: name, withExtension: nil, subdirectory: "OpenUI") else { return nil }
-        return try? Data(contentsOf: url)
+/// The same page and compiler ship in every client. A reply's block is
+/// always a structured argument to the page, never part of its source.
+enum IntelligentUIAssets {
+    private static func resource(_ name: String) -> String? {
+        guard let url = Bundle.main.url(forResource: name, withExtension: nil, subdirectory: "IntelligentUI") else { return nil }
+        return try? String(contentsOf: url, encoding: .utf8)
     }
 
-    static let prompt = resource("prompt.txt").map {
-        String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-    }
     static let document: String? = {
-        guard let html = resource("index.html"), let runtime = resource("runtime.gz") else { return nil }
-        return String(decoding: html, as: UTF8.self)
-            .replacingOccurrences(of: "__RUNTIME_GZIP__", with: runtime.base64EncodedString())
+        guard let html = resource("index.html"), let core = resource("core.js") else { return nil }
+        return html.replacingOccurrences(of: "__CORE__", with: core)
     }()
 }
 
-struct OpenUIReply: View {
+/// An Intelligent UI block of a reply: drawn as part of it, with its source
+/// one tap away.
+struct IntelligentUIReply: View {
     let code: String
     let streaming: Bool
     @Environment(\.visualDraft) private var draft
     @Environment(\.colorScheme) private var scheme
-    @State private var height: CGFloat = 180
+    @State private var height: CGFloat = 56
     @State private var snapshot: String?
     @State private var link: URL?
     @State private var source = false
@@ -33,18 +31,7 @@ struct OpenUIReply: View {
     @State private var revision = 0
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Label("OpenUI", systemImage: "rectangle.3.group").font(.subheadline.weight(.semibold))
-                Spacer()
-                if streaming { Text("生成中").font(.caption).foregroundStyle(Pc.ink2) }
-                if failed {
-                    Button("重试") { failed = false; source = false }
-                } else {
-                    Button(source ? "查看界面" : "查看源码") { source.toggle() }
-                }
-            }
-            .buttonStyle(.plain).font(.footnote).foregroundStyle(Pc.ink).padding(12)
+        VStack(alignment: .leading, spacing: 4) {
             if let link {
                 VStack(alignment: .leading) {
                     Text(link.absoluteString).font(.caption).textSelection(.enabled)
@@ -55,24 +42,30 @@ struct OpenUIReply: View {
                     }
                 }.padding(12)
             }
-            if source || failed || OpenUIAssets.document == nil {
-                CodeBlock(lang: "openui", text: code)
+            if source || failed || IntelligentUIAssets.document == nil {
+                CodeBlock(lang: "ui", text: code)
             } else if visible {
-                OpenUIPage(code: code, streaming: streaming, dark: scheme == .dark, draft: draft,
+                IntelligentUIPage(code: code, streaming: streaming, dark: scheme == .dark, draft: draft,
                            height: $height, snapshot: $snapshot, link: $link, failed: $failed)
                     .id(revision)
                     .frame(height: height)
             } else {
                 Color.clear.frame(height: height)
             }
+            if !streaming {
+                Button(failed ? "重试" : source ? "查看界面" : "查看源码") {
+                    if failed { failed = false; source = false } else { source.toggle() }
+                }
+                .buttonStyle(.plain).font(.footnote).foregroundStyle(Pc.ink3)
+                .padding(.vertical, 8).contentShape(Rectangle())
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            }
         }
-        .background(Pc.paper, in: RoundedRectangle(cornerRadius: Pc.rCard))
-        .clipShape(RoundedRectangle(cornerRadius: Pc.rCard))
-        .overlay(RoundedRectangle(cornerRadius: Pc.rCard).strokeBorder(Pc.line))
         .onAppear { visible = true }
         .onDisappear { visible = false }
         .onChange(of: code) { old, new in
-            if !new.hasPrefix(old.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            // The closing fence arrives a character at a time, first as text.
+            if !new.hasPrefix(old.trimmingCharacters(in: CharacterSet(charactersIn: "`~ \n"))) {
                 snapshot = nil
                 link = nil
                 revision += 1
@@ -81,7 +74,7 @@ struct OpenUIReply: View {
     }
 }
 
-private struct OpenUIPage: UIViewRepresentable {
+private struct IntelligentUIPage: UIViewRepresentable {
     let code: String
     let streaming: Bool
     let dark: Bool
@@ -96,13 +89,14 @@ private struct OpenUIPage: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
-        config.userContentController.add(context.coordinator, name: "openui")
+        config.userContentController.add(context.coordinator, name: "alcove")
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
         view.isOpaque = false
+        view.backgroundColor = .clear
         view.scrollView.isScrollEnabled = false
         view.scrollView.contentInsetAdjustmentBehavior = .never
-        view.loadHTMLString(OpenUIAssets.document ?? "", baseURL: nil)
+        view.loadHTMLString(IntelligentUIAssets.document ?? "", baseURL: nil)
         context.coordinator.startTimeout()
         return view
     }
@@ -114,13 +108,13 @@ private struct OpenUIPage: UIViewRepresentable {
 
     static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
         coordinator.active = false
-        view.configuration.userContentController.removeScriptMessageHandler(forName: "openui")
+        view.configuration.userContentController.removeScriptMessageHandler(forName: "alcove")
         view.navigationDelegate = nil
         view.stopLoading()
     }
 
     @MainActor final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
-        var parent: OpenUIPage
+        var parent: IntelligentUIPage
         var active = true
         private var ready = false
         private var sending = false
@@ -131,7 +125,7 @@ private struct OpenUIPage: UIViewRepresentable {
             let streaming, dark, writable: Bool
         }
 
-        init(_ parent: OpenUIPage) { self.parent = parent }
+        init(_ parent: IntelligentUIPage) { self.parent = parent }
 
         func startTimeout() {
             DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
@@ -166,7 +160,7 @@ private struct OpenUIPage: UIViewRepresentable {
             if event["failed"] as? Bool == true { parent.failed = true; return }
             if event["ready"] as? Bool == true { ready = true; render(view) }
             if let h = event["height"] as? Int, h > 0 {
-                parent.height = CGFloat(min(16384, max(56, h + 4)))
+                parent.height = CGFloat(min(16384, max(24, h)))
                 view.scrollView.isScrollEnabled = h > 16384
             }
             if let value = event["state"] as? String, value.utf8.count <= 256 * 1024 { parent.snapshot = value }

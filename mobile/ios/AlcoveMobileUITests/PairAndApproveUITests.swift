@@ -377,36 +377,37 @@ final class PairAndApproveUITests: XCTestCase {
         app.buttons["示例项目"].tap()
     }
 
-    func testDemoOpenUI() throws {
+    func testDemoIntelligentUI() throws {
         try openSampleProject()
-        let conversation = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "OpenUI 交互报告")).firstMatch
+        let conversation = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "每周访问量交互报告")).firstMatch
         if !conversation.isHittable { app.swipeUp() }
         conversation.tap()
         let web = app.webViews
         let submit = web.buttons["继续分析"]
         XCTAssertTrue(submit.waitForExistence(timeout: 12))
-        shot("openui-chart")
+        shot("ui-chart")
         web.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "数据表")).firstMatch.tap()
-        XCTAssertTrue(web.staticTexts["周次"].waitForExistence(timeout: 4))
-        shot("openui-table")
+        XCTAssertTrue(web.buttons["周次"].waitForExistence(timeout: 4))
+        shot("ui-table")
         app.swipeUp()
         let field = web.textFields.firstMatch
         field.tap()
         field.typeText("week4")
-        shot("openui-input")
+        shot("ui-input")
         if !submit.isHittable { app.swipeUp() }
         submit.tap()
-        shot("openui-followup")
+        shot("ui-followup")
         let draft = element("composer").value as? String ?? ""
-        XCTAssertTrue(draft.contains("请按选定的重点继续分析") && draft.contains("week4") && draft.contains("每周访问量"), draft)
-        app.swipeDown()
+        XCTAssertTrue(draft.contains("请继续分析每周访问量") && draft.contains("week4"), draft)
         app.buttons["查看源码"].firstMatch.tap()
+        // The source is longer than the view and pushes the switch down.
+        for _ in 0..<3 where !app.buttons["查看界面"].firstMatch.isHittable { app.swipeUp() }
         app.buttons["查看界面"].firstMatch.tap()
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         XCTAssertEqual(field.value as? String, "week4")
         element("visual-menu").tap()
-        app.buttons["OpenUI 交互界面"].tap()
-        XCTAssertTrue((element("composer").value as? String)?.contains("root = Card") == true)
+        app.buttons["智能界面"].tap()
+        XCTAssertTrue((element("composer").value as? String)?.contains("/intelligent-ui") == true)
     }
 
     func testDemoVisuals() throws {

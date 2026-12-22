@@ -37,7 +37,7 @@ func taskLines(t *taskView) []chatLine {
 			lines = append(lines, chatLine{e.Key, text, mine})
 		case events.Assistant:
 			text, _ := workMarker(e.Text)
-			lines = append(lines, chatLine{e.Key, openUIMessage(text, e.Streaming), false})
+			lines = append(lines, chatLine{e.Key, text, false})
 		}
 	}
 	return lines

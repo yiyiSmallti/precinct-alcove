@@ -26,12 +26,12 @@ on:
     paths:
       - 'mobile/ios/**'
       - 'mobile/AlcoveKit/**'
-      - 'internal/openui/OpenUI/**'
+      - 'internal/iui/IntelligentUI/**'
   pull_request:
     paths:
       - 'mobile/ios/**'
       - 'mobile/AlcoveKit/**'
-      - 'internal/openui/OpenUI/**'
+      - 'internal/iui/IntelligentUI/**'
       - '.github/workflows/testflight.yml'
   workflow_dispatch:
 

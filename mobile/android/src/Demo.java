@@ -62,11 +62,26 @@ final class Demo {
     add(
         "sample",
         "ui",
-        tr("OpenUI 交互报告"),
-        "root = Card([head, chart])\n"
-            + tr("head = CardHeader(\"每周访问量\", \"近四周\")\n")
-            + tr("chart = BarChart([\"一\",\"二\",\"三\",\"四\"], [Series(\"访问量\",[120,145,160,215])],")
-            + " \"grouped\", null, null, 180)");
+        tr("每周访问量交互报告"),
+        "\u0060\u0060\u0060ui\n"
+            + "<script>\n"
+            + tr("const weeks = [\"第一周\", \"第二周\", \"第三周\", \"第四周\"]") + "\n"
+            + "const visits = [120, 145, 160, 215]\n"
+            + "const [focus, setFocus] = useState(\"\")\n"
+            + "</script>\n"
+            + "\n"
+            + tr("## 每周访问量") + "\n"
+            + "\n"
+            + tr("第四周 **215 次**，比第三周多 {215 - 160} 次。") + "\n"
+            + "\n"
+            + "<Tabs>\n"
+            + tr("  <Tab label=\"趋势\"><Chart type=\"bar\" labels={weeks} values={visits} unit=\" 次\" height={180} /></Tab>") + "\n"
+            + tr("  <Tab label=\"数据表\"><Table columns={[\"周次\", \"访问量\"]} rows={weeks.map((w, i) => [w, visits[i]])} /></Tab>") + "\n"
+            + "</Tabs>\n"
+            + "\n"
+            + tr("<Input label=\"分析重点\" placeholder=\"例如，第四周的增长原因\" value={focus} onChange={setFocus} />") + "\n"
+            + tr("<Button tone=\"primary\" onClick={() => ask(\u0060请继续分析每周访问量，重点是：${focus || \"增长原因\"}\u0060)}>继续分析</Button>") + "\n"
+            + "\u0060\u0060\u0060");
     add("home", "intro", tr("这台演示电脑能做什么"), tr("在这里可以体验**会话、审批、待办、终端和图表**。所有操作都在手机本地完成。"));
     add("site", "blog", tr("写一篇周末徒步的博客草稿"), tr("**周末，去山里走走**\n\n周六早上七点，闹钟还没响我就醒了。"));
     add("site", "palette", tr("给个人网站换一套配色"), tr("现在是很基础的蓝白配色。动手之前想先确认一下你的偏好。"));

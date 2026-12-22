@@ -1,30 +1,37 @@
 # 会话图表和项目概览
 
-在输入框里写下要分析的内容或数据来源。桌面端点「＋ → 可视化回复」，AlcoveGO 点输入框旁的图表图标。选「OpenUI 交互界面」「柱状图」「折线图」「饼图」「流程图」或「交互页面」，格式要求会追加到草稿。检查后再发送。
+在输入框里写下要分析的内容或数据来源。桌面端点「＋ → 可视化回复」，AlcoveGO 点输入框旁的图表图标。选「智能界面」「柱状图」「折线图」「饼图」「流程图」或「交互页面」，格式要求会追加到草稿。检查后再发送。
 
 在 AlcoveGO 的演示电脑中，可以打开「项目 → 示例项目 → 查看访问量和发布流程」试用。
 
-## 让 AI 生成交互界面
+## 智能界面（Intelligent UI）
 
-例如，输入「前四周访问量分别为 120、145、160、215。请画趋势图，给我一个可以切换的明细表，再让我填想分析的方向」，选择「OpenUI 交互界面」并发送。AlcoveGO 的演示电脑中也可以直接打开「项目 → 示例项目 → OpenUI 交互报告」。
+普通提问时，Index、Codex、Claude Code 和 Pi 会自己判断：图表、对比、时间线、可以调参数的计算器或示意图比文字更清楚时，就直接画在回复里。想指定这样回答，在输入框选「智能界面」，或在消息里写 `/intelligent-ui`。沿用本机自己配置的执行者，只在消息里写了 `/intelligent-ui` 时使用。
 
-回复中的图表、标签页、表格和表单会随内容生成逐步出现。生成期间控件暂时不能操作。生成完毕后可以切换视图，填写表单，点「继续分析」把追问、上下文和当前表单的值追加到草稿。确认内容后再发送。HTTPS 链接会先显示地址，点「打开链接」才会跳转。
+界面随回复逐步出现，还没写完也能操作，调过的值会保留。界面里的按钮可以把一句追问放进输入框，确认后再自行发送。
 
-「查看源码」可检查和复制 OpenUI Lang，点「查看界面」返回。表单状态仅保留在本次界面的内存中，不跨端同步，不写入会话记录。不要填写密码、密钥等敏感信息。表单按钮写入的草稿与普通输入一样，发送后对方才能看到。
+例如，输入「前四周访问量分别为 120、145、160、215。请画趋势图，给我一个可以切换的明细表，再让我填想分析的方向」。AlcoveGO 的演示电脑中也可以直接打开「项目 → 示例项目 → 每周访问量交互报告」。
 
-支持 Markdown 中的 `openui` 和 `openui-lang` 围栏，也可直接显示以 `root = Card(...)` 开头的独立 OpenUI 回复。单块上限 256 KiB，超出限制或加载失败时可查看源码。示例使用标准 [OpenUI Lang](https://www.openui.com/docs/openui-lang) 语法。
+「查看源码」可检查和复制原文。界面里填的内容仅保留在本机内存中，不跨端同步，不写入会话记录，写进输入框并发送后对方才能看到。不要填写密码、密钥等敏感信息。
 
-```openui
-root = Card([head, tabs, form])
-head = CardHeader("每周访问量", "最近四周 · 网站分析")
-tabs = Tabs([TabItem("trend", "趋势", [chart]), TabItem("data", "数据表", [table])])
-chart = BarChart(["第一周","第二周","第三周","第四周"], [Series("访问量",[120,145,160,215])], "grouped", null, null, 180)
-table = Table([Col("周次",["第一周","第二周","第三周","第四周"]), Col("访问量",[120,145,160,215],"number")])
-form = Form("analysis", actions, [FormControl("分析重点", Input("focus", "例如，第四周的增长原因"))])
-actions = Buttons([Button("继续分析", @ToAssistant("请按选定的重点继续分析", {report:"每周访问量"}))])
+不想用的话，在「技能」页关掉「Alcove 自带」的 intelligent-ui，或在「设置 → 聊天」关掉「在回复里显示图表」。Bot 的对话里不会自动使用，因为回复可能转发到别的聊天软件。
+
+### 格式
+
+一个 `ui` 围栏（也认 `intelligent-ui`），里面是 Markdown、JSX 组件和 `<script>`。完整写法见技能原文 [SKILL.md](../internal/app/builtinskills/intelligent-ui/SKILL.md)。单块上限 64 KB，超出限制或出错时显示源码。
+
+````md
+```ui
+<script>
+const [cups, setCups] = useState(120)
+</script>
+
+<Slider label="每天卖出" min={0} max={300} value={cups} onChange={setCups} unit=" 杯" />
+<Metric label="每天利润" value={cups * 11.5 - 900} format="currency:¥" />
 ```
+````
 
-两个客户端内置同一份 [OpenUI 官方聊天组件库](https://github.com/thesysdev/openui/tree/main/packages/browser-bundle)，使用本机 WebView 在临时会话中渲染。已收到的界面无需联网加载组件。外部资源不会自动加载，未向页面开放本地工具、文件、账号或网络请求。需要服务端执行的 `Query`、`Mutation` 未绑定工具，不能直接在此界面调用。
+编译和运行都在本机：各端用同一份 [core.js](../internal/iui/IntelligentUI/core.js)，桌面端用原生控件画，手机端在隔离的网页里画。界面里的代码拿不到网络、文件、账号和 Alcove 的工具，桌面端运行太久会被停止。
 
 ## 查看和追问
 

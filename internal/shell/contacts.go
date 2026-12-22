@@ -1384,7 +1384,7 @@ func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 			if s.localReceipt(ct, msg) && s.dispatchReceipt(c, pal, dailySource, msg.ID, msg.Text, msg.TS) {
 				return
 			}
-			ch.reader.capture(markdown.View(c, openUIMessage(msg.Text, false), md))
+			ch.reader.capture(markdown.View(c, msg.Text, md))
 		})
 		return
 	}
@@ -1405,12 +1405,12 @@ func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 			ui.Text(c, cd.Title).FontSize(13.5).Bold()
 		}
 		if cd.Body != "" {
-			markdown.View(c, openUIMessage(cd.Body, false), md)
+			markdown.View(c, cd.Body, md)
 		}
 		if cd.Title == "" && cd.Body == "" && msg.Text != "" {
 			// A card that carries no text of its own (Loom's add-contact,
 			// whose trial evidence is the message): the message is it.
-			markdown.View(c, openUIMessage(msg.Text, false), md)
+			markdown.View(c, msg.Text, md)
 		}
 		if len(cd.Actions) == 0 {
 			return

@@ -184,7 +184,7 @@ struct AssistantText: View {
     init(text: String, streaming: Bool) { self.text = text; self.streaming = streaming }
 
     var body: some View {
-        let blocks = Markdown.replyBlocks(text, streaming: streaming)
+        let blocks = Markdown.blocks(text)
         VStack(alignment: .leading, spacing: style.spacing.block) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { i, block in
                 MarkdownBlockView(block: block, caret: streaming && i == blocks.count - 1)
@@ -229,8 +229,8 @@ private struct MarkdownBlockView: View {
                 .padding(.leading, 12)
                 .overlay(alignment: .leading) { Capsule().fill(Pc.lineStrong).frame(width: 3) }
         case .code(let lang, let s, let closed):
-            if ["openui", "openui-lang"].contains(lang), (closed || caret), s.utf8.count <= 256 * 1024 {
-                OpenUIReply(code: s, streaming: !closed)
+            if ["ui", "intelligent-ui"].contains(lang), (closed || caret), s.utf8.count <= 64 * 1024 {
+                IntelligentUIReply(code: s, streaming: !closed)
             } else if closed, ["chart", "mermaid", "html"].contains(lang) {
                 ReplyVisual(language: lang, code: s)
             } else {
@@ -593,14 +593,6 @@ enum Markdown {
         case quote(String)
         case code(String, String, closed: Bool)
         case rule
-    }
-
-    static func replyBlocks(_ text: String, streaming: Bool) -> [Block] {
-        let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if raw.hasPrefix("root"), raw.range(of: #"^root\s*=\s*Card\("#, options: .regularExpression) != nil {
-            return [.code("openui", raw, closed: !streaming)]
-        }
-        return blocks(text)
     }
 
     static func blocks(_ s: String) -> [Block] {

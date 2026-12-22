@@ -7,7 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		AC0000000000000000000102 /* OpenUI in Resources */ = {isa = PBXBuildFile; fileRef = AC0000000000000000000203 /* OpenUI */; };
+		AC0000000000000000000102 /* IntelligentUI in Resources */ = {isa = PBXBuildFile; fileRef = AC0000000000000000000203 /* IntelligentUI */; };
 		AC0000000000000000000101 /* AlcoveKit in Frameworks */ = {isa = PBXBuildFile; productRef = AC0000000000000000000301 /* AlcoveKit */; };
 		AC0000000000000000000103 /* ThinkingOrbsKit in Frameworks */ = {isa = PBXBuildFile; productRef = AC0000000000000000000302 /* ThinkingOrbsKit */; };
 /* End PBXBuildFile section */
@@ -23,7 +23,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
-		AC0000000000000000000203 /* OpenUI */ = {isa = PBXFileReference; lastKnownFileType = folder; name = OpenUI; path = ../../internal/openui/OpenUI; sourceTree = "<group>"; };
+		AC0000000000000000000203 /* IntelligentUI */ = {isa = PBXFileReference; lastKnownFileType = folder; name = IntelligentUI; path = ../../internal/iui/IntelligentUI; sourceTree = "<group>"; };
 		AC0000000000000000000201 /* AlcoveMobile.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AlcoveMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AC0000000000000000000202 /* AlcoveMobileUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AlcoveMobileUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -65,7 +65,7 @@
 			isa = PBXGroup;
 			children = (
 				AC0000000000000000000401 /* AlcoveMobile */,
-				AC0000000000000000000203 /* OpenUI */,
+				AC0000000000000000000203 /* IntelligentUI */,
 				AC0000000000000000000402 /* AlcoveMobileUITests */,
 				AC0000000000000000000602 /* Products */,
 			);
@@ -177,7 +177,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				AC0000000000000000000102 /* OpenUI in Resources */,
+				AC0000000000000000000102 /* IntelligentUI in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -208,19 +208,14 @@ func TestDeskSaveCoalescesAndRestores(t *testing.T) {
 	}
 }
 
-func TestDeskWindowOwnsCardAndVault(t *testing.T) {
+func TestDeskWindowOwnsVault(t *testing.T) {
 	s, v, main := testDesk(t)
 	s.mu.Lock()
 	s.deskStart(v, tabs.Center)
 	tk := v.tasks["chat-b"]
-	called := false
-	s.NewOpenUI = func() (*mygo.WebView, error) { t.Fatal("used main window"); return nil, nil }
-	w := &deskWindow{tab: deskTask(tk.meta.ID), win: &mygo.Window{}, newOpenUI: func() (*mygo.WebView, error) { called = true; return nil, errors.New("headless") }}
+	w := &deskWindow{tab: deskTask(tk.meta.ID), win: &mygo.Window{}}
 	v.desk.windows = map[string]*deskWindow{w.tab.Key(): w}
 	end := s.beginDeskFrame(w)
-	b := &openUIBlock{}
-	b.mount(s)
-	s.openUIViews = map[*openUIBlock]bool{b: true}
 	s.openVault(v, &tk.input)
 	f := s.vault
 	f.master = "unfinished"
@@ -228,11 +223,8 @@ func TestDeskWindowOwnsCardAndVault(t *testing.T) {
 	s.mu.Unlock()
 	main.Frame()
 	main.Frame()
-	if !called || b.owner != w || s.vault != f || f.master != "unfinished" {
+	if s.vault != f || f.master != "unfinished" {
 		t.Fatal("main frame interfered with child")
-	}
-	if _, ok := s.openUIViews[b]; !ok {
-		t.Fatal("main frame swept child card")
 	}
 	child := ui.NewTester(func(c *ui.Context) { s.deskWindowView(c, v, w) }, 900, 750)
 	child.Frame()

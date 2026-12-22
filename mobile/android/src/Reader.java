@@ -8,7 +8,6 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import android.app.*;
 import android.content.*;
 import android.text.*;
-import android.util.Base64;
 import android.view.*;
 import android.webkit.*;
 import android.widget.*;
@@ -35,9 +34,7 @@ final class Reader {
       byte[] b = new byte[16384];
       int n;
       while ((n = in.read(b)) != -1) out.write(b, 0, n);
-      return path.endsWith(".gz")
-          ? Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-          : new String(out.toByteArray(), UTF_8);
+      return new String(out.toByteArray(), UTF_8);
     }
   }
 
@@ -52,13 +49,13 @@ final class Reader {
   void prompt() {
     a.controls.select(
         tr("可视化回复"),
-        Arrays.asList(tr("OpenUI 交互界面"), tr("柱状图"), tr("折线图"), tr("饼图"), tr("流程图"), tr("交互页面")),
+        Arrays.asList(tr("智能界面"), tr("柱状图"), tr("折线图"), tr("饼图"), tr("流程图"), tr("交互页面")),
         i -> {
           String spec;
           try {
             spec =
                 i == 0
-                    ? asset("prompt.txt")
+                    ? tr("/intelligent-ui 请用 Intelligent UI 直接画在回复里。")
                     : i <= 3
                         ? tr("使用 chart 代码块，JSON 包含 type、title、labels、values，type 为 ")
                             + new String[] {"", "bar", "line", "pie"}[i]
@@ -215,16 +212,12 @@ final class Reader {
   }
 
   void reply(LinearLayout v, String text) {
-    if (text.trim().startsWith("root = Card(")) {
-      visual(v, "openui", text);
-      return;
-    }
     Matcher m = block.matcher(text);
     int pos = 0, count = 0;
     while (m.find() && count++ < 32) {
       prose(v, text.substring(pos, m.start()));
       String lang = m.group(1).toLowerCase(Locale.ROOT), content = m.group(2);
-      if (lang.matches("chart|mermaid|openui|openui-lang")) visual(v, lang, content);
+      if (lang.matches("chart|mermaid|ui|intelligent-ui")) visual(v, lang, content);
       else if (lang.equals("html"))
         a.fill(v, a.button(tr("预览 HTML · 隔离运行页面脚本"), a.well, a.BLUE, () -> view(lang, content)));
       else code(v, lang, content);
@@ -320,8 +313,13 @@ final class Reader {
     a.fill(v, box);
   }
 
+  // Intelligent UI: internal/iui, the same page and compiler as on iOS.
+  private static boolean isUI(String lang) {
+    return lang.equals("ui") || lang.equals("intelligent-ui");
+  }
+
   void visual(LinearLayout v, String lang, String source) {
-    boolean open = lang.startsWith("openui");
+    boolean open = isUI(lang);
     String title = open ? tr("交互界面") : lang.equals("chart") ? tr("图表") : tr("流程图");
     LinearLayout box = a.column(), bar = a.row(), raw = a.column();
     box.setBackground(a.pc.surface(a.WHITE, 13));
@@ -343,7 +341,7 @@ final class Reader {
     bar.addView(toggle);
     a.fill(box, bar);
     View figure;
-    if (embedded.size() < 4 && source.getBytes(UTF_8).length <= (open ? 262144 : 32768)) {
+    if (embedded.size() < 4 && source.getBytes(UTF_8).length <= (open ? 65536 : 32768)) {
       WebView content = content(null, lang, source);
       embedded.add(content);
       figure = content;
@@ -439,9 +437,9 @@ final class Reader {
   }
 
   void view(String kind, String content) {
-    boolean open = kind.startsWith("openui"), html = kind.equals("html");
+    boolean open = isUI(kind), html = kind.equals("html");
     if (content.getBytes(UTF_8).length
-        > (html ? 524288 : open ? 262144 : kind.equals("markdown") ? 1048576 : 32768)) {
+        > (html ? 524288 : open ? 65536 : kind.equals("markdown") ? 1048576 : 32768)) {
       a.toast(tr("内容过长，请查看源码"));
       return;
     }
@@ -471,7 +469,7 @@ final class Reader {
   }
 
   private WebView content(Dialog d, String kind, String content) {
-    boolean open = kind.startsWith("openui"), html = kind.equals("html");
+    boolean open = isUI(kind), html = kind.equals("html");
     String sid = a.session, wid = a.project;
     Set<String> files = new HashSet<>();
     if (!open && !html)
@@ -510,7 +508,7 @@ final class Reader {
           new WebChromeClient() {
             @Override
             public void onReceivedTitle(WebView v, String title) {
-              if (title == null || !title.startsWith("alcove-openui-")) return;
+              if (title == null || !title.startsWith("alcove-ui-")) return;
               v.evaluateJavascript(
                   "JSON.parse(window.alcoveDrain())",
                   raw -> {
@@ -522,6 +520,13 @@ final class Reader {
                       for (int i = 0; i < events.length(); i++) {
                         JSONObject e = events.getJSONObject(i);
                         String draft = e.optString("draft"), url = e.optString("link");
+                        int height = e.optInt("height");
+                        // In the reply it is as tall as what it shows.
+                        if (d == null && height > 0) {
+                          ViewGroup.LayoutParams box = v.getLayoutParams();
+                          box.height = a.dp(Math.min(16384, Math.max(24, height)));
+                          v.setLayoutParams(box);
+                        }
                         if (!draft.isEmpty()
                             && draft.length() <= 16384
                             && a.full()
@@ -542,10 +547,10 @@ final class Reader {
   }
 
   private void load(WebView w, Dialog d, String kind, String content) {
-    boolean open = kind.startsWith("openui"), html = kind.equals("html");
+    boolean open = isUI(kind), html = kind.equals("html");
     try {
       String page;
-      if (open) page = asset("index.html").replace("__RUNTIME_GZIP__", asset("runtime.gz"));
+      if (open) page = asset("index.html").replace("__CORE__", asset("core.js"));
       else if (html) {
         // Such a page brings its own colors and expects white behind them.
         w.setBackgroundColor(android.graphics.Color.WHITE);

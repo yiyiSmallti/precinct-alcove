@@ -180,6 +180,9 @@ func (a *App) skillRoots(wsID string) ([]skillRoot, error) {
 			roots = append(roots, skillRoot{scope: SkillPlugin, plugin: rec.Name, dir: dir})
 		}
 	}
+	if own, err := a.builtinSkillRoot(); err == nil {
+		roots = append(roots, skillRoot{scope: SkillPlugin, plugin: BuiltinSkills, dir: own})
+	}
 	return roots, nil
 }
 
@@ -387,6 +390,10 @@ func (a *App) SkillRoot(scope, plugin, wsID string) string {
 	case SkillPersonal:
 		return filepath.Join(a.Layout.PersonalHome(), "skills")
 	case SkillPlugin:
+		if plugin == BuiltinSkills {
+			root, _ := a.builtinSkillRoot()
+			return root
+		}
 		recs, err := a.Plugins.List()
 		if err != nil {
 			return ""

@@ -455,7 +455,7 @@ func (s *Shell) flowDetailPane(c *ui.Context, pal *palette, ct app.Contact, ch *
 	paneBody(c, "bot-detail:"+d.card+":"+d.kind, 8, func() {
 		ui.Text(c, d.title).FontSize(13).FontWeight(600).MaxLines(2).Ellipsis("…")
 		if d.kind == flowDetailPlan {
-			markdown.View(c, openUIMessage(d.plan, false), s.botMarkdown(pal, ch))
+			markdown.View(c, d.plan, s.botMarkdown(pal, ch))
 			return
 		}
 		spaceHint(c, tx("这张卡片已经不在看板上了"))

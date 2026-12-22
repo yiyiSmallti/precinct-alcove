@@ -9,18 +9,33 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/chart"
 
-	"github.com/yiyiSmallti/precinct-alcove/internal/smartui"
+	"github.com/yiyiSmallti/precinct-alcove/internal/iui"
 )
 
-// Native GPU-accelerated chart renderers for Smart UI blocks using
-// github.com/egoist/mygo/ui/chart. Supports bar, hbar (horizontal bar),
-// line, area, pie, and donut charts with reactive expressions and interactive
-// hover/keyboard selection.
+// The charts of Intelligent UI blocks (iui.go), drawn with mygo's chart
+// marks: bar, hbar, line, area, pie and donut.
 
-type resolvedSeries struct {
+type iuiSeries struct {
 	name   string
 	values []float64
+	shown  []string // the values as they read
 	color  ui.Color
+	tones  []string // a tone per value, "" for the series' own
+}
+
+func (s iuiSeries) text(i int) string {
+	if i < len(s.shown) {
+		return s.shown[i]
+	}
+	return ""
+}
+
+// colorAt is the color of value i: its own tone's, else its series'.
+func (s iuiSeries) colorAt(c *ui.Context, pal *palette, i int) ui.Color {
+	if i < len(s.tones) && s.tones[i] != "" {
+		return toneColor(c, pal, s.tones[i])
+	}
+	return s.color
 }
 
 func seriesColor(c *ui.Context, pal *palette, tone string, idx int) ui.Color {
@@ -33,118 +48,60 @@ func seriesColor(c *ui.Context, pal *palette, tone string, idx int) ui.Color {
 	return c.Theme().Accent
 }
 
-func resolveChartData(c *ui.Context, pal *palette, env map[string]any, n smartui.Node) ([]string, []resolvedSeries) {
-	if len(n.Series) > 0 {
-		labels := make([]string, len(n.Labels))
-		for i, l := range n.Labels {
-			labels[i] = smartui.Interpolate(l, env)
-		}
-		maxN := len(labels)
-		series := make([]resolvedSeries, 0, len(n.Series))
-		for si, s := range n.Series {
-			vals := make([]float64, 0, max(len(s.Values), len(s.Exprs)))
-			if len(s.Exprs) > 0 {
-				for _, ex := range s.Exprs {
-					vals = append(vals, smartui.EvalNumber(ex, nil, env))
-				}
-			} else {
-				vals = append(vals, s.Values...)
-			}
-			if len(vals) > maxN {
-				maxN = len(vals)
-			}
-			series = append(series, resolvedSeries{
-				name:   smartui.Interpolate(s.Name, env),
-				values: vals,
-				color:  seriesColor(c, pal, s.Tone, si),
-			})
-		}
-		for len(labels) < maxN {
-			labels = append(labels, fmt.Sprint(len(labels)+1))
-		}
-		return labels, series
+func iuiStrings(p map[string]any, key string) []string {
+	list, _ := p[key].([]any)
+	out := make([]string, len(list))
+	for i, v := range list {
+		out[i], _ = v.(string)
 	}
-
-	if len(n.Items) > 0 {
-		labels := make([]string, len(n.Items))
-		vals := make([]float64, len(n.Items))
-		for i, it := range n.Items {
-			lbl := smartui.Interpolate(it.Label, env)
-			if lbl == "" {
-				lbl = smartui.Interpolate(it.Title, env)
-			}
-			labels[i] = lbl
-			vals[i] = smartui.EvalNumber(it.Expr, it.Value, env)
-		}
-		return labels, []resolvedSeries{{
-			name:   smartui.Interpolate(n.Title, env),
-			values: vals,
-			color:  seriesColor(c, pal, n.Tone, 0),
-		}}
-	}
-
-	return nil, nil
+	return out
 }
 
-func renderSmartChart(c *ui.Context, pal *palette, st *smartui.RuntimeState, env map[string]any, n smartui.Node, path string) {
-	labels, series := resolveChartData(c, pal, env, n)
-	if len(labels) == 0 || len(series) == 0 {
-		return
-	}
-	t := c.Theme()
-	kind := strings.ToLower(strings.TrimSpace(n.Kind))
-	if kind == "" {
-		kind = "bar"
-	}
-	height := n.Height
-	if height <= 0 {
-		height = 200
-	}
-	if height < 120 {
-		height = 120
-	}
-	if height > 380 {
-		height = 380
-	}
-
-	ui.Column(c).Key(path).Radius(radL).Border(1, pal.hairline).Background(pal.code).Padding(12, 16).Gap(8).AlignSelf(ui.Stretch).Children(func() {
-		if n.Title != "" || n.Subtitle != "" {
-			ui.Column(c).Gap(2).Children(func() {
-				if n.Title != "" {
-					ui.Text(c, smartui.Interpolate(n.Title, env)).FontSize(13.5).FontWeight(600).Selectable()
-				}
-				if n.Subtitle != "" {
-					ui.Text(c, smartui.Interpolate(n.Subtitle, env)).FontSize(12).TextColor(t.TextMuted).Selectable()
-				}
-			})
+func (v *iuiView) chart(n *iui.Node) {
+	c, pal, p, t := v.c, v.pal, n.Props, v.c.Theme()
+	labels := iuiStrings(p, "labels")
+	var series []iuiSeries
+	for i, m := range iuiList(p, "series") {
+		s := iuiSeries{name: iuiStr(m, "name"), shown: iuiStrings(m, "shown"), tones: iuiStrings(m, "tones"), color: seriesColor(c, pal, iuiStr(m, "tone"), i)}
+		vals, _ := m["values"].([]any)
+		for _, x := range vals {
+			f, _ := x.(float64)
+			s.values = append(s.values, f)
 		}
-
-		// Legend for multi-series charts.
-		if len(series) > 1 && kind != "pie" && kind != "donut" {
-			ui.Row(c).Gap(12).Wrap().AlignItems(ui.Center).Children(func() {
-				for si, s := range series {
-					ui.Row(c).Key(si).Gap(4).AlignItems(ui.Center).Children(func() {
+		series = append(series, s)
+	}
+	if len(labels) == 0 || len(series) == 0 {
+		return // its numbers are still coming
+	}
+	kind := iuiStr(p, "type")
+	round := kind == "pie" || kind == "donut"
+	height := float32(min(max(iuiNum(p, "height", 200), 120), 380))
+	ui.Column(c).Key(n.Key).Gap(8).MinWidth(0).AlignSelf(ui.Stretch).Children(func() {
+		v.head(p)
+		if len(series) > 1 && !round {
+			ui.Row(c).Key("legend").Gap(12).Wrap().AlignItems(ui.Center).Children(func() {
+				for i, s := range series {
+					ui.Row(c).Key(i).Gap(4).AlignItems(ui.Center).Children(func() {
 						dot(c, s.color)
-						ui.Text(c, s.name).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+						ui.Text(c, s.name).FontSize(12).TextColor(t.TextMuted).SingleLine()
 					})
 				}
 			})
 		}
-
-		switch kind {
-		case "pie", "donut":
-			renderPieChart(c, pal, env, n, labels, series[0].values, kind == "donut", height)
-		case "hbar", "horizontal":
-			renderHBarChart(c, pal, env, n, labels, series[0])
-		case "line", "area":
-			renderLineChart(c, pal, st, n, path, labels, series, kind == "area", height)
+		switch {
+		case round:
+			renderPieChart(c, pal, labels, series[0], kind == "donut", height)
+		case kind == "hbar":
+			renderHBarChart(c, pal, labels, series[0])
+		case kind == "line" || kind == "area":
+			renderLineChart(c, pal, v.b.picked, n.Key, labels, series, kind == "area", height)
 		default:
-			renderBarChart(c, pal, st, n, path, labels, series, height)
+			renderBarChart(c, pal, v.b.picked, n.Key, labels, series, height)
 		}
 	})
 }
 
-func renderBarChart(c *ui.Context, pal *palette, st *smartui.RuntimeState, n smartui.Node, path string, labels []string, series []resolvedSeries, height float32) {
+func renderBarChart(c *ui.Context, pal *palette, picked map[string]int, path string, labels []string, series []iuiSeries, height float32) {
 	lo, hi := 0.0, 1.0
 	for _, s := range series {
 		for _, v := range s.values {
@@ -157,12 +114,12 @@ func renderBarChart(c *ui.Context, pal *palette, st *smartui.RuntimeState, n sma
 		}
 	}
 	// design-value: chart.Band.Padding takes fractional band ratios, not DIP spacing
-	x := chart.NewBand(labels...).Padding(0.28, 0.14)
-	y := chart.NewLinear(lo, hi).Nice(4)
+	x := chart.NewBand(labels...).Padding(0.4, 0.2)
+	y := chartScale(lo, hi, series)
 	yTicks := y.Ticks(4)
 	xTicks := x.Ticks()
 
-	sel, ok := st.ChartSelect[path]
+	sel, ok := picked[path]
 	if !ok {
 		sel = -1
 	}
@@ -179,9 +136,8 @@ func renderBarChart(c *ui.Context, pal *palette, st *smartui.RuntimeState, n sma
 
 	chart.Plot(c, chart.Axes{Left: yTicks, Bottom: xTicks, Label: axisLabel}, func(area ui.Element) {
 		area.Draw(func(p *ui.Painter, r ui.Rect) {
-			for _, tick := range yTicks {
-				p.Line(r.X, chart.Y(r, tick.At), r.X+r.W, chart.Y(r, tick.At), 1, pal.hairline)
-			}
+			chartGrid(p, r, pal, y, yTicks)
+			chartValues(p, r, pal, xs, y, series, sel)
 		})
 		describe := func(i int) string {
 			if i < 0 || i >= len(labels) {
@@ -190,7 +146,7 @@ func renderBarChart(c *ui.Context, pal *palette, st *smartui.RuntimeState, n sma
 			var parts []string
 			for _, s := range series {
 				if i < len(s.values) {
-					v := smartui.FormatValue(s.values[i], n.Format) + n.Unit
+					v := s.text(i)
 					if len(series) > 1 && s.name != "" {
 						parts = append(parts, s.name+": "+v)
 					} else {
@@ -201,7 +157,7 @@ func renderBarChart(c *ui.Context, pal *palette, st *smartui.RuntimeState, n sma
 			return labels[i] + " · " + strings.Join(parts, " / ")
 		}
 		if chart.Select(c, area, &sel, xs, describe) {
-			st.ChartSelect[path] = sel
+			picked[path] = sel
 		}
 		nSer := len(series)
 		for i := range labels {
@@ -216,28 +172,25 @@ func renderBarChart(c *ui.Context, pal *palette, st *smartui.RuntimeState, n sma
 					Lo: band.Lo + float32(si)*subW,
 					Hi: band.Lo + float32(si+1)*subW,
 				}
-				col := s.color
-				if len(n.Items) > i && n.Items[i].Tone != "" {
-					col = toneColor(c, pal, n.Items[i].Tone)
-				}
+				col := s.colorAt(c, pal, i)
 				if sel >= 0 && sel != i {
 					col = col.Alpha(0.45)
 				}
-				tip := fmt.Sprintf("%s: %s%s", labels[i], smartui.FormatValue(v, n.Format), n.Unit)
+				tip := fmt.Sprintf("%s: %s", labels[i], s.text(i))
 				if len(series) > 1 && s.name != "" {
-					tip = fmt.Sprintf("%s · %s: %s%s", labels[i], s.name, smartui.FormatValue(v, n.Format), n.Unit)
+					tip = fmt.Sprintf("%s · %s: %s", labels[i], s.name, s.text(i))
 				}
-				chart.Rect(c, sub, y.Span(0, v)).Radius(radS).Background(col).Tooltip(tip).Transition(barAnim)
+				chart.Rect(c, sub, y.Span(0, v)).Radius(radM).Background(col).Tooltip(tip).Transition(barAnim)
 			}
 		}
 	}).Height(height).Gap(8).AlignSelf(ui.Stretch)
 
 	if sel >= 0 && sel < len(labels) {
-		renderChartReadout(c, pal, n, labels[sel], series, sel)
+		renderChartReadout(c, pal, labels[sel], series, sel)
 	}
 }
 
-func renderLineChart(c *ui.Context, pal *palette, st *smartui.RuntimeState, n smartui.Node, path string, labels []string, series []resolvedSeries, filled bool, height float32) {
+func renderLineChart(c *ui.Context, pal *palette, picked map[string]int, path string, labels []string, series []iuiSeries, filled bool, height float32) {
 	t := c.Theme()
 	lo, hi := math.Inf(1), math.Inf(-1)
 	for _, s := range series {
@@ -261,7 +214,7 @@ func renderLineChart(c *ui.Context, pal *palette, st *smartui.RuntimeState, n sm
 	}
 	// design-value: chart.Band.Padding takes fractional band ratios, not DIP spacing
 	x := chart.NewBand(labels...).Padding(0, 0.05)
-	y := chart.NewLinear(lo, hi).Nice(4)
+	y := chartScale(lo, hi, series)
 	yTicks := y.Ticks(4)
 	xTicks := x.Ticks()
 
@@ -269,7 +222,7 @@ func renderLineChart(c *ui.Context, pal *palette, st *smartui.RuntimeState, n sm
 	for i := range labels {
 		xs[i] = x.At(i)
 	}
-	sel, ok := st.ChartSelect[path]
+	sel, ok := picked[path]
 	if !ok {
 		sel = -1
 	}
@@ -280,9 +233,7 @@ func renderLineChart(c *ui.Context, pal *palette, st *smartui.RuntimeState, n sm
 
 	chart.Plot(c, chart.Axes{Left: yTicks, Bottom: xTicks, Label: axisLabel}, func(area ui.Element) {
 		area.Draw(func(p *ui.Painter, r ui.Rect) {
-			for _, tick := range yTicks {
-				p.Line(r.X, chart.Y(r, tick.At), r.X+r.W, chart.Y(r, tick.At), 1, pal.hairline)
-			}
+			chartGrid(p, r, pal, y, yTicks)
 			baseY := y.At(lo)
 			for _, s := range series {
 				m := min(len(xs), len(s.values))
@@ -295,11 +246,18 @@ func renderLineChart(c *ui.Context, pal *palette, st *smartui.RuntimeState, n sm
 					ys[i] = y.At(s.values[i])
 					base[i] = baseY
 				}
-				if filled {
-					p.FillPath(chart.Area(r, xs[:m], base, ys, chart.CurveLinear), s.color.Alpha(0.16))
+				// The area under a line fades to the axis; with more than one
+				// line only an area chart fills, or the fills would cloud.
+				if filled || len(series) == 1 {
+					from := float32(0.22)
+					if !filled {
+						from = 0.12
+					}
+					p.FillPathGradient(chart.Area(r, xs[:m], base, ys, chart.CurveMonotone), ui.LinearGradient{From: s.color.Alpha(from), To: s.color.Alpha(0), Angle: 180})
 				}
-				p.StrokePath(chart.Line(r, xs[:m], ys, chart.CurveLinear), 2, s.color)
+				p.StrokePath(chart.Line(r, xs[:m], ys, chart.CurveMonotone), 2.5, s.color)
 			}
+			chartValues(p, r, pal, xs, y, series, sel)
 		})
 		describe := func(i int) string {
 			if i < 0 || i >= len(labels) {
@@ -308,24 +266,35 @@ func renderLineChart(c *ui.Context, pal *palette, st *smartui.RuntimeState, n sm
 			return labels[i]
 		}
 		if chart.Select(c, area, &sel, xs, describe) {
-			st.ChartSelect[path] = sel
+			picked[path] = sel
+		}
+		// A few points are marked.
+		if len(xs) <= 12 {
+			for si, s := range series {
+				for i := 0; i < min(len(xs), len(s.values)); i++ {
+					if i == sel {
+						continue
+					}
+					chart.Point(c, xs[i], y.At(s.values[i]), 8, 8).Key(fmt.Sprint("pt", si, ":", i)).Radius(radS).Background(pal.content).Border(2, s.color)
+				}
+			}
 		}
 		if sel >= 0 && sel < len(labels) {
 			chart.RuleX(c, xs[sel], 1).Background(t.Border)
 			for _, s := range series {
 				if sel < len(s.values) {
-					chart.Point(c, xs[sel], y.At(s.values[sel]), 8, 8).Radius(radS).Background(s.color).Border(2, pal.content)
+					chart.Point(c, xs[sel], y.At(s.values[sel]), 12, 12).Radius(radM).Background(s.color).Border(2, pal.content)
 				}
 			}
 		}
 	}).Height(height).Gap(8).AlignSelf(ui.Stretch)
 
 	if sel >= 0 && sel < len(labels) {
-		renderChartReadout(c, pal, n, labels[sel], series, sel)
+		renderChartReadout(c, pal, labels[sel], series, sel)
 	}
 }
 
-func renderChartReadout(c *ui.Context, pal *palette, n smartui.Node, label string, series []resolvedSeries, idx int) {
+func renderChartReadout(c *ui.Context, pal *palette, label string, series []iuiSeries, idx int) {
 	t := c.Theme()
 	ui.Row(c).Gap(12).Wrap().AlignItems(ui.Center).Padding(4, 8).Radius(radM).Background(pal.content).Border(1, pal.hairline).Children(func() {
 		ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(t.Text)
@@ -333,7 +302,7 @@ func renderChartReadout(c *ui.Context, pal *palette, n smartui.Node, label strin
 			if idx >= len(s.values) {
 				continue
 			}
-			val := smartui.FormatValue(s.values[idx], n.Format) + n.Unit
+			val := s.text(idx)
 			ui.Row(c).Key(si).Gap(4).AlignItems(ui.Center).Children(func() {
 				dot(c, s.color)
 				if len(series) > 1 && s.name != "" {
@@ -345,7 +314,7 @@ func renderChartReadout(c *ui.Context, pal *palette, n smartui.Node, label strin
 	})
 }
 
-func renderHBarChart(c *ui.Context, pal *palette, env map[string]any, n smartui.Node, labels []string, s resolvedSeries) {
+func renderHBarChart(c *ui.Context, pal *palette, labels []string, s iuiSeries) {
 	t := c.Theme()
 	maxV := 0.0
 	for _, v := range s.values {
@@ -366,11 +335,8 @@ func renderHBarChart(c *ui.Context, pal *palette, env map[string]any, n smartui.
 			if frac < 0 {
 				frac = 0
 			}
-			col := s.color
-			if len(n.Items) > i && n.Items[i].Tone != "" {
-				col = toneColor(c, pal, n.Items[i].Tone)
-			}
-			valText := smartui.FormatValue(v, n.Format) + n.Unit
+			col := s.colorAt(c, pal, i)
+			valText := s.text(i)
 			ui.Column(c).Key(i).Gap(4).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, lbl).FontSize(12.5).TextColor(t.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
@@ -387,8 +353,9 @@ func renderHBarChart(c *ui.Context, pal *palette, env map[string]any, n smartui.
 	})
 }
 
-func renderPieChart(c *ui.Context, pal *palette, env map[string]any, n smartui.Node, labels []string, values []float64, donut bool, height float32) {
+func renderPieChart(c *ui.Context, pal *palette, labels []string, s iuiSeries, donut bool, height float32) {
 	t := c.Theme()
+	values := s.values
 	slices := chart.Pie(values, 0.025)
 	total := 0.0
 	for _, v := range values {
@@ -402,8 +369,8 @@ func renderPieChart(c *ui.Context, pal *palette, env map[string]any, n smartui.N
 	colors := make([]ui.Color, len(values))
 	for i := range values {
 		tone := ""
-		if len(n.Items) > i {
-			tone = n.Items[i].Tone
+		if i < len(s.tones) {
+			tone = s.tones[i]
 		}
 		colors[i] = seriesColor(c, pal, tone, i)
 	}
@@ -429,7 +396,7 @@ func renderPieChart(c *ui.Context, pal *palette, env map[string]any, n smartui.N
 					continue
 				}
 				pct := values[i] / total * 100
-				valText := smartui.FormatValue(values[i], n.Format) + n.Unit
+				valText := s.text(i)
 				ui.Row(c).Key(i).Gap(8).AlignItems(ui.Center).Children(func() {
 					dot(c, colors[i])
 					ui.Text(c, lbl).FontSize(12.5).TextColor(t.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
@@ -438,4 +405,59 @@ func renderPieChart(c *ui.Context, pal *palette, env map[string]any, n smartui.N
 			}
 		})
 	})
+}
+
+// chartGrid is a plot's horizontal lines: the axis drawn, at zero or else at
+// the foot, the others barely there, so the marks carry the figure.
+func chartGrid(p *ui.Painter, r ui.Rect, pal *palette, y chart.Linear, ticks []chart.Tick) {
+	axis := y.At(max(y.Lo, min(0, y.Hi)))
+	for _, tick := range ticks {
+		col := pal.hairline.Alpha(0.5)
+		if math.Abs(float64(tick.At-axis)) < 1e-4 {
+			col = pal.hairline
+		}
+		p.Line(r.X, chart.Y(r, tick.At), r.X+r.W, chart.Y(r, tick.At), 1, col)
+	}
+}
+
+// chartLabelled reports whether a chart's marks carry their numbers, as a
+// figure in a report does: one series, of few values.
+func chartLabelled(series []iuiSeries) bool {
+	return len(series) == 1 && len(series[0].values) <= 8
+}
+
+// chartScale is a chart's upward scale, with room over the highest mark for
+// its number.
+func chartScale(lo, hi float64, series []iuiSeries) chart.Linear {
+	y := chart.NewLinear(lo, hi).Nice(4)
+	if room := (y.Hi - y.Lo) * 0.16; chartLabelled(series) && y.Hi-hi < room {
+		y.Hi = hi + room
+	}
+	return y
+}
+
+// chartValues writes each mark's number just above it, or none of them where
+// they would run into each other: the readout has them then.
+func chartValues(p *ui.Painter, r ui.Rect, pal *palette, xs []float32, y chart.Linear, series []iuiSeries, sel int) {
+	if !chartLabelled(series) {
+		return
+	}
+	s, t := series[0], p.Theme()
+	n := min(len(xs), len(s.values))
+	spans, widths := make([]ui.Span, n), make([]float32, n)
+	for i := range n {
+		col := t.TextMuted
+		if i == sel {
+			col = t.Text
+		}
+		spans[i] = ui.Span{Text: s.text(i), Size: 11.5, Weight: 600, Color: col}
+		widths[i], _ = p.MeasureText(0, spans[i])
+		if widths[i]+8 > r.W/float32(len(xs)) {
+			return
+		}
+	}
+	for i := range n {
+		_, h := p.MeasureText(0, spans[i])
+		p.RichText(r.X+xs[i]*r.W-widths[i]/2, chart.Y(r, y.At(max(s.values[i], min(0, y.Hi))))-h-8, 0, spans[i])
+	}
 }

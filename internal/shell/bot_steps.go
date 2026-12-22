@@ -335,7 +335,7 @@ func (s *Shell) botSteps(c *ui.Context, pal *palette, g *botStepGroup) {
 			flush(false)
 			s.replyMarkdown(pal, t.v, t.tk)
 			ui.Column(c).Key("answer").Margin(8, 0, 0, 0).Children(func() {
-				markdown.Stream(c, openUIMessage(g.answer.Text, true), t.tk.liveMD)
+				markdown.Stream(c, g.answer.Text, t.tk.liveMD)
 			})
 			return
 		}

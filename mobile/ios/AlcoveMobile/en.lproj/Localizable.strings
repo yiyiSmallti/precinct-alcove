@@ -506,7 +506,7 @@
 "Ed25519 双向签名" = "Mutual Ed25519";
 "近 7 天 · 按会话最后更新日" = "Last 7 days · By last chat update";
 "隔离运行页面脚本" = "Run page scripts in isolation";
-"OpenUI 交互界面" = "Interactive OpenUI view";
+"智能界面" = "Intelligent UI";
 "请在 iPhone 的系统设置中允许 AlcoveGO 发送通知。" = "Allow notifications for AlcoveGO in iPhone Settings.";
 "无法注册 Apple 推送，请检查网络和应用签名。" = "Couldn’t register for Apple push notifications. Check your connection and app signature.";
 "已登记 %lld 台，%lld 台尚未登记。重新打开 App 时会重试。" = "Registered %lld computers. %lld remaining. The app will retry when reopened.";

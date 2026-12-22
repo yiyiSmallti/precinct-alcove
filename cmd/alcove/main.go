@@ -443,7 +443,6 @@ func main() {
 		win := mygo.NewWindow(opts)
 		s.MainWindow = win
 		s.Post = win.Update
-		s.EnableOpenUI(win)
 		s.UseSystemKeyboard()
 		s.SetWindowMaterial = func(on bool) {
 			if on {

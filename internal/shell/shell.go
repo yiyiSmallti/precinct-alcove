@@ -68,7 +68,6 @@ type Shell struct {
 
 	App *app.App
 	windowHooks
-	openUIViews map[*openUIBlock]bool
 	sharedReply *markdown.Options
 
 	mu            sync.Mutex
