@@ -13,9 +13,8 @@ import (
 
 var icDot = icon(`<circle cx="12" cy="12" r="4"/>`)
 
-// notificationBell is the rail's bell: the notifications of the last days,
-// with a count of the unread ones. It sits low on the rail, above 反馈 and
-// 设置, so the pages above it keep their places.
+// notificationBell is the bell at the sidebar's head: the notifications of the last days,
+// with a count of the unread ones.
 func (s *Shell) notificationBell(c *ui.Context, pal *palette) {
 	h := &s.notifications.history
 	unread := s.unreadNotices()
@@ -23,10 +22,10 @@ func (s *Shell) notificationBell(c *ui.Context, pal *palette) {
 	if unread > 0 {
 		label = txn("通知记录 · %d 条未读", unread)
 	}
-	b := s.railButton(c.Key("notice-bell"), pal, icBell, tx("通知"), label, h.open)
+	b := iconButton(c.Key("notice-bell"), pal, icBell, label, h.open).Size(headBtn, headBtn)
 	if unread > 0 {
 		b.Children(func() {
-			ui.Row(c).Absolute().Top(0).Right(4).MinWidth(24).Height(24).AlignItems(ui.Center).IgnoreInput(true).Children(func() { countTag(c, pal.running, unread) })
+			ui.Row(c).Absolute().Top(-4).Left(16).AlignItems(ui.Center).IgnoreInput(true).Children(func() { countTag(c, pal.running, unread) })
 		})
 	}
 	if b.Clicked() {
@@ -36,7 +35,7 @@ func (s *Shell) notificationBell(c *ui.Context, pal *palette) {
 		}
 	}
 	ui.PopoverBase(c, b, &h.open, func(panel ui.Element) {
-		floatSurface(c, pal, panel.AttachTo(b, ui.AnchorBottomEnd, ui.AnchorBottomStart).MarginStart(8).Width(360).Padding(4))
+		floatSurface(c, pal, panel.AttachTo(b, ui.AnchorBottomStart, ui.AnchorTopStart).Margin(4, 0, 0).Width(360).Padding(4))
 		s.noticeList(c, pal)
 	})
 }

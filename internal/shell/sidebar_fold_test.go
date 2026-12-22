@@ -1,6 +1,6 @@
 package shell
 
-// 侧栏能收起来：窄窗里把左侧列表折掉，页面多出它的宽度，轨道上的按钮把它
+// 侧栏能收起来：窄窗里把左侧列表折掉，页面多出它的宽度，页面上方那一行的按钮把它
 // 放回来。(queue-r5-layout 3)
 
 import (
@@ -10,13 +10,13 @@ import (
 )
 
 // sidebarDrawn reports whether the sidebar's list is there, by 新任务 at its
-// head: the pages' names are on the rail, which never folds.
+// tasks' line.
 func sidebarDrawn(tt *ui.Tester) bool {
 	_, ok := tt.Find("侧栏新任务")
 	return ok
 }
 
-// TestSidebarFoldsAwayAndBack: the rail folds the sidebar away and brings it
+// TestSidebarFoldsAwayAndBack: the switch folds the sidebar away and brings it
 // back, the page taking the width it leaves.
 func TestSidebarFoldsAwayAndBack(t *testing.T) {
 	s, tt := newShell(t)
@@ -82,7 +82,7 @@ func TestNarrowWindowKeepsTheConversationWide(t *testing.T) {
 }
 
 // TestNarrowWindowKeepsTheWayBack: a window too narrow for the list still
-// has the rail's switch, so a sidebar folded by the width can be asked for
+// has the switch, so a sidebar folded by the width can be asked for
 // and put back. (queue-r8-layout 3)
 func TestNarrowWindowKeepsTheWayBack(t *testing.T) {
 	s, tt := newShell(t)
@@ -93,7 +93,7 @@ func TestNarrowWindowKeepsTheWayBack(t *testing.T) {
 		t.Fatalf("a 1000-wide window shows the sidebar; texts: %v", tt.Texts())
 	}
 	if err := tt.Click("展开侧栏"); err != nil {
-		t.Fatalf("the rail has no way back to the sidebar in a narrow window: %v; texts: %v", err, tt.Texts())
+		t.Fatalf("there is no way back to the sidebar in a narrow window: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
 	if !sidebarDrawn(tt) {

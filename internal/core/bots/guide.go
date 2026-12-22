@@ -64,7 +64,7 @@ var fieldWhat = map[string]string{
 	"permissions.network":              "沙盒里能访问的域名；* 是放开全部（要单独勾选）",
 	"permissions.secrets":              "能用的密钥名（从钥匙串取，只作环境变量）",
 	"permissions.send":                 "外发目标 → confirm（每次确认）或 auto（不问就发，要单独勾选）",
-	"permissions.assign":               "能给哪些 bot 派卡（bot id，* 是谁都行）",
+	"permissions.assign":               "不用写：bot 之间不互相派卡，写了也不生效",
 	"permissions.budget":               "卡片预算",
 	"permissions.budget.cardsPerDay":   "每天最多几张卡",
 	"permissions.budget.tokensPerCard": "每张卡最多多少 token",

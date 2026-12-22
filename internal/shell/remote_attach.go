@@ -16,11 +16,6 @@ import (
 
 func (s *Shell) remoteAttachments(v *wsView, tk *taskView, input *string, text string, next func(string)) {
 	rc := s.remote.activeClient
-	if tk == nil && v.draftBot != "" {
-		setDraft(input, text)
-		s.notice = tx("请选择目标设备上的任务或终端接收附件")
-		return
-	}
 	if !s.canAttach() || s.remote.uploading[input] {
 		setDraft(input, text)
 		s.notice = tx("暂时无法上传附件")
@@ -32,7 +27,7 @@ func (s *Shell) remoteAttachments(v *wsView, tk *taskView, input *string, text s
 	s.remote.uploading[input] = true
 	wasBusy := tk != nil && (tk.session.Running() || tk.starting)
 	files := slices.Clone(composerAttach[input])
-	ws, kind, bot := v.ws.ID, v.draftRuntime, v.draftBot
+	ws, kind := v.ws.ID, v.draftRuntime
 	s.notice = fmt.Sprintf(tx("正在向「%s」上传附件…"), s.remote.activeName)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
@@ -50,7 +45,7 @@ func (s *Shell) remoteAttachments(v *wsView, tk *taskView, input *string, text s
 		s.post(func() {
 			delete(s.remote.uploading, input)
 			if rc != s.remote.activeClient || s.views[ws] != v || tk != nil && v.tasks[tk.meta.ID] != tk ||
-				tk == nil && (v.draftRuntime != kind || v.draftBot != bot) || !slices.Equal(composerAttach[input], files) || !s.canControlDesktop() {
+				tk == nil && v.draftRuntime != kind || !slices.Equal(composerAttach[input], files) || !s.canControlDesktop() {
 				err = errors.New("设备、会话或附件已变更，请重新发送")
 			}
 			if err != nil {

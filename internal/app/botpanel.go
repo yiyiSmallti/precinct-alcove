@@ -102,30 +102,3 @@ func (a *App) SetBotExecutors(id string, kinds []string) (bots.Bot, error) {
 	}
 	return a.PutBot(d, "")
 }
-
-// SetBotAssignee changes one contact in permissions.assign. The brain gets
-// local personal contacts by ID. A stale grant can always be removed.
-func (a *App) SetBotAssignee(id, target string, allow bool) (bots.Bot, error) {
-	if a.Bots == nil || id == bots.IndexID || isOrgBot(id) {
-		return bots.Bot{}, errors.New("这个 bot 的设定不在本机")
-	}
-	b, err := a.Bots.Get(id)
-	if err != nil {
-		return bots.Bot{}, err
-	}
-	if allow {
-		if target == id || target == bots.IndexID || isOrgBot(target) || target == "*" {
-			return bots.Bot{}, errors.New("只能添加本机的其他个人 Bot")
-		}
-		if other, ok := a.localBot(target); !ok || other.Home != a.Identity.ID || other.Source == bots.SourceOrg {
-			return bots.Bot{}, errors.New("这个 Bot 在本机不可用")
-		}
-		if b.CanAssign(target) {
-			return b, nil
-		}
-		b.Permissions.Assign = append(b.Permissions.Assign, target)
-	} else {
-		b.Permissions.Assign = slices.DeleteFunc(b.Permissions.Assign, func(k string) bool { return k == target })
-	}
-	return a.PutBot(b.Def, "")
-}

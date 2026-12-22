@@ -422,7 +422,7 @@ func (a *App) allLocalCards() []board.Card {
 
 func botInfo(b bots.Bot) sidecar.BotInfo {
 	info := sidecar.BotInfo{ID: b.ID, Name: b.SoulName, Signature: b.Signature, Source: b.Source, Home: b.Home, Dir: b.Dir, Persona: b.Persona(), Triggers: b.Triggers}
-	info.Permissions.Assign = append([]string{}, b.Permissions.Assign...)
+	info.Permissions.Assign = append([]string{}, b.Assignees()...)
 	info.Tools = append([]string{}, b.Tools...)
 	info.Executors = append([]string{}, b.Hands.Executors...)
 	return info
@@ -569,7 +569,7 @@ func (a *App) summaries(withOrg bool) []mesh.BotSummary {
 	cards := a.allLocalCards()
 	out := make([]mesh.BotSummary, 0, len(list))
 	for _, b := range list {
-		s := mesh.BotSummary{ID: b.ID, Name: b.SoulName, Signature: b.Signature, Avatar: b.Avatar, Source: b.Source, Home: b.Home, HomeName: a.Identity.Device, Status: "online", Assign: b.Permissions.Assign}
+		s := mesh.BotSummary{ID: b.ID, Name: b.SoulName, Signature: b.Signature, Avatar: b.Avatar, Source: b.Source, Home: b.Home, HomeName: a.Identity.Device, Status: "online", Assign: b.Assignees()}
 		if (b.Source == bots.SourceSelf || b.Source == bots.SourceImported) && !pol.Own {
 			s.Status = "disabled"
 			out = append(out, s)
@@ -1331,7 +1331,7 @@ func (a *App) createCard(ctx context.Context, in CardInput, origin string) (boar
 			return board.Card{}, errCard("bot %q 不在本机", by)
 		}
 		if !b.CanAssign(to.ID) {
-			return board.Card{}, errCard("assign: 「%s」不能给「%s」派卡（permissions.assign 里没有它）", b.SoulName, to.ID)
+			return board.Card{}, errCard("assign: 「%s」不能给「%s」派卡：bot 之间不互相转交，自己做完或请主人决定", b.SoulName, to.ID)
 		}
 		state = board.Proposed // owner review unless the parent dispatcher approves below
 	}

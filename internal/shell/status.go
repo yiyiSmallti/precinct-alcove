@@ -27,7 +27,7 @@ type taskStatus struct {
 // which is why its count can be larger than the tasks that wait. It is
 // counted once (waitingWhere, over 待处理's entries) and every surface that
 // gives a number for what needs the user reads that count: 看板's badge in the
-// sidebar and the rail's dot, the board's 待处理 tab, the new-task page's
+// sidebar and its switch's dot, the board's 待处理 tab, the new-task page's
 // line and a task's overview (its own share). Index's line under her name
 // reads her share (indexWaiting), and a bot's row its own: what a bot's card
 // or dispatch asks for is that bot's, not Index's. It
@@ -83,10 +83,6 @@ const wordWaits = "等你确认"
 
 // wordPending is what needs the user, counted (待处理 · 3): see 待处理 above.
 const wordPending = "待处理"
-
-// wordAtWork is a bot's own work, at the end of its row in the sidebar and
-// over its page: how many of its cards run.
-const wordAtWork = "在跑"
 
 // taskGroups are the six states a task is in, each said once: its key, its
 // word and its mark (and so its color, markColor). This is the one table of

@@ -20,6 +20,7 @@ type Contributions struct {
 	Commands    []Command      `json:"commands,omitempty"`
 	Keybindings []Binding      `json:"keybindings,omitempty"`
 	Panels      []Panel        `json:"panels,omitempty"`
+	Pages       []WebPage      `json:"pages,omitempty"`
 	Status      []StatusItem   `json:"statusBarItems,omitempty"`
 	Themes      []Theme        `json:"themes,omitempty"`
 	Icons       []IconTheme    `json:"iconThemes,omitempty"`
@@ -57,6 +58,21 @@ type Panel struct {
 	Named
 	Items []PanelItem `json:"items"`
 }
+
+// WebPage is a page of the plugin's own in the window: an .html file of the
+// package, shown in an isolated web view with an entry among the window's pages.
+type WebPage struct {
+	Named
+	Entry string `json:"entry"`
+	Icon  string `json:"icon,omitempty"`
+}
+
+// PageIcons are the names a page's icon goes by.
+var PageIcons = []string{"puzzle", "chat", "inbox", "cloud", "folder", "file", "terminal", "gear"}
+
+// maxPages bounds the web pages of one plugin.
+const maxPages = 8
+
 type PanelItem struct {
 	Text    string `json:"text"`
 	Command string `json:"command,omitempty"`
@@ -191,6 +207,16 @@ func (c *Contributions) Check(sidecar bool, files map[string]bool) error {
 			}
 		}
 	}
+	pages := map[string]bool{}
+	for _, v := range c.Pages {
+		if !named("page", v.Named) || len(c.Pages) > maxPages || v.Icon != "" && !slices.Contains(PageIcons, v.Icon) {
+			return fmt.Errorf("网页无效：%s", v.ID)
+		}
+		if !pageFile(v.Entry, files) {
+			return fmt.Errorf("网页的入口必须是包内的 .html 文件：%s", v.Entry)
+		}
+		pages[v.ID] = true
+	}
 	for _, v := range c.Status {
 		if !claim("status", v.ID) || !labelOK(v.Text) || len(v.Tooltip) > 512 || v.Command != "" && cmds[v.Command].ID == "" || len(c.Status) > 8 {
 			return fmt.Errorf("状态栏项无效：%s", v.ID)
@@ -202,6 +228,8 @@ func (c *Contributions) Check(sidecar bool, files map[string]bool) error {
 		switch v.Action {
 		case "panel.open":
 			valid = panels[v.Target]
+		case "page.open":
+			valid = pages[v.Target]
 		case "status.update":
 			valid = status[v.Target] && labelOK(v.Text)
 		case "message":
@@ -277,7 +305,7 @@ func (c *Contributions) Check(sidecar bool, files map[string]bool) error {
 			if v.Preview != "" || len(v.Snippets) > 0 || !slices.Contains([]string{"", "text", "bytes"}, v.ContentKind) {
 				return fmt.Errorf("网页编辑器只能声明 entry 和 contentKind：%s", v.ID)
 			}
-			if !safeRel(v.Entry) || strings.Contains(v.Entry, `\`) || path.Clean(v.Entry) != v.Entry || !files[v.Entry] || strings.ToLower(path.Ext(v.Entry)) != ".html" {
+			if !pageFile(v.Entry, files) {
 				return fmt.Errorf("网页编辑器的入口必须是包内的 .html 文件：%s", v.Entry)
 			}
 		} else if v.ContentKind != "" || !slices.Contains([]string{"lines", "json", "checklist"}, v.Preview) {
@@ -290,6 +318,11 @@ func (c *Contributions) Check(sidecar bool, files map[string]bool) error {
 		}
 	}
 	return nil
+}
+
+// pageFile reports whether entry is an .html file of the package.
+func pageFile(entry string, files map[string]bool) bool {
+	return safeRel(entry) && !strings.Contains(entry, `\`) && path.Clean(entry) == entry && files[entry] && strings.ToLower(path.Ext(entry)) == ".html"
 }
 
 func validExtension(s string) bool {
@@ -326,6 +359,9 @@ func (c *Contributions) ReviewKey() string {
 	var places [][]string
 	for _, p := range c.Panels {
 		places = append(places, []string{"panel", p.ID})
+	}
+	for _, p := range c.Pages {
+		places = append(places, []string{"page", p.ID, p.Entry})
 	}
 	for _, v := range c.Status {
 		places = append(places, []string{"status", v.ID, v.Command})

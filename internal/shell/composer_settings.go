@@ -29,8 +29,7 @@ func (s *Shell) directoryChip(c *ui.Context, pal *palette, v *wsView, fit compos
 // runSettingsChip groups the task's permission and work mode.
 func (s *Shell) runSettingsChip(c *ui.Context, pal *palette, v *wsView, tk *taskView, fit composerFit) {
 	t := c.Theme()
-	_, toBot := s.draftBot(v)
-	if (tk == nil && toBot) || !s.showsPermission(v, tk) {
+	if !s.showsPermission(v, tk) {
 		return
 	}
 	mode := s.showsWorkMode(v, tk)

@@ -51,14 +51,7 @@ func TestSkillsPage(t *testing.T) {
 	tt.Frame()
 
 	// 技能 is a page under the sidebar's 更多.
-	if err := tt.Click("更多"); err != nil {
-		t.Fatalf("the sidebar has no 更多: %v (%v)", err, tt.Texts())
-	}
-	tt.Frame()
-	if err := tt.Click("技能"); err != nil {
-		t.Fatalf("更多 has no 技能: %v (%v)", err, tt.Texts())
-	}
-	tt.Frame()
+	openMore(t, tt, "技能")
 	if err := tt.Click("新建技能"); err != nil {
 		t.Fatalf("no 新建技能: %v (%v)", err, tt.Texts())
 	}

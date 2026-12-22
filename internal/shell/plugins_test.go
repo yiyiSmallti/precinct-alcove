@@ -62,10 +62,8 @@ func TestPluginInboxConversation(t *testing.T) {
 	s, tt := newShell(t)
 	f := withPlugin(s, "inbox", "settings_page")
 	tt.Frame()
-	// A plugin holding inbox gets a conversation view on the rail.
-	if err := tt.Click("日常助手"); err != nil {
-		t.Fatalf("no sidebar entry: %v (%v)", err, tt.Texts())
-	}
+	// A plugin holding inbox gets a conversation view in 更多页面.
+	openMore(t, tt, "日常助手")
 	tt.Frame()
 	s.Inbox("@precinct/daily", json.RawMessage(`{"id":"m1","kind":"message","text":"早上好，**今天**有 2 个提醒","ts":"2026-11-01T08:00:00Z"}`))
 	s.Inbox("@precinct/daily", json.RawMessage(`{"id":"c1","kind":"card","card":{"title":"提醒","body":"十点开会","actions":[{"id":"done","label":"知道了","style":"primary"},{"id":"snooze","label":"稍后"}]}}`))
@@ -130,13 +128,11 @@ func TestPluginSettingsPage(t *testing.T) {
 	s.Register("@precinct/daily", sidecar.Contribution{ID: "main", Type: "settings_page", Raw: json.RawMessage(page)})
 	s.Register("@precinct/daily", sidecar.Contribution{ID: "nav", Type: "sidebar_item", Raw: json.RawMessage(`{"id":"nav","type":"sidebar_item","title":"日常"}`)})
 	tt.Frame()
-	if err := tt.Click("日常"); err != nil {
-		t.Fatalf("sidebar item: %v (%v)", err, tt.Texts())
-	}
+	openMore(t, tt, "日常")
 	tt.Frame()
 	// What it does, the pages it brings and what it may do read on the first
 	// screen: the permissions are not behind a drawer.
-	if !tt.HasText("日常助手") || !tt.HasText("它的功能") || !tt.HasText("权限") || !tt.HasText("在设置里加自己的页面") || !tt.HasText("在左边栏加一个入口") {
+	if !tt.HasText("日常助手") || !tt.HasText("它的功能") || !tt.HasText("权限") || !tt.HasText("在设置里加自己的页面") || !tt.HasText("在「更多页面」里加一个入口") {
 		t.Fatalf("plugin page (what it is for, its pages and its permissions): %v", tt.Texts())
 	}
 	// The page that takes typing is the page's own: 页面 opens it, and the
@@ -377,9 +373,7 @@ func TestUnifiedPluginsPage(t *testing.T) {
 	tt.Frame()
 
 	// Clicking 侧栏 › 插件 opens the unified PagePlugins.
-	if err := tt.Click("插件"); err != nil {
-		t.Fatalf("click sidebar 插件: %v", err)
-	}
+	openMore(t, tt, "插件 · 有更新")
 	tt.Frame()
 	if s.page != PagePlugins {
 		t.Fatalf("sidebar 插件 opened %q, want %q", s.page, PagePlugins)

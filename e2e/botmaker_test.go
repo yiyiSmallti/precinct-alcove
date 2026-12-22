@@ -521,7 +521,7 @@ func TestBotMaker(t *testing.T) {
 	for _, it := range page.Items {
 		labels = append(labels, it.Label+"="+it.Value)
 	}
-	for _, want := range []string{"触发", "工具", "要的插件", "能去哪些设备", "能不能碰工作区", "网络", "密钥", "外发目标", "能给谁派卡", "预算"} {
+	for _, want := range []string{"触发", "工具", "要的插件", "能去哪些设备", "能不能碰工作区", "网络", "密钥", "外发目标", "预算"} {
 		if err == nil && !slices.ContainsFunc(page.Items, func(it bots.PermItem) bool { return it.Label == want }) {
 			err = fmt.Errorf("page lacks %s", want)
 		}

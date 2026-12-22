@@ -521,7 +521,14 @@ func TestIssueNoticesEndToEnd(t *testing.T) {
 	}
 	s.mu.Unlock()
 	shot("02-agui-chat-keeps-all")
-	if err := tt.Click("通知"); err != nil {
+	bell := "通知记录" // the bell's name carries the unread count
+	for _, text := range tt.Texts() {
+		if strings.HasPrefix(text, bell+" · ") {
+			bell = text
+			break
+		}
+	}
+	if err := tt.Click(bell); err != nil {
 		t.Error(err)
 	}
 	shot("03-notification-history")

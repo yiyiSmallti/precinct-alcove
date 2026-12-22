@@ -13,9 +13,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
-	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/catalog"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
@@ -1258,25 +1256,10 @@ func (s *Shell) executorChip(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 	if !s.isRuntimeReady(curKind) && !strings.HasPrefix(curKind, draftTerminal) {
 		name = s.runtimeGoneTitle(curKind)
 	}
-	// 交给 is who takes the task: Index, who runs it here on a runtime of
-	// the user's choosing, or one of the bots, whose card it becomes. Both
-	// are in the one menu; a bot's task runs as the bot sets it.
-	ct, toBot := s.draftBot(v)
 	who := tx("交给 ") + name
-	if toBot {
-		who = tx("交给 ") + ct.Name
-	}
-	tip := tx("交给谁做这个任务；任务开始后固定")
-	if toBot {
-		tip = tx("交给「") + ct.Name + tx("」：它按自己的设定跑，任务开始后固定")
-	}
-	chip := composerChip(c, pal, "rt-pick", tx("运行时"), false).Tooltip(tip).Shrink(0)
+	chip := composerChip(c, pal, "rt-pick", tx("运行时"), false).Tooltip(tx("选择驱动这个任务的运行时；任务开始后固定")).Shrink(0)
 	chip.Children(func() {
-		if toBot {
-			s.botFace(c, ct, 16)
-		} else {
-			s.executorMark(c, curKind, 16)
-		}
+		s.executorMark(c, curKind, 16)
 		if fit.executor {
 			ui.Text(c, who).FontSize(12).FontWeight(600).TextColor(t.Text).SingleLine().Ellipsis("…").MaxWidth(fit.wide(180))
 		}
@@ -1284,88 +1267,73 @@ func (s *Shell) executorChip(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 			ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
 		}
 	})
-	chip.PopoverMenuButton(func(mn *ui.Menu) { s.assigneeMenu(mn, v, curKind, defKind, name, toBot) })
+	chip.PopoverMenuButton(func(mn *ui.Menu) { s.runtimePickMenu(mn, v, curKind, name) })
 }
 
-// assigneeMenu is 交给's menu: Index first, then the bots, then the runtime
-// Index would run on. Selecting a runtime also leaves bot assignment.
-func (s *Shell) assigneeMenu(mn *ui.Menu, v *wsView, curKind, defKind, curName string, toBot bool) {
-	if mn.Item(tx("交给「") + s.agentName() + "」").Radio(!toBot && curKind == alrt.KindIndex).Chosen() {
-		v.draftBot, v.draftRuntime = "", alrt.KindIndex
-		if defKind == alrt.KindIndex {
-			v.draftRuntime = ""
+// runtimeChoice is a runtime a new task may be given to: why is the reason
+// it cannot take the workspace's tasks, "" when it can.
+type runtimeChoice struct {
+	kind, label, why string
+}
+
+// runtimeChoices are the ready runtimes as a new task in v offers them. An
+// organization workspace refuses what the launch would refuse, with the
+// reason on the item rather than after the first prompt.
+func (s *Shell) runtimeChoices(v *wsView) []runtimeChoice {
+	defKind := s.settings.ProjectRuntime(v.ws.ID)
+	org := v.ws.OwnerName() == cloisterPluginName
+	orgReadOnly := org && s.orgReadOnlyFor(v.ws.ID)
+	var out []runtimeChoice
+	for _, rt := range s.readyRuntimes() {
+		ch := runtimeChoice{kind: rt.Kind, label: s.runtimeTitle(rt.Kind)}
+		if rt.Kind == defKind {
+			ch.label += tx("（默认）")
 		}
-	}
-	var sessions []agents.Agent
-	device := s.remote.activeID
-	if !s.isRemote() && s.App != nil && s.App.Identity != nil {
-		device = s.App.Identity.ID
-	}
-	if s.canControlDesktop() {
-		sessions = s.sessionAgents()
-	}
-	for _, ct := range s.otherContacts() {
-		// Only the automatically registered contact for this same CLI on
-		// this device duplicates a terminal choice. Names are not unique.
-		if ct.Source == bots.SourceLocalAgent && ct.Home == device &&
-			slices.ContainsFunc(sessions, func(a agents.Agent) bool { return a.ID == ct.ID }) {
-			continue
+		switch {
+		case org && (rt.Mode == "native" || strings.HasSuffix(rt.Kind, "-native")):
+			ch.why = tx("组织工作区的模型调用要经过组织网关，本机模式不支持")
+		case orgReadOnly && !rt.ReadOnly:
+			ch.why = tx("组织工作区现在只读（写入权在别处），这个执行者做不到只读")
 		}
-		key := ct.Home + "/" + ct.ID
-		if mn.Item(tx("交给「") + ct.Name + "」").Radio(toBot && v.draftBot == key).Chosen() {
-			v.draftBot = key
-		}
+		out = append(out, ch)
 	}
-	mn.Separator()
-	if toBot {
-		curKind = "" // choosing any runtime returns the task to the workspace
+	return out
+}
+
+// pickRuntime gives v's new task to kind; the default is kept as no pick,
+// so the task follows a default changed later.
+func (s *Shell) pickRuntime(v *wsView, kind string) {
+	v.draftRuntime = kind
+	if kind == s.settings.ProjectRuntime(v.ws.ID) {
+		v.draftRuntime = ""
 	}
-	s.runtimePickMenu(mn, v, curKind, defKind, curName, sessions)
 }
 
 // runtimePickMenu lists who can run a new task: the readies, the user's own
 // agents (ADR 0014「入口」), and the way to the settings.
-func (s *Shell) runtimePickMenu(mn *ui.Menu, v *wsView, curKind, defKind, curName string, sessions []agents.Agent) {
-	if curKind != "" && !s.isRuntimeReady(curKind) && !strings.HasPrefix(curKind, draftTerminal) {
+func (s *Shell) runtimePickMenu(mn *ui.Menu, v *wsView, curKind, curName string) {
+	if !s.isRuntimeReady(curKind) && !strings.HasPrefix(curKind, draftTerminal) {
 		mn.Item(curName).Radio(true).Disabled(true)
 	}
-	// An organization workspace refuses what the launch would refuse,
-	// with the reason on the item rather than after the first prompt.
-	org := v.ws.OwnerName() == cloisterPluginName
-	orgReadOnly := org && s.orgReadOnlyFor(v.ws.ID)
-	for _, rt := range s.readyRuntimes() {
-		itemLabel := s.runtimeTitle(rt.Kind)
-		if rt.Kind == defKind {
-			itemLabel += tx("（默认）")
-		}
-		why := ""
-		switch {
-		case org && (rt.Mode == "native" || strings.HasSuffix(rt.Kind, "-native")):
-			why = tx("组织工作区的模型调用要经过组织网关，本机模式不支持")
-		case orgReadOnly && !rt.ReadOnly:
-			why = tx("组织工作区现在只读（写入权在别处），这个执行者做不到只读")
-		}
-		if why != "" {
-			mn.Item(itemLabel + " · " + why).Radio(rt.Kind == curKind).Disabled(true)
+	for _, rt := range s.runtimeChoices(v) {
+		if rt.why != "" {
+			mn.Item(rt.label + " · " + rt.why).Radio(rt.kind == curKind).Disabled(true)
 			continue
 		}
-		if mn.Item(itemLabel).Radio(rt.Kind == curKind).Chosen() {
-			v.draftBot = ""
-			if rt.Kind == defKind {
-				v.draftRuntime = ""
-			} else {
-				v.draftRuntime = rt.Kind
-			}
+		if mn.Item(rt.label).Radio(rt.kind == curKind).Chosen() {
+			s.pickRuntime(v, rt.kind)
 		}
 	}
 	// The user's own agents, in a terminal session (ADR 0014「入口」), on
 	// this device or its resident host (sessionAgents).
-	if len(sessions) > 0 {
-		mn.Separator()
-		for _, a := range sessions {
-			k := draftTerminal + a.ID
-			if mn.Item(s.runtimeTitle(k)).Radio(curKind == k).Chosen() {
-				v.draftBot, v.draftRuntime = "", k
+	if s.canControlDesktop() {
+		if sessions := s.sessionAgents(); len(sessions) > 0 {
+			mn.Separator()
+			for _, a := range sessions {
+				k := draftTerminal + a.ID
+				if mn.Item(s.runtimeTitle(k)).Radio(curKind == k).Chosen() {
+					v.draftRuntime = k
+				}
 			}
 		}
 	}

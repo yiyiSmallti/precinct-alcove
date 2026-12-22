@@ -109,7 +109,7 @@ func (s *Shell) designDraft(v *wsView, task string) *string {
 		}
 		return &tk.input
 	}
-	if task != "" || v.draftBot != "" || strings.HasPrefix(v.draftRuntime, draftTerminal) {
+	if task != "" || strings.HasPrefix(v.draftRuntime, draftTerminal) {
 		return nil
 	}
 	return &v.draft

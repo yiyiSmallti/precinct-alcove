@@ -39,13 +39,13 @@ func (s *Shell) historyAllowed(v *wsView) bool {
 	return s.App != nil && !s.isRemote() && v != nil && v.ws.OwnerName() == workspace.Personal
 }
 
-// historyPage is 历史 on the rail; false where there is no history to show.
+// historyPage is 历史 in 更多页面; false where there is no history to show.
 func (s *Shell) historyPage() (morePage, bool) {
 	home := s.historyHome()
 	if home == nil || s.scope == scopeOrg {
 		return morePage{}, false
 	}
-	return morePage{key: navHistory, title: tx("历史"), ic: icHistory,
+	return morePage{key: navHistory, title: tx("历史"),
 		open: func() { s.openHistory(home) },
 		here: func() bool {
 			return s.page == pageWS+home.ws.ID && s.sideShown(home) && s.sideOf(home).cur == string(tabHistory)

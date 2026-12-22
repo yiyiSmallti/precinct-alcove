@@ -153,9 +153,8 @@ type BotInfo struct {
 	// its cards are coding tasks (ADR 0011), the worktree on the device
 	// the card's workspace is on.
 	Coding bool `json:"coding,omitempty"`
-	// Executors is bot.json's hands.executors: the runtimes its owner let it
-	// hand work to (the panel's 可交给). Empty leaves the choice to the
-	// brain among every ready runtime, as before.
+	// Executors is bot.json's hands.executors: the runtimes that may drive
+	// its work (picked in its box). Empty: the host starts none for it.
 	Executors []string `json:"executors,omitempty"`
 	// OrgIssueRepos are the repository patterns of the organisation's code
 	// Issues this member's own bot may take on this device (bot.json
@@ -645,7 +644,7 @@ type UISink interface {
 // Contribution is one declarative UI element. Raw is the whole object.
 type Contribution struct {
 	ID   string `json:"id"`
-	Type string `json:"type"` // settings_page | sidebar_item | card | inbox_intro
+	Type string `json:"type"` // settings_page | sidebar_item | web_page | card | inbox_intro
 	Raw  json.RawMessage
 }
 
@@ -653,6 +652,7 @@ type Contribution struct {
 var contributionCaps = map[string]string{
 	"settings_page": "settings_page",
 	"sidebar_item":  "sidebar_item",
+	"web_page":      "web_page",
 	"card":          "inbox",
 	"inbox_intro":   "inbox",
 }

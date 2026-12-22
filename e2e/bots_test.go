@@ -16,8 +16,8 @@
 //  5. A card given to alpha does not go queued → running → waiting with
 //     the question, or the answer does not reach the work, or it never ends
 //     done with its deliverable.
-//  6. A card alpha gives beta lands queued instead of proposed, or the
-//     fourth level of a card chain is accepted.
+//  6. alpha can still give beta a card (bots do not hand work to each
+//     other), or the fourth level of a card chain is accepted.
 //  7. A card bound to a workspace is missing from the task panel.
 //  8. A schedule trigger never makes its card.
 //
@@ -68,8 +68,8 @@ type botsModel struct {
 	mu sync.Mutex
 	// bodies are the requests of each bot's main session.
 	bodies map[string][]string
-	// deep is what card_create answered for the fourth level.
-	deep string
+	// refused is what card_create answered alpha's card for beta.
+	refused string
 	// asked counts the task session's questions.
 	asked int
 }
@@ -194,20 +194,14 @@ func (m *botsModel) respond(body []byte) (*fakemodel.ToolCall, string) {
 		if mm := cardIDRe.FindStringSubmatch(text); mm != nil {
 			id = mm[1]
 		}
+		if calls == 1 {
+			m.refused = lastResult
+		}
 		plan = []fakemodel.ToolCall{
 			{Name: "card_create", Input: map[string]any{"title": "核对周报里的数字", "assignee": "beta", "parent": id}},
 			{Name: "orchestrator_route", Input: map[string]any{"decisions": []any{map[string]any{
 				"kind": "accept", "trigger_id": trigger, "title": "整理周报", "worktree_name": "weekly-report",
 				"acknowledgement": "好的，我来整理这周的周报。"}}}},
-		}
-	case bot == "alpha" && strings.Contains(text, "派第四层"):
-		parent := cardIDAnyRe.FindString(text)
-		plan = []fakemodel.ToolCall{{Name: "card_create", Input: map[string]any{"title": "第四层卡片", "assignee": "beta", "parent": parent}}}
-		if calls == 1 {
-			m.deep = lastResult
-		}
-		if calls >= 1 {
-			plan = append(plan, reply("第四层派卡的结果："+m.deep), ignore)
 		}
 	case strings.Contains(text, "跨设备"):
 		plan = []fakemodel.ToolCall{reply("收到你从另一台设备发来的消息。"), ignore}
@@ -659,22 +653,30 @@ func TestBots(t *testing.T) {
 		return
 	}
 
-	// B2 · 6: alpha gave beta a card on the way; it is a proposal.
-	var proposal board.Card
-	err = waitFor(func() bool {
-		cards, _ := devA.Board.List()
+	// B2 · 6: alpha tried to give beta a card on the way: refused, though
+	// its bot.json still names beta in permissions.assign.
+	bm.mu.Lock()
+	refused := bm.refused
+	bm.mu.Unlock()
+	err = nil
+	if !strings.Contains(refused, "不互相转交") {
+		err = fmt.Errorf("card_create answered %s", refused)
+	}
+	if cards, _ := devA.Board.List(); err == nil {
 		for _, x := range cards {
-			if x.ParentID == card.ID && x.Assignee == "beta" {
-				proposal = x
-				return true
+			if x.ParentID == card.ID {
+				err = fmt.Errorf("a refused card was stored: %+v", x)
 			}
 		}
-		return false
-	}, 10*time.Second)
-	if err == nil && (proposal.State != board.Proposed || proposal.Origin != "bot:alpha" || proposal.Depth != 2) {
-		err = fmt.Errorf("proposal %+v", proposal)
 	}
-	r.step("alpha 接活时用 card_create 给 beta 派卡：落在「提议」（proposed），origin bot:alpha，深度 2", err, proposal.ID)
+	r.step("alpha 接活时用 card_create 给 beta 派卡：被拒（bot 之间不互相转交），看板上没有这张", err, refused)
+
+	// The owner may still split the work.
+	child, err := devA.CreateCard(ctx, app.CardInput{Title: "核对数字", Assignee: "beta", ParentID: card.ID})
+	if err == nil && child.Depth != 2 {
+		err = fmt.Errorf("child at depth %d", child.Depth)
+	}
+	r.step("主人在 alpha 的卡片下给 beta 建子卡：深度 2", err, child.ID)
 
 	_, err = devA.CardAction(ctx, mesh.CardUpdateRequest{ID: card.ID, Action: "answer", Text: "发给老板"})
 	if err == nil {
@@ -692,63 +694,54 @@ func TestBots(t *testing.T) {
 		fmt.Sprintf("状态 %s · 交付物 %s", strings.Join(seen(card.ID), " → "), del))
 
 	// B2 · 6: the fourth level is refused.
-	if proposal.ID != "" {
-		third, terr := devA.CreateCard(ctx, app.CardInput{Title: "第三层卡片", Assignee: "beta", ParentID: proposal.ID})
+	if child.ID != "" {
+		third, terr := devA.CreateCard(ctx, app.CardInput{Title: "第三层卡片", Assignee: "beta", ParentID: child.ID})
 		err = terr
 		if err == nil && third.Depth != 3 {
 			err = fmt.Errorf("third at depth %d", third.Depth)
 		}
+		deep := ""
 		if err == nil {
-			devA.SendToBot(ctx, "", "alpha", "派第四层，挂在 "+third.ID+" 下")
-			_, err = botReply(devA, home, "alpha", "第四层派卡的结果", 90*time.Second)
-		}
-		bm.mu.Lock()
-		deep := bm.deep
-		bm.mu.Unlock()
-		if err == nil && !strings.Contains(deep, "3 层") {
-			err = fmt.Errorf("card_create answered %s", deep)
-		}
-		if err == nil {
-			cards, _ := devA.Board.List()
-			for _, x := range cards {
-				if x.Title == "第四层卡片" {
-					err = fmt.Errorf("a fourth-level card was stored")
-				}
+			_, derr := devA.CreateCard(ctx, app.CardInput{Title: "第四层卡片", Assignee: "beta", ParentID: third.ID})
+			if derr == nil || !strings.Contains(derr.Error(), "3 层") {
+				err = fmt.Errorf("the fourth level: %v", derr)
+			} else {
+				deep = derr.Error()
 			}
 		}
-		r.step("链深度上限：第三层卡片可建；alpha 再挂第四层，card_create 被拒（-32602，写明最多 3 层），看板上没有这张", err, deep)
+		r.step("链深度上限：第三层卡片可建，第四层被拒（写明最多 3 层）", err, deep)
 	} else {
-		r.skip("链深度上限", "没有提议卡片可挂")
+		r.skip("链深度上限", "没有子卡可挂")
 	}
 
 	// B2 · 4: the owner reassigns a card to another bot here (not Index):
 	// the action returns, and the board still answers after it.
-	if proposal.ID != "" {
+	if child.ID != "" {
 		type res struct {
 			c   board.Card
 			err error
 		}
 		done := make(chan res, 1)
 		go func() {
-			c, err := devA.CardAction(ctx, mesh.CardUpdateRequest{ID: proposal.ID, Action: "assign", Assignee: "alpha"})
+			c, err := devA.CardAction(ctx, mesh.CardUpdateRequest{ID: child.ID, Action: "assign", Assignee: "alpha"})
 			done <- res{c, err}
 		}()
 		var got board.Card
 		select {
 		case x := <-done:
 			got, err = x.c, x.err
-			if err == nil && (got.Assignee != "alpha" || got.State != board.Proposed) {
+			if err == nil && got.Assignee != "alpha" {
 				err = fmt.Errorf("reassigned %+v", got)
 			}
 		case <-time.After(10 * time.Second):
 			err = fmt.Errorf("assign did not return in 10s")
 		}
 		if err == nil {
-			if c, gerr := devA.Board.Get(proposal.ID); gerr != nil || c.Assignee != "alpha" {
+			if c, gerr := devA.Board.Get(child.ID); gerr != nil || c.Assignee != "alpha" {
 				err = fmt.Errorf("board after assign: %+v %v", c, gerr)
 			}
 		}
-		r.step("主人把 beta 的提议卡片改派给 alpha（非 Index 的 bot）：操作即时返回，卡片改到 alpha、仍在「提议」，看板读写不卡住", err, got.Assignee)
+		r.step("主人把 beta 的卡片改派给 alpha（非 Index 的 bot）：操作即时返回，卡片改到 alpha，看板读写不卡住", err, got.Assignee)
 		if err != nil {
 			return
 		}

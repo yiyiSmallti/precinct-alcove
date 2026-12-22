@@ -26,7 +26,10 @@ type Room struct {
 var quoted = regexp.MustCompile("(?ms)\x60\x60\x60.*?(?:\x60\x60\x60|\\z)|~~~.*?(?:~~~|\\z)|\x60[^\x60\\n]*\x60|^[ \\t]*>[^\\n]*|^(?:    |\\t)[^\\n]*|“[^”]*”|\"[^\"\\n]*\"|<quoted_room_history>.*?</quoted_room_history>")
 
 func word(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' }
-func (r Room) Recipients(text string, reply bool) ([]Member, error) {
+
+// Recipients are the members the owner's words name; none named, everyone in
+// a room that says so, else the first. Members never bring in each other.
+func (r Room) Recipients(text string) ([]Member, error) {
 	text = quoted.ReplaceAllString(text, " ")
 	members := append(slices.Clone(r.Members), Member{Name: "everyone"}, Member{Name: "所有人"})
 	var out []Member
@@ -63,22 +66,19 @@ func (r Room) Recipients(text string, reply bool) ([]Member, error) {
 			return nil, fmt.Errorf("@%s 对应多个成员，请改名后再试", best.Name)
 		}
 		if best.Name == "" {
-			if !reply && strings.TrimSpace(text[:i]) == "" {
+			if strings.TrimSpace(text[:i]) == "" {
 				return nil, fmt.Errorf("没有这个群成员，请检查 @ 后的名字")
 			}
 			continue
 		}
 		if best.ID == "" {
-			if !reply {
-				return slices.Clone(r.Members), nil
-			}
-			continue
+			return slices.Clone(r.Members), nil
 		}
 		if !slices.Contains(out, best) {
 			out = append(out, best)
 		}
 	}
-	if len(out) == 0 && !reply && len(r.Members) > 0 {
+	if len(out) == 0 && len(r.Members) > 0 {
 		if r.All {
 			return slices.Clone(r.Members), nil
 		}

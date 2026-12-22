@@ -9,6 +9,19 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 )
 
+// grantAssign writes permissions.assign into a bot's own file.
+func grantAssign(t *testing.T, a *App, id string, to ...string) {
+	t.Helper()
+	b, err := a.Bots.Get(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Permissions.Assign = to
+	if _, err := a.PutBot(b.Def, ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestBotAccessGrants(t *testing.T) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -20,21 +33,32 @@ func TestBotAccessGrants(t *testing.T) {
 	}
 	defer a.Close()
 	ctx, home := t.Context(), a.Identity.ID
-	for _, id := range []string{"code", "index", "*", OrgCodeID, "missing"} {
-		if _, err := a.SetBotAssignee("code", id, true); err == nil {
-			t.Fatalf("accepted assignment to %q", id)
+	// Bots do not hand work to each other, whatever an older bot.json grants.
+	grantAssign(t, a, "code", "maker", "*")
+	if _, err := a.createCard(ctx, CardInput{Assignee: "maker", Title: "准备周报"}, "bot:code"); err == nil {
+		t.Fatal("a bot gave another a card")
+	}
+	if list, _ := a.Board.List(); len(list) != 0 {
+		t.Fatalf("a refused card is on the board: %+v", list)
+	}
+	infos, err := a.BotInfos()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range infos {
+		if b.ID == "code" && len(b.Permissions.Assign) != 0 {
+			t.Fatalf("the brain is told of the grant: %v", b.Permissions.Assign)
 		}
 	}
-	for range 2 {
-		b, err := a.SetBotAssignee("code", "maker", true)
-		if err != nil || !slices.Equal(b.Permissions.Assign, []string{"maker"}) {
-			t.Fatalf("grant: %v, %v", b.Permissions.Assign, err)
-		}
-	}
-	in := CardInput{Assignee: "maker", Title: "准备周报"}
-	card, err := a.createCard(ctx, in, "bot:code")
+	// Loom's scripts for Mason are the exception, and wait for the owner.
+	in := CardInput{Assignee: "code", Title: "写脚本"}
+	card, err := a.createCard(ctx, in, "bot:maker")
 	if err != nil || card.State != board.Proposed {
 		t.Fatalf("expected a proposal for the owner, got %v, %v", card.State, err)
+	}
+	grantAssign(t, a, "maker")
+	if _, err := a.createCard(ctx, in, "bot:maker"); err == nil {
+		t.Fatal("could still assign after removal")
 	}
 
 	// Index is an explicit local choice. It stays out of peer snapshots,
@@ -44,7 +68,7 @@ func TestBotAccessGrants(t *testing.T) {
 		t.Fatal("Index usable before grant")
 	}
 	b, err := a.SetBotExecutors("code", []string{"index", "index"})
-	if err != nil || !b.CanAssign("maker") || !slices.Equal(b.Hands.Executors, []string{"index"}) {
+	if err != nil || !slices.Equal(b.Hands.Executors, []string{"index"}) {
 		t.Fatalf("executor grant: %v, %v", b.Def, err)
 	}
 	if _, err := a.hostOpen(ctx, "peer", "", req); err == nil {
@@ -64,12 +88,6 @@ func TestBotAccessGrants(t *testing.T) {
 	}
 	if _, err := a.hostOpen(ctx, home, "", req); err != nil {
 		t.Fatal(err)
-	}
-	if _, err := a.SetBotAssignee("code", "maker", false); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := a.createCard(ctx, in, "bot:code"); err == nil {
-		t.Fatal("could still assign after removal")
 	}
 	if _, err := a.SetBotExecutors("code", nil); err != nil {
 		t.Fatal(err)

@@ -383,7 +383,7 @@ func (a *App) sendRoom(ctx context.Context, id, text string, turn discussionTurn
 		return errors.New("没有这个群聊")
 	}
 	room := rooms[i]
-	queue, err := room.Recipients(text, false)
+	members, err := room.Recipients(text)
 	if err != nil {
 		return err
 	}
@@ -406,14 +406,7 @@ func (a *App) sendRoom(ctx context.Context, id, text string, turn discussionTurn
 	for _, v := range room.Members {
 		names = append(names, v.Name)
 	}
-	seen := map[string]bool{}
-	for len(queue) > 0 {
-		member := queue[0]
-		queue = queue[1:]
-		if seen[member.ID] {
-			continue
-		}
-		seen[member.ID] = true
+	for _, member := range members {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -432,7 +425,7 @@ func (a *App) sendRoom(ctx context.Context, id, text string, turn discussionTurn
 				}
 				history = line + history
 			}
-			answer, err = turn(ctx, b, "你是群聊成员 "+member.Name+"。成员有 "+strings.Join(names, "、")+"。只发自己的回复，需要转交时用 @名字 点名。不要透露私人记忆、私聊或凭据。当前不能操作工具。", history)
+			answer, err = turn(ctx, b, "你是群聊成员 "+member.Name+"。成员有 "+strings.Join(names, "、")+"。只发自己的回复，不要替别人回答，也不要把事转给别的成员。不要透露私人记忆、私聊或凭据。当前不能操作工具。", history)
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -443,13 +436,6 @@ func (a *App) sendRoom(ctx context.Context, id, text string, turn discussionTurn
 		}
 		if err = post(member.Name, answer, failed); err != nil {
 			return err
-		}
-		if !failed {
-			more, e := room.Recipients(answer, true)
-			if e != nil {
-				return e
-			}
-			queue = append(queue, more...)
 		}
 	}
 	return nil

@@ -42,6 +42,9 @@ func TestScreens(t *testing.T) {
 		tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
 		v := demo(t, s)
 		screenBots(t, s, tt)
+		s.mu.Lock()
+		s.settings.Interface.TasksOpen = false // as a user first sees it
+		s.mu.Unlock()
 		suffix := "light"
 		if dark {
 			suffix = "dark"

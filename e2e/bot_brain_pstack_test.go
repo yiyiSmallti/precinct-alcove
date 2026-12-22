@@ -16,8 +16,8 @@
 //     reaches the model as bare text, without poteto-mode's body.
 //  2. The brain is handed pstack's folder but, sealed off from Alcove's
 //     data folder (bot memory), may not read it: Index silently skips it.
-//  3. A bot that only gives cards to 编码 (assign code, no executors) gets
-//     none.
+//  3. An older bot.json that lets a bot give 编码 cards (assign code, no
+//     executors) still counts, though bots no longer hand work to each other.
 //  4. In an organisation, 编码's organisation instance gets none.
 //  5. A bot that gives out no coding work gets pstack, or the skills of
 //     another plugin (the personal-only one) come along with it.
@@ -184,8 +184,8 @@ func TestBotBrainPstack(t *testing.T) {
 	detail, err := want(agui.Dir, true)
 	r.step("阿桂（hands.executors 有 codex、pi，assign 含 code）的大脑拿到 pstack 的技能目录，且只有它；/poteto-mode 带着 poteto-mode 的正文进了模型请求（隔离了记忆的大脑读得到 pstack 包）", err, detail)
 	// 3.
-	detail, err = want(dispatcher.Dir, true)
-	r.step("只派卡给编码（assign 含 code、没有 hands.executors）的 bot 大脑也拿到 pstack", err, detail)
+	detail, err = want(dispatcher.Dir, false)
+	r.step("旧设定里 assign 含 code、没有 hands.executors 的 bot：bot 之间不再转交，大脑没有 pstack", err, detail)
 	// 5.
 	detail, err = want(writer.Dir, false)
 	r.step("不派编码活的 bot 大脑没有 pstack，也没有只给个人工作区的插件技能；/poteto-mode 只是普通文字", err, detail)

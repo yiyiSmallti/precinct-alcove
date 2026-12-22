@@ -128,8 +128,8 @@ func TestBotDirectory(t *testing.T) {
 }
 func TestBotRoomAddress(t *testing.T) {
 	r := Room{Members: []Member{{"a", "Ben"}, {"b", "Ben Lin"}, {"c", "编辑"}}}
-	for input, want := range map[string]string{"@ben lin, @编辑！": "bc", "\x60@Ben\x60\n> @编辑\n@Ben Lin": "b", "\x60\x60\x60\n@Ben\n\x60\x60\x60\nx@Ben.com “@编辑”": "", "@Ben @Ben": "a", "交给@编辑请复核": "", "，@编辑请复核": "c", "@everyone": ""} {
-		got, err := r.Recipients(input, true)
+	for input, want := range map[string]string{"@ben lin, @编辑！": "bc", "\x60@Ben\x60\n> @编辑\n@Ben Lin": "b", "\x60\x60\x60\n@Ben\n\x60\x60\x60\nx@Ben.com “@编辑”": "a", "@Ben @Ben": "a", "交给@编辑请复核": "a", "，@编辑请复核": "c", "@everyone": "abc"} {
+		got, err := r.Recipients(input)
 		var ids string
 		for _, m := range got {
 			ids += m.ID
@@ -138,10 +138,10 @@ func TestBotRoomAddress(t *testing.T) {
 			t.Fatalf("%s got %v %v", input, got, err)
 		}
 	}
-	if got, err := r.Recipients("@everyone", false); err != nil || len(got) != 3 {
+	if got, err := r.Recipients("@everyone"); err != nil || len(got) != 3 {
 		t.Fatal(got, err)
 	}
-	if _, err := r.Recipients("@陌生人", false); err == nil {
+	if _, err := r.Recipients("@陌生人"); err == nil {
 		t.Fatal("unknown recipient")
 	}
 }

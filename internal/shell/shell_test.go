@@ -77,6 +77,16 @@ func newShell(t *testing.T) (*Shell, *ui.Tester) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Many tests act on the tasks' rows in the sidebar; that they are folded
+	// until asked for is TestTasksFoldedUntilOpened's.
+	st, err := a.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Interface.TasksOpen = true
+	if err := a.SaveSettings(st); err != nil {
+		t.Fatal(err)
+	}
 	s := New(a)
 	// The bots' faces hold still, each in its mood's pose: a screen comes
 	// out the same every run.

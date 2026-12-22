@@ -256,7 +256,7 @@ func (s *Shell) botEditorBody(c *ui.Context, pal *palette, d *botDialog) {
 				}
 			}
 			for _, tool := range bots.BuiltinTools {
-				if bots.Allowed(e.Tools, tool.Name) || tool.Name == bots.MakeTool {
+				if bots.Allowed(e.Tools, tool.Name) || tool.Name == bots.MakeTool || tool.Name == bots.CardTool {
 					continue
 				}
 				if botToggle(c, pal, "add-"+tool.Name, tool.What, false) {
@@ -284,22 +284,6 @@ func (s *Shell) botEditorBody(c *ui.Context, pal *palette, d *botDialog) {
 			}
 		}
 	case "权限":
-		botHint(c, tx("允许派单给"))
-		if slices.Contains(e.Permissions.Assign, "*") {
-			if botToggle(c, pal, "grant-all", tx("全部 Bot"), true) {
-				toggleName(&e.Permissions.Assign, "*")
-			}
-			botHint(c, tx("取消全部授权后可单独选择成员"))
-		} else {
-			for _, ct := range s.otherContacts() {
-				if !s.manageable(ct) || ct.ID == e.ID {
-					continue
-				}
-				if botToggle(c, pal, "grant-"+ct.ID, ct.Name, slices.Contains(e.Permissions.Assign, ct.ID)) {
-					toggleName(&e.Permissions.Assign, ct.ID)
-				}
-			}
-		}
 		botHint(c, tx("允许使用的执行者"))
 		kinds := slices.Clone(e.Hands.Executors)
 		for _, v := range s.availRuntimes {

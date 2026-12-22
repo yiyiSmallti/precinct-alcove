@@ -103,11 +103,14 @@ func TestHiddenNavStaysInPalette(t *testing.T) {
 	s.mu.Unlock()
 	tt.Frame()
 	tt.Frame()
-	for _, label := range []string{"Issue", "自动化", "技能", "反馈", "历史"} {
+	boardClick(t, tt, "更多页面")
+	for _, label := range []string{"自动化", "Issue", "技能", "反馈", "历史"} {
 		if _, ok := tt.Find(label); !ok {
-			t.Fatalf("%s is not shown by default", label)
+			t.Fatalf("%s is not in 更多页面 by default", label)
 		}
 	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
 	s.mu.Lock()
 	entries := s.navEntries()
 	s.mu.Unlock()
@@ -122,6 +125,7 @@ func TestHiddenNavStaysInPalette(t *testing.T) {
 	s.mu.Unlock()
 	tt.Frame()
 	tt.Frame()
+	boardClick(t, tt, "更多页面")
 	for _, label := range []string{"Issue", "自动化", "技能", "反馈", "历史", "看板", "成果"} {
 		if _, ok := tt.Find(label); ok {
 			t.Errorf("%s still shows", label)
@@ -177,15 +181,15 @@ func TestSidebarWidthAndDetail(t *testing.T) {
 	s.mu.Unlock()
 	tt.Frame()
 	tt.Frame()
-	// The button over the list spans the sidebar less its padding.
-	new, row := deskRect(t, tt, "侧栏新任务"), deskRect(t, tt, "任务乙")
+	// A bot's row spans the sidebar less its padding.
+	new, row := deskRect(t, tt, s.agentName()), deskRect(t, tt, "任务乙")
 	if new.W != sideW-16 || tt.HasText("alcove/side") {
 		t.Fatalf("default: %v", new)
 	}
 	changeInterface(s, func(o *app.InterfaceOptions) { o.SidebarWidth, o.TaskDetail = sidebarNarrow, true })
 	tt.Frame()
 	tt.Frame()
-	if got := deskRect(t, tt, "侧栏新任务"); got.W != 224-16 {
+	if got := deskRect(t, tt, s.agentName()); got.W != 224-16 {
 		t.Fatalf("narrow: %v", got)
 	}
 	if got := deskRect(t, tt, "任务乙"); got.H != row.H+16 {

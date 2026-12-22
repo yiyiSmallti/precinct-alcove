@@ -66,7 +66,7 @@ func TestBotManageFlow(t *testing.T) {
 	}
 	var updates []bots.Post
 	var calls []string
-	err = a.sendRoom(t.Context(), r.ID, "@小文 检查文档", func(ctx context.Context, bot bots.Bot, mode, text string) (string, error) {
+	err = a.sendRoom(t.Context(), r.ID, "@小文 @Mason 检查文档", func(ctx context.Context, bot bots.Bot, mode, text string) (string, error) {
 		calls = append(calls, bot.ID)
 		if bot.ID == b.ID {
 			return "@Mason 请复核", nil
@@ -76,12 +76,22 @@ func TestBotManageFlow(t *testing.T) {
 		}
 		return "@小文 已复核", nil
 	}, func(p bots.Post) { updates = append(updates, p) })
+	// Each member the owner names answers once; naming each other brings
+	// nobody in again.
 	if err != nil || len(updates) != 3 || !slices.Equal(calls, []string{b.ID, "code"}) {
 		t.Fatal(calls, err)
 	}
 	rooms, err := a.BotRooms()
 	if err != nil || len(rooms) != 1 || len(rooms[0].Posts) != 3 {
 		t.Fatal(err, rooms)
+	}
+	calls = nil
+	err = a.sendRoom(t.Context(), r.ID, "@小文 再看一遍", func(ctx context.Context, bot bots.Bot, mode, text string) (string, error) {
+		calls = append(calls, bot.ID)
+		return "@Mason 请复核", nil
+	}, nil)
+	if err != nil || !slices.Equal(calls, []string{b.ID}) {
+		t.Fatal("a reply brought in another member", calls, err)
 	}
 	card, err := a.CreateCard(t.Context(), CardInput{Assignee: b.ID, Title: "检查", DoneMeans: "无死链"})
 	if err != nil {
