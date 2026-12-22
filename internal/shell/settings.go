@@ -126,17 +126,10 @@ func (s *Shell) setSectionOpen(key string, open bool) {
 func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 	tabs := s.settingsTabs()
 	tab := tabs[min(max(s.prefs.tab, 0), len(tabs)-1)]
-	pageHeader(c, pal, head{mark: func() {
-		// Settings is a page of its own, the task list put away while it
-		// shows: the way back to where the window was leads off it.
-		if iconButton(c, pal, icBack, tx("返回"), false).Clicked() {
-			s.leaveSettings()
-		}
-	}, parents: []crumb{{label: tx("设置")}}, title: tab.label, actions: func() {
+	pageHeader(c, pal, head{title: tab.label, actions: func() {
 		s.pageButtons(c, pal, s.waitingSummary(""))
 	}})
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-		s.settingsDirectory(c, pal, tabs)
 		s.beginSettingJump(c)
 		defer s.endSettingJump(c)
 		// The page stands in the middle of the room the directory leaves, at
@@ -188,12 +181,39 @@ func (s *Shell) leaveSettings() {
 	}
 }
 
-// settingsDirectory is the settings' left column: the pages grouped under
-// their headings, the chosen one lit, scrolled on its own. Deep links set
+// settingsDirW is the settings' directory's width.
+const settingsDirW float32 = 208
+
+// settingsInFront reports whether settings is what the window shows: a
+// review of changes opened over it takes the whole page.
+func (s *Shell) settingsInFront() bool {
+	return s.page == PageSettings && (s.gitReview == nil || s.isRemote()) && s.diff == nil && !s.gitHistoryCurrent()
+}
+
+// settingsHead is the line over the directory: the way back to where the
+// window was, standing where the sidebar's switch does on the other pages,
+// and what the pages under it are.
+func (s *Shell) settingsHead(c *ui.Context, pal *palette) {
+	left := float32(8)
+	if c.TitleBar().Left > 0 {
+		left = switchLeft(c)
+	}
+	ui.Row(c).Key("settings-head").Height(barHeight(c)).Padding(0, 8, 0, left).Gap(4).Shrink(0).AlignItems(ui.Center).DragWindow().Children(func() {
+		if iconButton(c, pal, icBack, tx("返回"), false).Size(headBtn, headBtn).Clicked() {
+			s.leaveSettings()
+		}
+		heading(c, s.extensionText("settings", tx("设置")), headingCard).SingleLine()
+	})
+}
+
+// settingsDirectory is the window's sidebar while settings shows: the pages
+// grouped under their headings, the chosen one lit, scrolled on its own. Deep links set
 // prefs.tab, and the directory follows it. Up and Down move the focus among
 // the rows; Enter opens the focused one.
-func (s *Shell) settingsDirectory(c *ui.Context, pal *palette, tabs []struct{ label string }) {
-	ui.Column(c).Width(208).Shrink(0).BorderWidth(0, 1, 0, 0).BorderColor(pal.hairline).Children(func() {
+func (s *Shell) settingsDirectory(c *ui.Context, pal *palette) {
+	tabs := s.settingsTabs()
+	s.settingsHead(c, pal)
+	ui.Column(c).Grow(1).Basis(0).MinHeight(0).Children(func() {
 		if s.settingsSearch(c, pal) {
 			return
 		}
@@ -229,7 +249,7 @@ func (s *Shell) settingsDirRow(c *ui.Context, pal *palette, tab int, label strin
 		if t.Dark {
 			share = 0.24
 		}
-		r.Background(t.Accent.Alpha(share).Over(pal.content))
+		r.Background(t.Accent.Alpha(share))
 	case r.Hovered():
 		r.Background(pal.hover)
 	}

@@ -96,6 +96,8 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 		case s.sidebarRailed(c):
 			side("rail", railWidth(c)).Children(func() { s.sidebarRail(c, pal, sum) })
 			pal.headRoom = max(0, switchLeft(c)+headBtn+8-railWidth(c))
+		case s.settingsInFront():
+			side("settings-directory", settingsDirW).Children(func() { s.settingsDirectory(c, pal) })
 		case c.TitleBar().Left > 0:
 			pal.headRoom = c.TitleBar().Left + TrafficLightX
 		}

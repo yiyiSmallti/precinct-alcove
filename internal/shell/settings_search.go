@@ -501,7 +501,7 @@ func (s *Shell) settingCommands() []command {
 func (s *Shell) settingsSearch(c *ui.Context, pal *palette) bool {
 	f := &s.finder
 	var field ui.Element
-	ui.Column(c).Padding(12, 8, 0).Children(func() {
+	ui.Column(c).Padding(4, 8, 0).Children(func() {
 		field = ui.SearchField(c.Key("settings-search"), &f.query).Placeholder(tx("搜索设置")).Label(tx("搜索设置"))
 	})
 	if strings.TrimSpace(f.query) == "" {

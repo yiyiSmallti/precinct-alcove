@@ -195,6 +195,15 @@ func TestSettingsInTheCorner(t *testing.T) {
 		if s.page != PageSettings {
 			t.Errorf("folded %v: 设置 opened %s", fold, s.page)
 		}
+		s.prefs.tab = tabOther
 		s.mu.Unlock()
+		tt.Frame()
+		tt.Frame()
+		// The way back is beside the window's buttons, over the directory;
+		// the page's own bar starts past it.
+		if r := deskRect(t, tt, "返回"); r.X < 74 || r.X+r.W > settingsDirW || r.Y+r.H/2 != 26 {
+			t.Errorf("folded %v: 返回 is at %v, not over the directory", fold, r)
+		}
+		shot(t, tt, fmt.Sprintf("set-page-%v", fold))
 	}
 }
