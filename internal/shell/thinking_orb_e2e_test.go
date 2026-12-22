@@ -16,7 +16,11 @@ package shell
 //     must differ.
 //   - With less motion asked for it still moves: then two frames a second
 //     apart must be the same, and still inked.
-//   - It is drawn where a step runs: once the held answer comes and the
+//   - Every wait shows the same orb, or a running step still has the
+//     spinner: the command while it runs and the thinking after
+//     each of two steps are held, and their still frames must be
+//     orb-wide and all different.
+//   - It stays on a turn that is over: once the held answer comes and the
 //     turn ends, 正在思考 and its ink are gone.
 //
 // Needs ALCOVE_E2E_NODE, ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES
@@ -70,11 +74,14 @@ func TestThinkingOrbEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer model.Close()
-	// The first answer runs a command; the second waits for the test, so
-	// the turn sits between its steps; the third ends it.
+	// The first answer runs a command that waits for a file. The second and
+	// third wait for the test, so the turn sits between its steps: the
+	// second then runs another command, the third ends the turn.
 	var mu sync.Mutex
 	calls := 0
-	held, release := make(chan struct{}), make(chan struct{})
+	held, next, held2, release := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var begin sync.Once
+	defer begin.Do(func() { close(next) })
 	var once sync.Once
 	defer once.Do(func() { close(release) })
 	model.Respond = func(body []byte) (*fakemodel.ToolCall, string) {
@@ -87,9 +94,13 @@ func TestThinkingOrbEndToEnd(t *testing.T) {
 		mu.Unlock()
 		switch n {
 		case 1:
-			return &fakemodel.ToolCall{Name: "bash", Input: map[string]any{"command": "ls -la", "description": "看看目录里有什么"}}, ""
+			return &fakemodel.ToolCall{Name: "bash", Input: map[string]any{"command": "until [ -f go.txt ]; do sleep 0.1; done; ls -la", "description": "列出文件"}}, ""
 		case 2:
 			close(held)
+			<-next
+			return &fakemodel.ToolCall{Name: "bash", Input: map[string]any{"command": "ls", "description": "再看一眼"}}, ""
+		case 3:
+			close(held2)
 			<-release
 		}
 		return nil, "目录里只有一个说明文件，按用途分两个子目录就好。"
@@ -162,7 +173,16 @@ func TestThinkingOrbEndToEnd(t *testing.T) {
 		}
 	}
 
-	// 1. The task sent; its command runs and ends; the next answer is held.
+	ink := func(words string) (image.Rectangle, []byte) {
+		tt.Frame()
+		r, ok := tt.Find(words)
+		if !ok {
+			return image.Rectangle{}, nil
+		}
+		return orbInkAt(tt.Image(), r)
+	}
+	// 1. The task sent and its command running; then it ends and the next
+	// answer is held.
 	s.mu.Lock()
 	s.newTask(ws.ID)
 	s.mu.Unlock()
@@ -170,6 +190,22 @@ func TestThinkingOrbEndToEnd(t *testing.T) {
 	fatal("点输入框", tt.Click("消息"), "")
 	tt.Type(orbPrompt)
 	tt.Key(0, ui.KeyEnter)
+	const step = "列出文件"
+	err = wait("命令在跑", func() bool { return hasExact(tt, step) && !hasExact(tt, wordThinking) })
+	fatal("命令在跑，步骤行写「"+step+"」", err, "")
+	// The row at work is found by its label, so only its height is read off
+	// it: its words start where the live line's do.
+	stepAt, ok := tt.Find(step)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	shot("00-orb-command")
+	stepImg := tt.Image()
+	tt.SetPreferences(ui.Preferences{})
+	if !ok {
+		t.Fatal("找不到步骤行")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "go.txt"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	err = func() error {
 		select {
 		case <-held:
@@ -182,17 +218,9 @@ func TestThinkingOrbEndToEnd(t *testing.T) {
 	fatal("命令跑完、等模型下一步时，对话底下一行写「"+wordThinking+"」", err, "")
 
 	// 2. The orb in the mark's place: wider than a mark, moving.
-	ink := func() (image.Rectangle, []byte) {
-		tt.Frame()
-		r, ok := tt.Find(wordThinking)
-		if !ok {
-			return image.Rectangle{}, nil
-		}
-		return orbInkAt(tt.Image(), r)
-	}
-	box1, px1 := ink()
+	box1, px1 := ink(wordThinking)
 	tt.Advance(500 * time.Millisecond)
-	box2, px2 := ink()
+	box2, px2 := ink(wordThinking)
 	shot("02-orb-moving")
 	switch {
 	case box1.Empty() || box2.Empty():
@@ -207,9 +235,9 @@ func TestThinkingOrbEndToEnd(t *testing.T) {
 
 	// 3. Less motion: one frame that stays.
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	box3, px3 := ink()
+	box3, px3 := ink(wordThinking)
 	tt.Advance(time.Second)
-	box4, px4 := ink()
+	box4, px4 := ink(wordThinking)
 	shot("03-orb-still")
 	tt.SetPreferences(ui.Preferences{})
 	err = nil
@@ -220,6 +248,31 @@ func TestThinkingOrbEndToEnd(t *testing.T) {
 		err = fmt.Errorf("少动画时隔一秒两帧不一样：%v → %v", box3, box4)
 	}
 	fatal("系统要少动画时思考球停在一帧", err, fmt.Sprintf("墨迹范围 %v", box3))
+
+	words, _ := tt.Find(wordThinking)
+	stepAt.X = words.X
+	boxA, pxA := orbInkAt(stepImg, stepAt)
+	begin.Do(func() { close(next) })
+	select {
+	case <-held2:
+		err = wait("第二步之后的「"+wordThinking+"」", func() bool { return hasExact(tt, wordThinking) })
+	case <-time.After(90 * time.Second):
+		err = fmt.Errorf("模型没收到第三次请求；界面：%v", tt.Texts())
+	}
+	fatal("又跑完一步，再次写「"+wordThinking+"」", err, "")
+	tt.Advance(time.Second)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	boxB, pxB := ink(wordThinking)
+	shot("03b-orb-next-thinking")
+	tt.SetPreferences(ui.Preferences{})
+	err = nil
+	switch wide := int(slotW) + 1; {
+	case boxA.Dx() <= wide || boxB.Dx() <= wide:
+		err = fmt.Errorf("墨迹只有 %d、%d 像素宽，不是思考球", boxA.Dx(), boxB.Dx())
+	case string(pxA) == string(pxB) || string(pxB) == string(px3) || string(pxA) == string(px3):
+		err = fmt.Errorf("三处的思考球有两处一样")
+	}
+	fatal("命令在跑、第一次思考、第二次思考，三处的思考球样式各不相同", err, fmt.Sprintf("墨迹范围 %v、%v、%v", boxA, box3, boxB))
 
 	// 4. The answer comes and the turn ends: the line and its orb go.
 	once.Do(func() { close(release) })

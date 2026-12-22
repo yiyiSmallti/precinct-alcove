@@ -372,9 +372,18 @@ func (s *Shell) skillSwitch(c *ui.Context, sk app.Skill) {
 	}
 }
 
+// skillAbout is what a skill does, for people: Alcove's own describes itself
+// to the model, at length and in one language.
+func skillAbout(name, description string) string {
+	if name == "intelligent-ui" {
+		return tx("在回复里直接画出图表、对比、示意图和能动手试算的界面")
+	}
+	return description
+}
+
 // skillRow is one skill in the list; it reports a click.
 func (s *Shell) skillRow(c *ui.Context, pal *palette, sk app.Skill, sel bool) bool {
-	line := sk.Description
+	line := skillAbout(sk.Name, sk.Description)
 	if line != "" && !sk.Enabled {
 		line = fmt.Sprintf(tx("已停用 · %s"), line)
 	}
@@ -441,7 +450,7 @@ func (s *Shell) skillHeader(c *ui.Context, pal *palette, sk app.Skill) {
 		}
 	}, func() {
 		if sk.Description != "" {
-			ui.Text(c, sk.Description).FontSize(13).TextColor(t.TextMuted).LineHeight(1.5).MaxLines(3).Ellipsis("…")
+			ui.Text(c, skillAbout(sk.Name, sk.Description)).FontSize(13).TextColor(t.TextMuted).LineHeight(1.5).MaxLines(3).Ellipsis("…")
 		}
 		ui.Column(c).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 			infoRow(c, pal, tx("来源"), func() { infoText(c, pal, s.skillScope(sk), false) })

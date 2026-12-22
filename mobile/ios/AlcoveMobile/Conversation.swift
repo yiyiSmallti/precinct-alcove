@@ -237,6 +237,29 @@ private struct Conversation: View {
     }
 }
 
+extension OrbState {
+    /// While a call runs: reading and searching search, writing composes, a
+    /// command solves, a subagent connects, anything else works.
+    static func running(_ row: TranscriptRow) -> OrbState {
+        if !row.agent.isEmpty { return .connecting }
+        switch ToolVerb.of(row.toolName).icon {
+        case "doc.text", "folder", "magnifyingglass", "globe": return .searching
+        case "doc.badge.plus", "pencil": return .composing
+        case "terminal": return .solving
+        case "person.2": return .connecting
+        default: return .working
+        }
+    }
+
+    /// While she thinks: each stretch takes the next of the states no tool
+    /// has, counted by the turn's calls before it, as the desktop counts.
+    static func thinking(after rows: [TranscriptRow]) -> OrbState {
+        let states: [OrbState] = [.breathing, .weaving, .shaping, .listening]
+        let calls = rows.reversed().prefix { $0.kind != .user }.filter { $0.kind == .tool }.count
+        return states[calls % states.count]
+    }
+}
+
 /// While the turn runs: what she is doing right now.
 private struct LiveLine: View {
     @Environment(AppModel.self) private var model
@@ -252,29 +275,11 @@ private struct LiveLine: View {
                 AgentAvatar(agent: chatAgent ?? model.contact(for: Permission.indexKind), size: 20)
                 // The words beside it say what she is doing; the orb only
                 // shows it, so VoiceOver reads the words alone.
-                ThinkingOrb(state: orbState(busy), size: .px20)
+                ThinkingOrb(state: busy.map(OrbState.running) ?? .thinking(after: rows), size: .px20)
                     .accessibilityHidden(true)
                 Text(line(busy)).font(.footnote).foregroundStyle(Pc.ink3).lineLimit(1).truncationMode(.middle)
             }
             .transition(.opacity)
-        }
-    }
-
-    /// The orb's state for what she is doing: thinking breathes, reading
-    /// and searching search, writing composes, a command solves, a
-    /// subagent connects, anything else works.
-    private func orbState(_ busy: TranscriptRow?) -> OrbState {
-        guard let b = busy else {
-            return rows.last?.kind == .reasoning ? .breathing : .working
-        }
-        if !b.agent.isEmpty { return .connecting }
-        switch ToolVerb.of(b.toolName).icon {
-        case "doc.text", "folder", "magnifyingglass", "globe": return .searching
-        case "doc.badge.plus", "pencil": return .composing
-        case "terminal": return .solving
-        case "person.2": return .connecting
-        case "list.bullet.clipboard": return .shaping
-        default: return .working
         }
     }
 

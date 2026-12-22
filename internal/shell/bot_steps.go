@@ -11,6 +11,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
+	"github.com/yiyiSmallti/precinct-alcove/internal/orb"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
@@ -335,7 +336,7 @@ func (s *Shell) botSteps(c *ui.Context, pal *palette, g *botStepGroup) {
 			flush(false)
 			s.replyMarkdown(pal, t.v, t.tk)
 			ui.Column(c).Key("answer").Margin(8, 0, 0, 0).Children(func() {
-				markdown.Stream(c, openUIMessage(g.answer.Text, true), t.tk.liveMD)
+				markdown.Stream(c, g.answer.Text, t.tk.liveMD)
 			})
 			return
 		}
@@ -379,7 +380,7 @@ func (s *Shell) botAgent(c *ui.Context, pal *palette, t *botTurn, e *events.Entr
 		row.Children(func() {
 			switch mk {
 			case markRun:
-				stepGutter(c, pal, gutterRun)
+				thinkingOrb(c, pal, orb.Connecting)
 			case markDone:
 				stepGutter(c, pal, gutterDone)
 			case markFail:

@@ -731,7 +731,7 @@ func agentToolRow(c *ui.Context, pal *palette, tk *taskView, a, e *events.Entry,
 		case failed:
 			stepGutter(c, pal, gutterFail)
 		case busy:
-			stepGutter(c, pal, gutterRun)
+			thinkingOrb(c, pal, toolOrb(e.ToolName))
 		case e.Done:
 			stepGutter(c, pal, gutterDone)
 		default:

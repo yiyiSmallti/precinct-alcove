@@ -179,7 +179,7 @@ func (s *Shell) slashMenu(c *ui.Context, pal *palette, input *string, commands f
 						}
 						r.Children(func() {
 							ui.Text(c, name).FontSize(13).Font(pal.mono).FontWeight(600).SingleLine().Shrink(0)
-							ui.Text(c, cmd.Description).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+							ui.Text(c, skillAbout(cmd.Name, cmd.Description)).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 							switch {
 							case cmd.Skill:
 								tag(c, pal, tx("技能"))

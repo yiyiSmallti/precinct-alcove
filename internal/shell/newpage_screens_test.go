@@ -206,7 +206,7 @@ func TestNewPageScreens(t *testing.T) {
 		s.mu.Unlock()
 		tt.Frame()
 		click("9 月 · 151,200")
-		shot("openui-chart", "第三季度每月收入（元）")
+		shot("reply-chart", "第三季度每月收入（元）")
 
 		// A flowchart reply, one step picked.
 		fl := &ev{sid: "chat-flow"}
@@ -224,7 +224,7 @@ func TestNewPageScreens(t *testing.T) {
 		s.mu.Unlock()
 		tt.Frame()
 		click("节点 部门经理审批")
-		shot("openui-flow", "流程图")
+		shot("reply-flow", "流程图")
 
 		// 项目概览 on the project's home: where its sessions stand.
 		s.mu.Lock()

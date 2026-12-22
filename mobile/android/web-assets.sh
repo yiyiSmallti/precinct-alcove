@@ -11,7 +11,7 @@ for lib in @xterm/xterm marked dompurify chart.js mermaid; do
     cat node_modules/"$lib"/LICENSE*
     echo
 done >> "$dest/THIRD_PARTY_NOTICES.txt"
-cp ../../internal/openui/OpenUI/{index.html,runtime.gz,LICENSE,prompt.txt} "$dest/"
+cp ../../internal/iui/IntelligentUI/{index.html,core.js} "$dest/"
 
 # Brand portraits are shared with the iOS client.
 icons=../ios/AlcoveMobile/Assets.xcassets

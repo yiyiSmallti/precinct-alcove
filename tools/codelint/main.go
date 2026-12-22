@@ -36,7 +36,7 @@ const (
 // aboveCore are the packages internal/core must not import.
 var aboveCore = []string{
 	"internal/app", "internal/shell", "internal/mesh",
-	"internal/screen", "internal/webnative", "internal/openui",
+	"internal/screen", "internal/webnative", "internal/iui",
 }
 
 type finding struct {

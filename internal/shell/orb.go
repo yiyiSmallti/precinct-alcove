@@ -9,8 +9,9 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
-// The thinking orb stands where a turn at work says what it does now (the
-// live line), as the phone's does: a sphere of dots in grey ink, drawn by
+// The thinking orb stands wherever a turn is at work, as the phone's does:
+// before the live line while the model thinks, and before each step, command
+// or subagent while it runs. It is a sphere of dots in grey ink, drawn by
 // internal/orb, whose motion says the kind of work. It is drawn at
 // orbSide, wider than the gutter's mark, centred on it.
 const orbSide float32 = 18 // design-value: the 20 DIP orb a touch smaller, to sit in a 24 DIP row
@@ -62,33 +63,56 @@ func orbInk(white, a float64, dark bool) ui.Color {
 }
 
 // liveOrb is the orb's state for what a turn at work is doing now, read as
-// nowLine reads its words: thinking breathes, reading and searching
-// search, writing a file or the reply composes, a command solves, anything
-// else works.
+// nowLine reads its words: thinking has its own few (thinkOrb), a call has
+// its tool's (toolOrb), and writing the reply composes.
 func liveOrb(tk *taskView) orb.State {
 	for i := len(tk.session.Entries) - 1; i >= 0; i-- {
 		e := tk.session.Entries[i]
 		switch {
 		case e.Streaming && (e.Kind == events.Reasoning || e.Kind == events.Tool):
-			return orb.Breathing
+			return thinkOrb(tk)
 		case e.Busy() && e.Agent == "":
 			return toolOrb(e.ToolName)
 		case e.Kind == events.Assistant && e.Streaming:
 			return orb.Composing
 		}
 	}
-	return orb.Breathing
+	return thinkOrb(tk)
 }
 
-// toolOrb is the orb's state while a call of the named tool runs.
+// thinkOrbs are the states thinking takes in turn: the ones no tool has.
+var thinkOrbs = [...]orb.State{orb.Breathing, orb.Weaving, orb.Shaping, orb.Listening}
+
+// thinkOrb is the state of the thinking going on now. Each stretch of it
+// takes the next one, counted by the turn's calls before it, so its waits
+// do not all look alike and none changes while it lasts. The phones count
+// the same way.
+func thinkOrb(tk *taskView) orb.State {
+	n := 0
+	for _, e := range tk.session.Entries {
+		switch {
+		case e.Kind == events.User:
+			n = 0
+		case e.Kind == events.Tool && !e.Streaming:
+			n++
+		}
+	}
+	return thinkOrbs[n%len(thinkOrbs)]
+}
+
+// toolOrb is the orb's state while a call of the named tool runs: reading
+// and searching search, writing a file composes, a command solves, a
+// subagent connects, anything else works.
 func toolOrb(name string) orb.State {
 	switch toolVerb(name) {
-	case "读取文件", "查看目录", "搜索", "访问网页", "打开网页", "读取 PDF 表单":
+	case "读取文件", "查看目录", "搜索", "访问网页", "打开网页", "阅读页面", "读取 PDF 表单":
 		return orb.Searching
 	case "写入文件", "修改文件", "填写 PDF 表单":
 		return orb.Composing
 	case "运行命令":
 		return orb.Solving
+	case "子代理":
+		return orb.Connecting
 	}
 	return orb.Working
 }

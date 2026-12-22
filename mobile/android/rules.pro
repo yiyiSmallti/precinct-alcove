@@ -1,4 +1,5 @@
 -keep public class cloud.precinct.alcovego.*Activity extends android.app.Activity { public <init>(); }
 -keepattributes InnerClasses,EnclosingMethod
 -keep class cloud.precinct.alcovego.Mesh { native <methods>; }
+-keep class cloud.precinct.alcovego.Orb { native <methods>; }
 -keep public class cloud.precinct.alcovego.LinkService extends android.app.Service { public <init>(); }

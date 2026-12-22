@@ -1802,6 +1802,9 @@ func (a *App) pluginSkillRoots(prof string, coding bool) (skillDirs, readDirs st
 			}
 		}
 	}
+	if own, err := a.builtinSkillDir(prof); err == nil && own != "" {
+		roots = append(roots, own)
+	}
 	return skillDirs, strings.Join(roots, string(filepath.ListSeparator)), nil
 }
 
@@ -1865,6 +1868,16 @@ func (a *App) pluginSkillDirList(prof string, warn, coding bool) ([]string, erro
 			}
 			dirs = append(dirs, dir)
 		}
+	}
+	// Alcove's own come last: a plugin's or the user's skill of the same
+	// name is the one loaded. A conversation does without them sooner than
+	// it does not start.
+	own, err := a.builtinSkillDir(prof)
+	if err != nil && warn {
+		a.pluginLog("host", "warn", fmt.Sprintf("profile %s: built-in skills: %v", prof, err))
+	}
+	if err == nil && own != "" {
+		dirs = append(dirs, own)
 	}
 	return dirs, nil
 }

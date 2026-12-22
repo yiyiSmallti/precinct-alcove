@@ -1058,17 +1058,27 @@ final class DemoHost: @unchecked Sendable {
             tool("edit", #"{"path":"src/login.ts"}"#, "已修改 src/login.ts（+4 −1）"),
             said("改好了：现在要求 @ 前后都有内容，并且域名里有点号。我想运行一下测试，确认没有影响别的功能。"),
         ])
-        conv("chat-demo-openui", Self.sample, "OpenUI 交互报告", at: ago(150), [
+        conv("chat-demo-ui", Self.sample, "每周访问量交互报告", at: ago(150), [
             user("展示最近四周的访问量，允许切换明细并指定分析重点。"),
             said("""
-                ```openui
-                root = Card([head, tabs, form])
-                head = CardHeader("每周访问量", "最近四周 · 网站分析")
-                tabs = Tabs([TabItem("trend", "趋势", [chart]), TabItem("data", "数据表", [table])])
-                chart = BarChart(["第一周","第二周","第三周","第四周"], [Series("访问量",[120,145,160,215])], "grouped", null, null, 180)
-                table = Table([Col("周次",["第一周","第二周","第三周","第四周"]), Col("访问量",[120,145,160,215],"number")])
-                form = Form("analysis", actions, [FormControl("分析重点", Input("focus", "例如，第四周的增长原因"))])
-                actions = Buttons([Button("继续分析", @ToAssistant("请按选定的重点继续分析", {report:"每周访问量"}))])
+                ```ui
+                <script>
+                const weeks = ["第一周", "第二周", "第三周", "第四周"]
+                const visits = [120, 145, 160, 215]
+                const [focus, setFocus] = useState("")
+                </script>
+
+                ## 每周访问量
+
+                第四周 **215 次**，比第三周多 {215 - 160} 次。
+
+                <Tabs>
+                  <Tab label="趋势"><Chart type="bar" labels={weeks} values={visits} unit=" 次" height={180} /></Tab>
+                  <Tab label="数据表"><Table columns={["周次", "访问量"]} rows={weeks.map((w, i) => [w, visits[i]])} /></Tab>
+                </Tabs>
+
+                <Input label="分析重点" placeholder="例如，第四周的增长原因" value={focus} onChange={setFocus} />
+                <Button tone="primary" onClick={() => ask(`请继续分析每周访问量，重点是：${focus || "增长原因"}`)}>继续分析</Button>
                 ```
                 """),
         ])
