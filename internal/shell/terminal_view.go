@@ -97,6 +97,7 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 				}
 			})
 		}
+		s.newAgentChatButton(c, v, tk)
 		if wideActions {
 			s.switchAgentButton(c, pal, v, tk)
 			if why := s.convertBlocked(v, tk); !tk.isACP() && why != "-" {

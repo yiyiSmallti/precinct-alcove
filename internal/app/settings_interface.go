@@ -7,6 +7,8 @@ type InterfaceOptions struct {
 	HiddenNav []string `json:"hiddenNav,omitempty"`
 	// SidebarWidth is "narrow", "wide" or "" (standard).
 	SidebarWidth string `json:"sidebarWidth,omitempty"`
+	// SidebarFolded folds the sidebar to the bots' pictures.
+	SidebarFolded bool `json:"sidebarFolded,omitempty"`
 	// TasksOpen lists the tasks under the bots in the sidebar; they are folded
 	// under one line until the user opens them.
 	TasksOpen bool `json:"tasksOpen,omitempty"`

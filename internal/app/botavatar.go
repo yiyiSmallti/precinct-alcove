@@ -55,7 +55,11 @@ func (a *App) SetBotAvatar(id, face, file string) error {
 			if !ok {
 				return fmt.Errorf("没有叫 %q 的头像", face)
 			}
-			face = f.String()
+			if stoneface.IsFlat(face) {
+				face = f.Flat()
+			} else {
+				face = f.String()
+			}
 		}
 	} else if file == "" && b.Source == bots.SourceLocalAgent {
 		face = LocalAgentAvatarPrefix + b.ID

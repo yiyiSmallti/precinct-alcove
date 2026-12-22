@@ -14,8 +14,13 @@ import (
 	"golang.org/x/image/vector"
 )
 
-// Prefix starts an avatar that names a stone.
+// Prefix starts an avatar that names a stone. The window draws it as a plush
+// of the stone's colour.
 const Prefix = "stone:"
+
+// FlatPrefix starts an avatar whose owner asked for the flat drawing of the
+// stone: "flat:<shape>/<colour>".
+const FlatPrefix = "flat:"
 
 // A Shape is one of the outlines a stone takes.
 type Shape struct {
@@ -69,13 +74,23 @@ type Face struct{ Shape, Colour string }
 // String is the face as bot.json's avatar names it.
 func (f Face) String() string { return Prefix + f.Shape + "/" + f.Colour }
 
+// Flat is the face as bot.json's avatar names its flat drawing.
+func (f Face) Flat() string { return FlatPrefix + f.Shape + "/" + f.Colour }
+
+// IsFlat says whether avatar asks for the flat drawing.
+func IsFlat(avatar string) bool { return strings.HasPrefix(avatar, FlatPrefix) }
+
 // Valid says whether both its shape and colour are known.
 func (f Face) Valid() bool { return shapeOf(f.Shape) != nil && colourOf(f.Colour) != nil }
 
-// Parse reads an avatar: "stone:<shape>/<colour>", or one of the pictures
-// of before ("builtin:<name>"). ok is false for anything else.
+// Parse reads an avatar: "stone:<shape>/<colour>", the same with "flat:", or
+// one of the pictures of before ("builtin:<name>"). ok is false for anything else.
 func Parse(avatar string) (f Face, ok bool) {
-	if rest, cut := strings.CutPrefix(avatar, Prefix); cut {
+	rest, cut := strings.CutPrefix(avatar, Prefix)
+	if !cut {
+		rest, cut = strings.CutPrefix(avatar, FlatPrefix)
+	}
+	if cut {
 		s, c, _ := strings.Cut(rest, "/")
 		f = Face{s, c}
 		return f, f.Valid()
