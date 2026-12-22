@@ -52,6 +52,7 @@ public final class WebRTCSocket: @unchecked Sendable {
     private var dc: Int32 = -1
     private var closed = false
     private var gathered = false
+    private let candidates = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingOldest(16))
     private var opened = false
     private var failure: Error?
 
@@ -72,15 +73,31 @@ public final class WebRTCSocket: @unchecked Sendable {
     }
 
     /// Creates a PeerConnection with free STUN servers, opens the "alcove"
-    /// DataChannel, and gathers ICE candidates into a single non-trickle SDP.
+    /// DataChannel, gathering in parallel with signaling when supported.
     public static func startOffer(
         stunServer: String = "stun.cloudflare.com:3478",
         gatherTimeout: TimeInterval = 3.5,
-        bindAddress: String? = nil
+        bindAddress: String? = nil,
+        trickle: Bool = false,
+        extraSTUN: String? = nil
     ) async throws -> (WebRTCSocket, String) {
         let sock = WebRTCSocket()
-        try sock.createOfferPC(stunServer: stunServer, bindAddress: bindAddress)
+        try sock.createOfferPC(stunServer: stunServer, bindAddress: bindAddress, extraSTUN: extraSTUN)
         do {
+            if trickle {
+                // The C library produces the description asynchronously. Do
+                // not wait for STUN or duplicate candidates in the offer.
+                for _ in 0..<100 {
+                    if let sdp = try? sock.localDescriptionSDP(), sdp.contains("m=application") {
+                        let lines = sdp.components(separatedBy: "\r\n").filter {
+                            !$0.hasPrefix("a=candidate:") && !$0.hasPrefix("a=end-of-candidates")
+                        }
+                        return (sock, lines.joined(separator: "\r\n"))
+                    }
+                    try await Task.sleep(for: .milliseconds(5))
+                }
+                throw PunchFailure(.noAnswer)
+            }
             try await sock.waitGathering(timeout: gatherTimeout)
             let sdp = try sock.localDescriptionSDP()
             return (sock, sdp)
@@ -90,8 +107,11 @@ public final class WebRTCSocket: @unchecked Sendable {
         }
     }
 
-    private func createOfferPC(stunServer: String, bindAddress: String?) throws {
+    private func createOfferPC(stunServer: String, bindAddress: String?, extraSTUN: String?) throws {
         var urls: [String] = []
+        if let extraSTUN, BirthdayPunch.isPublicIPv4(extraSTUN) {
+            urls = ["stun:\(extraSTUN):29445", "stun:\(extraSTUN):3478"]
+        }
         let trimmed = stunServer.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
             urls.append(trimmed.hasPrefix("stun:") ? trimmed : "stun:\(trimmed)")
@@ -129,9 +149,15 @@ public final class WebRTCSocket: @unchecked Sendable {
         lock.unlock()
         WebRTCRegistry.shared.registerPC(pcID, self)
 
+        rtcSetLocalCandidateCallback(pcID) { id, value, _, _ in
+            guard let value, let s = WebRTCRegistry.shared.lookupPC(id) else { return }
+            s.candidates.continuation.yield(String(cString: value))
+        }
         rtcSetGatheringStateChangeCallback(pcID) { pcID, state, _ in
             guard let s = WebRTCRegistry.shared.lookupPC(pcID) else { return }
             if state == RTC_GATHERING_COMPLETE {
+                s.candidates.continuation.yield("")
+                s.candidates.continuation.finish()
                 s.handleGatherComplete()
             }
         }
@@ -224,6 +250,11 @@ public final class WebRTCSocket: @unchecked Sendable {
 
     /// Applies the desktop's answer SDP and waits for the DataChannel to open.
     public func completeWithAnswer(_ answerSDP: String, timeout: TimeInterval = 12) async throws -> NWStream {
+        try applyAnswer(answerSDP)
+        return try await waitForOpen(timeout: timeout)
+    }
+
+    func applyAnswer(_ answerSDP: String) throws {
         let (pcID, isClosed) = lock.withLock { (pc, closed) }
         guard !isClosed, pcID >= 0 else { throw AlcoveError.closed }
 
@@ -232,7 +263,9 @@ public final class WebRTCSocket: @unchecked Sendable {
             close()
             throw AlcoveError.protocolError(String(localized: "无法应用对端 WebRTC SDP"))
         }
+    }
 
+    func waitForOpen(timeout: TimeInterval) async throws -> NWStream {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
                 lock.lock()
@@ -251,7 +284,7 @@ public final class WebRTCSocket: @unchecked Sendable {
                 lock.unlock()
 
                 webrtcCleanupQueue.asyncAfter(deadline: .now() + timeout) { [weak self] in
-                    self?.fail(AlcoveError.timeout(String(localized: "WebRTC 连接")))
+                    self?.expireOpen()
                 }
             }
         } onCancel: {
@@ -332,8 +365,9 @@ public final class WebRTCSocket: @unchecked Sendable {
         w?.resume()
     }
 
-    private func handleOpen() {
+    func handleOpen() {
         lock.lock()
+        if closed { lock.unlock(); return }
         opened = true
         let w = openWaiter
         openWaiter = nil
@@ -357,9 +391,14 @@ public final class WebRTCSocket: @unchecked Sendable {
         lock.unlock()
     }
 
-    private func fail(_ err: Error) {
+    func expireOpen() {
+        fail(AlcoveError.timeout(String(localized: "WebRTC 连接")), onlyIfOpening: true)
+    }
+
+    private func fail(_ err: Error, onlyIfOpening: Bool = false) {
         lock.lock()
-        if closed {
+        // Atomically arbitrate a late timer against the data-channel callback.
+        if closed || (onlyIfOpening && opened) {
             lock.unlock()
             return
         }
@@ -378,6 +417,7 @@ public final class WebRTCSocket: @unchecked Sendable {
         if dcID >= 0 { WebRTCRegistry.shared.unregisterDC(dcID) }
         if pcID >= 0 { WebRTCRegistry.shared.unregisterPC(pcID) }
 
+        candidates.continuation.finish()
         gw?.resume(throwing: err)
         ow?.resume(throwing: err)
         rw?.resume(throwing: err)
@@ -395,5 +435,40 @@ public final class WebRTCSocket: @unchecked Sendable {
                 }
             }
         }
+    }
+}
+
+extension WebRTCSocket {
+    // Only one m=application section is negotiated. Keep the exchange
+    // bounded, encrypted and independent of the lifetime of the open channel.
+    func exchangeCandidates(_ ws: URLSessionWebSocketTask, keys: Signal.Keys, sid: Data,
+                            deadline: Date) -> [Task<Void, Never>] {
+        let send = Task { [candidates] in
+            var seen = Set<String>()
+            for await candidate in candidates.stream {
+                guard !Task.isCancelled, Date() < deadline, seen.count < 16 else { return }
+                guard candidate.utf8.count <= 1024, seen.insert(candidate).inserted else { continue }
+                do {
+                    let list = Signal.CandidateList(v: 1, ts: Int64(Date().timeIntervalSince1970), addrs: [], sdp: candidate)
+                    let blob = try keys.seal("ice-up", sid: sid, list: list)
+                    let msg = Signal.Msg(t: "ice", sid: sid, sealed: blob)
+                    try await ws.send(.string(String(decoding: try JSONEncoder().encode(msg), as: UTF8.self)))
+                } catch { return }
+            }
+        }
+        let read = Task { [weak self] in
+            var seen = Set<String>()
+            while !Task.isCancelled, seen.count < 16 {
+                guard let msg = try? await Puncher.receive(ws, until: deadline), msg.t == "ice", msg.sid == sid,
+                      let blob = msg.sealed, blob.count <= 2048,
+                      let list = try? keys.open("ice-down", sid: sid, sealed: blob),
+                      let value = list.sdp, !value.isEmpty, value.utf8.count <= 1024,
+                      !value.contains("\0"), !value.contains("\r"), !value.contains("\n") else { return }
+                guard seen.insert(value).inserted else { continue }
+                guard let self, let id = self.lock.withLock({ self.closed ? nil : self.pc }) else { return }
+                _ = rtcAddRemoteCandidate(id, value, "0")
+            }
+        }
+        return [send, read]
     }
 }

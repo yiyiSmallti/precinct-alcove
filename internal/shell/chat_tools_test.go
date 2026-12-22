@@ -109,6 +109,27 @@ func TestChatToolsEditorAndFind(t *testing.T) {
 	if !tt.HasText("消息目录") {
 		t.Fatalf("no outline %v", tt.Texts())
 	}
+	tt.Type("没有这句")
+	tt.Frame()
+	if !tt.HasText("没有匹配的提问") {
+		t.Fatalf("the outline did not filter %v", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.chat.reader.outline {
+		t.Fatal("Escape left the outline open")
+	}
+	click("消息目录")
+	click("定位 任务 chat-a")
+	if a.chat.reader.outline || a.chat.reader.target == "" {
+		t.Fatal("picking a prompt did not jump and close the outline")
+	}
+	// The button that opened it closes it.
+	click("消息目录")
+	click("消息目录")
+	if a.chat.reader.outline {
+		t.Fatal("the button did not close the outline")
+	}
 }
 
 func TestChatToolsSearchBody(t *testing.T) {

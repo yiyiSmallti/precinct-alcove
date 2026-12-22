@@ -68,7 +68,7 @@ func (s *Shell) overviewButton(c *ui.Context, pal *palette, v *wsView, tk *taskV
 	if shown {
 		label = tx("收起任务概览")
 	}
-	b := iconButton(c, pal, icList, label, shown)
+	b := iconButton(c, pal, icList, label, shown).Key("hdr-overview")
 	if b.Clicked() {
 		if shown {
 			o.hidden, o.asked = true, false

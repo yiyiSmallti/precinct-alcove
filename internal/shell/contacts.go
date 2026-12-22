@@ -83,8 +83,14 @@ type botsState struct {
 	profiles map[string]app.BotProfile
 	// auto is the 给它加自动化 form of a bot's page.
 	auto botAutomation
-	// paneW is the width the bot's side pane was dragged to.
-	paneW float32
+	// paneW is the width the bot's side pane was dragged to; detailW the
+	// width the pane of a card's plan was (flowDetailW at rest), diffW of
+	// a pull request's diff (flowDiffW), and diffTreeW the diff's tree
+	// beside its file (flowTreeW).
+	paneW     float32
+	detailW   float32
+	diffW     float32
+	diffTreeW float32
 	// localLaunching / localErr track directory-picker CLI launches on a
 	// local-agent page.
 	localLaunching bool
@@ -109,7 +115,7 @@ type botChat struct {
 	docVersion  string
 	reader      chatReader
 	editor      chatEditor
-	rail        string // automatic, progress, settings or closed
+	rail        string // automatic, progress, settings, detail or closed
 	proposal    string
 	narrowPanel bool
 	review      any // the exact *approval or *question explicitly opened here
@@ -129,11 +135,22 @@ type botChat struct {
 	modelRail bool
 	// list keeps the virtualized conversation's scroll position and row heights.
 	list ui.ListState
-	// flowPlan marks the work cards whose plan is open, by card id.
-	flowPlan map[string]bool
+	// detail is the work card's plan or diff the pane shows while rail is
+	// detail (bot_flow_review.go).
+	detail *flowDetail
 	// flowReviews are the work cards' reviews of their organisation pull
 	// requests, by card id (bot_flow_review.go).
 	flowReviews map[string]*flowReview
+}
+
+// closeRail folds the pane away: a card's detail gives the pane back to
+// what it showed before it, anything else closes it.
+func (ch *botChat) closeRail() {
+	if ch.rail == "detail" && ch.detail != nil {
+		ch.rail, ch.narrowPanel, ch.detail = ch.detail.back, false, nil
+		return
+	}
+	ch.rail = "closed"
 }
 
 // botChatState returns a bot conversation's UI state, creating it on first use.
@@ -573,10 +590,11 @@ func (s *Shell) botLayout(c *ui.Context, pal *palette, ct app.Contact, ch *botCh
 		}
 	}
 	pageHeader(c, pal, h)
-	if !wide && (rail == "settings" || rail == "progress") {
+	docked := rail == "settings" || rail == "progress" || rail == "detail"
+	if !wide && docked {
 		ui.Column(c).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
 			if smallButton(c, btnGhost, tx("返回对话")).AlignSelf(ui.Start).Clicked() {
-				ch.rail = "closed"
+				ch.closeRail()
 			}
 			s.botPanel(c, pal, ct, ch, work, rail)
 		})
@@ -593,13 +611,24 @@ func (s *Shell) botLayout(c *ui.Context, pal *palette, ct app.Contact, ch *botCh
 			})
 		})
 	}
-	if rail != "progress" && rail != "settings" {
+	if !docked {
 		ui.Column(c).Grow(1).MinHeight(0).Children(body)
 		return
 	}
 	// The bot's panel is the window's one docked pane, as files and the
-	// task overview are.
-	s.paneDock(c, pal, "bot-rail:"+rail, &s.bots.paneW, paneOwn(s.bots.paneW), body, func() {
+	// task overview are; a card's plan wants more room than its settings,
+	// and its diff, two columns, takes room from the conversation.
+	width, own, room := &s.bots.paneW, paneOwn(s.bots.paneW), paneRest
+	if rail == "detail" {
+		width, own = &s.bots.detailW, flowDetailW
+		if ch.detail != nil && ch.detail.kind == flowDetailDiff {
+			width, own, room = &s.bots.diffW, flowDiffW, flowDiffRoom
+		}
+		if *width != 0 {
+			own = *width
+		}
+	}
+	s.paneDockIn(c, pal, "bot-rail:"+rail, width, own, room, body, func() {
 		s.botPanel(c, pal, ct, ch, work, rail)
 	})
 }

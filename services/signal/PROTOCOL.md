@@ -7,7 +7,7 @@
 - **做**：手机想连家里的电脑时，帮两边交换一次地址：各自的候选地址列表（加密的）和服务看到的公网 IP。交换完手机就断开，两边自己打洞，直接用 UDP / QUIC 连，之后照常跑 `alcove-e2ee/1` 握手。
 - **同一账号的设备互相找到**（第 8 节）：登录后，各设备能列出本账号现在在线的电脑（名片是加密的），不扫码就能按下面的流程连过去。服务只是目录，信任仍由电脑在端到端握手里决定。
 - **打不通时转发**（第 7 节）：手机证明配过对之后，服务可以在手机和这台电脑之间转发它们端到端加密的字节流，服务看不到内容。先打洞，打不通才转发。
-- **不做**：不做 STUN（见第 9 节），不保存日志，不解析任何密文。信令连接上服务只转这几条消息：手机的 `punch` 变成发给电脑的 `offer`，电脑的 `answer` 原样回给手机（每条不超过 1 KiB 的密文），以及第 7 节的 `relay`（只含服务自己生成的会话 id 和令牌）。
+- **不做**：不做 STUN（见第 9 节），不保存日志，不解析任何密文。信令连接上服务只转这几条消息：手机的 `punch` 变成发给电脑的 `offer`，电脑的 `answer` 原样回给手机（每条不超过 8 KiB 的密文）、协商后的双向 `ice` 候选（第 5.1 节），以及第 7 节的 `relay`（只含服务自己生成的会话 id 和令牌）。
 - **外网开关**。电脑取得账号组密钥后自动登记，用户可在设备设置中关闭。手机在发起连接时使用协调服务。
 
 地址：`wss://signal.precinct.cloud`。部署在 Cloudflare（Worker `alcove-signal` 加 Durable Object `Rendezvous`），只开自定义域名，不开 `workers.dev`（国内连不上）。
@@ -79,16 +79,24 @@ GET wss://signal.precinct.cloud/v1/phone?rid=<rid>
    ```
 
    `proof = HMAC-SHA256(authKey, L("punch") ‖ nonce ‖ sid)`。
-3. 成功时收到 `{"t":"answer","sid":"…","sealed":"…","ip":"<电脑的公网 IP>"}`，服务随即以 1000 关闭连接。手机打开 `sealed`（第 6 节），开始打洞。
+3. 成功时收到 `{"t":"answer","sid":"…","sealed":"…","ip":"<电脑的公网 IP>"}`，未协商 Trickle ICE 时服务随即以 1000 关闭连接。手机打开 `sealed`（第 6 节），开始打洞。
 4. 失败时收到 `{"t":"error","code":"unavailable"}`。电脑没登记、不在线、`proof` 不对、电脑在等待中掉线，**都是这一个错误码**，陌生人分不出「这台电脑存在但不在线」和「不存在」。
 5. 整条连接最长 15 秒，超时得到 `timeout`。
 6. 要转发而不是打洞时，把第 2 步的 `punch` 换成 `relay`（第 7.2 节）。
 
 手机不保持长连接，用完就断，不在后台连。
 
+### 5.1 Trickle ICE
+
+服务在 `hello` 中声明 `trickle: true`，与桌面是否在线无关。桌面在 `register` 时声明支持，手机仅在 WebRTC 的 `punch` 上请求。服务验证配对证明后，若桌面不支持则返回 `legacy`，手机在剩余超时内重新连接一次，使用完整 SDP。旧服务不声明该能力时直接用完整 SDP。
+
+协商成功时 `offer` 和 `answer` 都带 `trickle: true`。双方先交换不含候选的 SDP，手机缓存本地候选到收到 answer 为止。随后使用同一连接双向转发 `{"t":"ice","sid":"…","sealed":"…"}`。密文沿用第 6 节的封装，按方向分别使用 `ice-up`（手机发）和 `ice-down`（电脑发），绑定同一 sid。单一数据通道的候选放在 `sdp` 字段里，空或省略表示收集结束。
+
+每个 sid 每方向最多 16 条，每条密文最多 2048 字节。手机只能向自己的 sid 发送，计数和截止时间跨休眠保留。通道打开即关闭手机信令，最长仍为从连接开始计的 15 秒。普通 QUIC 打洞和转发协商均保持原流程。
+
 ## 6. `sealed`：加密的候选地址
 
-服务不解析它，只检查是 base64、解码后 1 到 1024 字节。格式由两端约定，如下：
+服务不解析它，只检查是 base64、offer 和 answer 解码后 1 到 8192 字节。格式由两端约定，如下：
 
 ```
 sealed = iv（12 字节随机）‖ AES-256-GCM(sealKey, iv, 明文, aad)（含 16 字节标签）
@@ -366,7 +374,7 @@ GET wss://signal.precinct.cloud/v1/group?gid=<gid>
 
 ## 9. STUN
 
-服务不做 STUN。客户端直接用 Cloudflare 的公共 STUN：`stun.cloudflare.com:3478`（UDP，RFC 5389 Binding）。这个服务本来就跑在 Cloudflare 上，Cloudflare 已经看得到连进来的 IP，用它的 STUN 不会多出一个第三方。
+信令服务不做 STUN。桌面可另行配置独立的 IPv4 Binding 服务，地址仅经已认证的加密会话提供给可完全控制的手机，见 `docs/mesh-nat-traversal.md`。默认保留 Cloudflare 的公共 STUN：`stun.cloudflare.com:3478`（UDP，RFC 5389 Binding）。这个服务本来就跑在 Cloudflare 上，Cloudflare 已经看得到连进来的 IP，用它的 STUN 不会多出一个第三方。
 
 - 电脑：打洞前从打洞用的那个 UDP 套接字发一个 Binding 请求，拿到外部 IPv4 地址和端口，放进 `addrs`。
 - 手机：同样从打洞用的 UDP 端口发，Wi-Fi 和 4G/5G 都做。iOS 上 STUN 和探测用同一个 POSIX 套接字（Network.framework 不许两个连接共用本地端口），哪个地址先通，就关掉套接字，由 QUIC 接着用这个端口。IPv6 不需要 STUN（文档 9.4 节）。

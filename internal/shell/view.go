@@ -56,7 +56,6 @@ func (s *Shell) View(c *ui.Context) {
 		s.undoToast(c, pal)
 		s.taskAlertToast(c, pal)
 		s.voiceToast(c, pal)
-		s.portToast(c, pal)
 		s.planDialog(c, pal)
 		s.botImportDialog(c, pal)
 		s.paletteView(c, pal)

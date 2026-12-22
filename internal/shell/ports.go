@@ -14,8 +14,7 @@ import (
 )
 
 // portsState is the 端口 panel's state: the last scan, the pages read from
-// loopback ports, the terminal processes that feed attribution, and the
-// notice of a newly listening workspace port.
+// loopback ports, and the terminal processes that feed attribution.
 type portsState struct {
 	watcher     *ports.URLWatcher
 	started     bool
@@ -23,14 +22,11 @@ type portsState struct {
 	scanAgain   bool
 	scan        ports.Result
 	lastScan    time.Time
-	lastSuccess time.Time
 	unavailable string
 	titles      map[string]portProbe
 	probing     map[string]bool
 	expanded    string
 	folded      map[string]bool
-	toast       *portToastState
-	toastVer    uint64
 	terminalPID map[string][]int
 	terminalPTY map[string]string
 	host        portHostState
@@ -50,11 +46,6 @@ type portProbe struct {
 	probe ports.PageProbe
 	ok    bool
 	at    time.Time
-}
-
-type portToastState struct {
-	wsID string
-	text string
 }
 
 // StartPorts begins scanning this computer's listening ports in the
@@ -243,70 +234,18 @@ func (s *Shell) portTargetsLocked() []ports.Target {
 
 func (s *Shell) portApplyScanLocked(res ports.Result) {
 	s.portEnsureWatcherLocked()
-	now := time.Now()
-	s.ports.lastScan = now
+	s.ports.lastScan = time.Now()
 	if res.UnavailableReason != "" {
 		s.ports.unavailable = res.UnavailableReason
 		return
 	}
 	s.ports.unavailable = ""
-	old := map[string]bool{}
-	for _, p := range s.ports.scan.Ports {
-		old[p.ID] = true
-	}
-	first := s.ports.lastSuccess.IsZero()
 	if res.Ports == nil {
 		res.Ports = []ports.Port{}
 	}
 	s.ports.scan = res
-	s.ports.lastSuccess = now
 	s.portCleanupTitlesLocked()
 	s.portStartProbesLocked(res.Ports)
-	if first {
-		return
-	}
-	var fresh []ports.Port
-	for i := range res.Ports {
-		p := &res.Ports[i]
-		if p.Kind != ports.KindWorkspace || old[p.ID] {
-			continue
-		}
-		fresh = append(fresh, *p)
-	}
-	if len(fresh) > 0 {
-		picked := fresh[0]
-		for _, p := range fresh {
-			if p.Owner != nil && p.Owner.WorkspaceID == s.curWS {
-				picked = p
-				break
-			}
-		}
-		s.portShowToastLocked(picked, len(fresh))
-	}
-}
-
-func (s *Shell) portShowToastLocked(p ports.Port, count int) {
-	text := fmt.Sprintf(tx("发现新端口 :%d"), p.Port)
-	if count > 1 {
-		text = fmt.Sprintf(tx("发现 %d 个新端口，包括 :%d"), count, p.Port)
-	}
-	wsID := ""
-	if p.Owner != nil {
-		wsID = p.Owner.WorkspaceID
-		if p.Owner.DisplayName != "" {
-			text += " · " + p.Owner.DisplayName
-		}
-	}
-	s.ports.toast = &portToastState{wsID: wsID, text: text}
-	s.ports.toastVer++
-	version := s.ports.toastVer
-	time.AfterFunc(7*time.Second, func() {
-		s.now(func() {
-			if s.ports.toastVer == version {
-				s.ports.toast = nil
-			}
-		})
-	})
 }
 
 func portProbeKey(p ports.Port) string {
@@ -816,56 +755,4 @@ func (s *Shell) portKill(p ports.Port) {
 		return
 	}
 	s.portScanNow()
-}
-
-func (s *Shell) openPortsForWorkspace(wsID string) {
-	s.ports.toast = nil
-	if wsID == "" {
-		return
-	}
-	v := s.view(wsID)
-	if v == nil {
-		return
-	}
-	s.focus(wsID)
-	st := s.sideOf(v)
-	if st == nil {
-		return
-	}
-	t, ok := s.kindTab(v, v.tasks[v.current], tabPorts)
-	if !ok {
-		return
-	}
-	was := s.browsing(v)
-	st.tab(t)
-	s.sideChanged(v, was)
-}
-
-// portToast is the notice of a newly listening workspace port, over the page
-// under the title bar.
-func (s *Shell) portToast(c *ui.Context, pal *palette) {
-	tp := s.ports.toast
-	if tp == nil || s.portsAway() {
-		return
-	}
-	top := float32(gutter + 72)
-	if s.pendingUndo != nil {
-		top += 52
-	}
-	if s.taskAlert.Message != "" {
-		top += 52
-	}
-	t := c.Theme()
-	floatSurface(c, pal, ui.Row(c).Key("port-toast").Absolute().Right(gutter+16).Top(top).Width(360).Gap(8).Padding(8, 8, 8, 12).AlignItems(ui.Center)).
-		Border(1, pal.hairline).
-		Transition(ui.ElementTransition{Enter: &ui.Motion{Opacity: 0, Y: -8}}).Children(func() {
-		ui.Icon(c, icPlug).Size(14, 14).TextColor(t.TextMuted).Shrink(0)
-		ui.Text(c, tp.text).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Tooltip(tp.text)
-		if smallButton(c, btnGhost, tx("查看端口")).Clicked() {
-			s.openPortsForWorkspace(tp.wsID)
-		}
-		if smallIconButton(c, pal, icClose, tx("关闭端口提醒")).Clicked() {
-			s.ports.toast = nil
-		}
-	})
 }

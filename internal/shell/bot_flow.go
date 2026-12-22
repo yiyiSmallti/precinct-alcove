@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
@@ -215,12 +214,25 @@ func stageOf(f *botFlow) flowStage {
 	return st
 }
 
+// flowUnderWay is whether the work on a card is going on now, its edge lit
+// by a beam: running or planning, not in the queue, not on the
+// organisation's review, its device there and not stopping.
+func flowUnderWay(it *app.BoardItem, st flowStage) bool {
+	return st.m == markRun && !it.Review && it.QueueLabel == "" &&
+		(it.Hand == nil || it.Hand.State == board.HandOpen)
+}
+
 // flowSteps draws the steps in a row: those behind ticked, the one it is on
 // in its state's mark, those ahead hollow, joined by a line that fills as
-// the work goes.
+// the work goes. On a card narrower than flowStepsW (the conversation
+// beside a pull request's diff) only the step it is on keeps its name; the
+// others say theirs on hover.
 func flowSteps(c *ui.Context, pal *palette, st flowStage) {
 	t := c.Theme()
-	ui.Row(c).Key("flow-steps").Gap(8).AlignItems(ui.Center).Children(func() {
+	row := ui.Row(c).Key("flow-steps").Gap(8).AlignItems(ui.Center)
+	w := row.LayoutBounds().W
+	narrow := w > 0 && w < flowStepsW
+	row.Children(func() {
 		for i, label := range st.steps {
 			if i > 0 {
 				line := ui.Box(c).Height(1.5).Grow(1).MinWidth(8)
@@ -230,7 +242,11 @@ func flowSteps(c *ui.Context, pal *palette, st flowStage) {
 					line.Background(pal.hairline)
 				}
 			}
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+			step := ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0)
+			if narrow && i != st.at {
+				step.Tooltip(label)
+			}
+			step.Children(func() {
 				switch {
 				case i < st.at:
 					stateMark(c, pal, markDone)
@@ -238,6 +254,9 @@ func flowSteps(c *ui.Context, pal *palette, st flowStage) {
 					stateMark(c, pal, st.m)
 				default:
 					stateMark(c, pal, markRest)
+				}
+				if narrow && i != st.at {
+					return
 				}
 				txt := ui.Text(c, label).FontSize(12).SingleLine()
 				switch {
@@ -252,6 +271,9 @@ func flowSteps(c *ui.Context, pal *palette, st flowStage) {
 		}
 	})
 }
+
+// flowStepsW is about the width the steps take with all their names.
+const flowStepsW float32 = 380
 
 // flowSession is the task the work's latest executor runs in, when this
 // window has it.
@@ -287,7 +309,11 @@ func (s *Shell) botFlowCard(c *ui.Context, pal *palette, ct app.Contact, ch *bot
 	it := f.card
 	st := stageOf(f)
 	v, sid := s.flowSession(f)
-	cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(12, 16).Children(func() {
+	card := cardBox(c, pal, cardPlain).Key(key).Gap(8).Padding(12, 16)
+	if flowUnderWay(it, st) {
+		beam(c, pal, card, radXL, pal.running)
+	}
+	card.Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, it.Title).FontWeight(600).MaxLines(2).Ellipsis("…").Grow(1).MinWidth(0)
 			statusTag(c, pal, st.m, st.word)
@@ -328,7 +354,6 @@ func (s *Shell) botFlowCard(c *ui.Context, pal *palette, ct app.Contact, ch *bot
 			ui.Text(c, f.said).FontSize(12.5).TextColor(t.TextMuted).MaxLines(3).Ellipsis("…")
 		}
 
-		planOpen := ch.flowPlan[it.ID]
 		d := it.Deliverable
 		review := it.Review && d != nil && d.URL != ""
 		// An organisation Issue's pull request is reviewed right on the
@@ -363,14 +388,11 @@ func (s *Shell) botFlowCard(c *ui.Context, pal *palette, ct app.Contact, ch *bot
 			}
 			if f.plan != "" {
 				label := tx("看方案")
-				if planOpen {
+				if ch.showing(it.ID, flowDetailPlan) {
 					label = tx("收起方案")
 				}
 				if smallButton(c, btnSecondary, label).Key("flow-plan").Clicked() {
-					if ch.flowPlan == nil {
-						ch.flowPlan = map[string]bool{}
-					}
-					ch.flowPlan[it.ID] = !planOpen
+					s.toggleFlowDetail(c, ch, it, flowDetailPlan, planText(f.plan))
 				}
 			}
 			if smallButton(c, btnSecondary, tx("在看板里看")).Key("flow-board").Clicked() {
@@ -381,9 +403,6 @@ func (s *Shell) botFlowCard(c *ui.Context, pal *palette, ct app.Contact, ch *bot
 		})
 		if orgReview != nil {
 			s.flowReviewBody(c, pal, ch, ct, it, orgReview)
-		}
-		if planOpen && f.plan != "" {
-			markdown.View(c, openUIMessage(planText(f.plan), false), s.botMarkdown(pal, ch))
 		}
 	})
 }

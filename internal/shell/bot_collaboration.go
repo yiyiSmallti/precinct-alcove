@@ -342,8 +342,12 @@ func (s *Shell) botReview(c *ui.Context, pal *palette, ch *botChat, w botWorkVie
 }
 
 func (s *Shell) botPanel(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, w botWorkView, rail string) {
-	if rail == "settings" {
+	switch rail {
+	case "settings":
 		s.botRail(c, pal, ct, ch)
+		return
+	case "detail":
+		s.flowDetailPane(c, pal, ct, ch)
 		return
 	}
 	ui.Scroll(c).Key("bot-progress:" + ct.ID).Grow(1).MinHeight(0).Children(func() {

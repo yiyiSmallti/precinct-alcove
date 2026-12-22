@@ -165,8 +165,10 @@ final class H264Encoder {
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_H264_Main_AutoLevel)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: fps))
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: fps * 2))
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: NSNumber(value: 2.0))
+        // The host also requests an IDR after a dropped frame.
+        let seconds = 2
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: fps * seconds))
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: NSNumber(value: Double(seconds)))
         setBitrate(kbps: bitrateKbps > 0 ? bitrateKbps : 8000)
         VTCompressionSessionPrepareToEncodeFrames(session)
     }
@@ -177,8 +179,8 @@ final class H264Encoder {
         let clampedKbps = max(160, kbps)
         let bps = Int64(clampedKbps) * 1000
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: bps))
-        let bytesPerSec = max(Int64(64_000), bps / 8)
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_DataRateLimits, value: [NSNumber(value: bytesPerSec * 2), NSNumber(value: 1)] as CFArray)
+        let peak = max(Int64(64_000), bps / 8) * 2
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_DataRateLimits, value: [NSNumber(value: peak), NSNumber(value: 1)] as CFArray)
     }
 
     func requestKeyframe() {
@@ -291,7 +293,7 @@ final class AACEncoder {
     private let sampleRate: Double
     private let channels: UInt32
     private var startPTS: CMTime?
-    private let frameSamples = 1024
+    private let bitrate: Int
 
     init(sampleRate: Int = 48000, channels: Int = 2, bitrate: Int = 128000) throws {
         self.sampleRate = Double(sampleRate)
@@ -312,7 +314,7 @@ final class AACEncoder {
         }
         self.outFormat = outFmt
         // Note: converter is initialized lazily from the first incoming SCStream audio ASBD.
-        _ = bitrate
+        self.bitrate = bitrate
     }
 
     func encode(sampleBuffer: CMSampleBuffer) {
@@ -322,7 +324,7 @@ final class AACEncoder {
         if converter == nil {
             guard let srcFmt = AVAudioFormat(streamDescription: asbdPtr),
                   let conv = AVAudioConverter(from: srcFmt, to: outFormat) else { return }
-            conv.bitRate = 128000
+            conv.bitRate = bitrate
             self.inFormat = srcFmt
             self.converter = conv
         }
@@ -416,24 +418,26 @@ final class ScreenController: NSObject, SCStreamOutput, SCStreamDelegate {
     private let videoQueue = DispatchQueue(label: "alcove.screen.video", qos: .userInteractive)
     private let audioQueue = DispatchQueue(label: "alcove.screen.audio", qos: .userInteractive)
 
-    func listDisplays() async {
-        let perms = currentPermissions()
-        do {
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            let mainID = CGMainDisplayID()
-            let list = content.displays.enumerated().map { idx, d in
-                DisplayInfo(
-                    id: d.displayID,
-                    name: d.displayID == mainID ? "主显示器" : "显示器 \(idx + 1)",
-                    width: d.width,
-                    height: d.height,
-                    main: d.displayID == mainID
-                )
-            }
-            sendJSON(ControlReply(type: "list", displays: list, permissions: perms))
-        } catch {
-            sendJSON(ControlReply(type: "list", displays: [], permissions: perms, error: error.localizedDescription))
+    // Listing monitors needs neither the window inventory nor a ReplayKit
+    // session. Only start() asks ScreenCaptureKit for shareable content.
+    func listDisplays() {
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else {
+            sendJSON(ControlReply(type: "list", displays: [], permissions: currentPermissions(), error: "未找到可用显示器"))
+            return
         }
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetActiveDisplayList(count, &ids, &count) == .success else {
+            sendJSON(ControlReply(type: "list", displays: [], permissions: currentPermissions(), error: "无法读取显示器列表"))
+            return
+        }
+        let main = CGMainDisplayID()
+        let displays = ids.prefix(Int(count)).enumerated().map { index, id in
+            let bounds = CGDisplayBounds(id)
+            return DisplayInfo(id: id, name: id == main ? "主显示器" : "显示器 \(index + 1)",
+                               width: Int(bounds.width), height: Int(bounds.height), main: id == main)
+        }
+        sendJSON(ControlReply(type: "list", displays: displays, permissions: currentPermissions()))
     }
 
     func start(displayId: UInt32?, maxWidth: Int, fps: Int, bitrateKbps: Int, captureAudio: Bool) async {
@@ -458,7 +462,7 @@ final class ScreenController: NSObject, SCStreamOutput, SCStreamDelegate {
             captureBounds = CGDisplayBounds(display.displayID)
 
             let vEnc = try H264Encoder(width: encW, height: encH, fps: targetFPS, bitrateKbps: bitrateKbps > 0 ? bitrateKbps : 8000)
-            let aEnc = captureAudio ? try AACEncoder(sampleRate: 48000, channels: 2) : nil
+            let aEnc = captureAudio ? try AACEncoder(bitrate: 128000) : nil
 
             let filter = SCContentFilter(display: display, excludingWindows: [])
             let cfg = SCStreamConfiguration()
@@ -467,6 +471,7 @@ final class ScreenController: NSObject, SCStreamOutput, SCStreamDelegate {
             cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(targetFPS))
             cfg.queueDepth = 3
             cfg.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+            // Capture the actual macOS pointer, including hover and resize cursors.
             cfg.showsCursor = true
             cfg.capturesAudio = captureAudio
             if captureAudio {
@@ -662,7 +667,6 @@ final class ScreenController: NSObject, SCStreamOutput, SCStreamDelegate {
 // MARK: - Main stdin command loop
 
 let controller = ScreenController()
-let sem = DispatchSemaphore(value: 0)
 
 Task.detached {
     while let line = readLine() {
@@ -670,7 +674,7 @@ Task.detached {
               let cmd = try? JSONDecoder().decode(StdinCommand.self, from: data) else { continue }
         switch cmd.cmd {
         case "list":
-            await controller.listDisplays()
+            controller.listDisplays()
         case "permissions":
             sendJSON(ControlReply(type: "permissions", permissions: currentPermissions()))
         case "requestPermission":
@@ -698,7 +702,8 @@ Task.detached {
         }
     }
     await controller.stop()
-    sem.signal()
+    exit(EXIT_SUCCESS)
 }
 
-sem.wait()
+// ScreenCaptureKit can deliver callbacks on the main queue.
+dispatchMain()

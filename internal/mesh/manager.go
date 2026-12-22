@@ -181,6 +181,10 @@ func (s *inboundSession) close() error {
 }
 
 func (s *inboundSession) enqueue(method string, params any) {
+	screen := method == NotifyScreenVideo || method == NotifyScreenAudio || method == NotifyScreenState
+	if (screen && !s.canStreamScreen()) || (!screen && s.transport == TransportScreenRelay) {
+		return
+	}
 	select {
 	case s.notifyCh <- notifyItem{method: method, params: params}:
 	case <-s.done:
@@ -584,7 +588,7 @@ func (m *Manager) directAddrs(only string) []string {
 		}
 	}
 	// Include UPnP/NAT-PMP mapped external IPv4 if available.
-	if ext := m.portmap.externalAddr(); ext.IsValid() {
+	if ext := m.portmap.tcpAddr(); ext.IsValid() {
 		a := ext.String()
 		if !seen[a] {
 			seen[a] = true
@@ -1000,11 +1004,18 @@ func (m *Manager) SetPeerRole(deviceID, role string) error {
 	if err := m.Peers.SetRole(deviceID, role); err != nil {
 		return err
 	}
+	var drop []*inboundSession
 	m.mu.Lock()
 	for _, s := range m.inbound[deviceID] {
 		s.peer.Role = role
+		if s.transport == TransportScreenRelay && role != RoleFull {
+			drop = append(drop, s)
+		}
 	}
 	m.mu.Unlock()
+	for _, s := range drop {
+		_ = s.close()
+	}
 	m.NotifyPeer(deviceID, NotifyStateChanged, StateChangedPush{Reason: "peer.role"})
 	m.notifyPeersChanged()
 	return nil
@@ -1564,6 +1575,10 @@ func (m *Manager) startRelayLocked(ctx context.Context, relayAddr string) {
 }
 
 func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport string) {
+	m.handleInboundFor(ctx, raw, transport, "")
+}
+
+func (m *Manager) handleInboundFor(ctx context.Context, raw net.Conn, transport, expectedID string) {
 	defer raw.Close()
 
 	// Remote control off still lets trusted devices in: such a session can
@@ -1580,6 +1595,11 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 		srcIP        netip.Addr
 	)
 	switch transport {
+	case TransportScreenRelay:
+		if expectedID == "" {
+			return
+		}
+		hsTimeout = 6 * time.Second
 	case TransportDirect:
 		if ip, public := publicSource(raw.RemoteAddr()); public {
 			if !m.knock.admit(ip) {
@@ -1625,6 +1645,17 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 
 	var authorizedPeer TrustedPeer
 	sc, err := meshcrypto.HandshakeServer(raw, local, func(remote meshcrypto.RemotePeer) error {
+		if transport == TransportScreenRelay {
+			// The ticket alone grants no trust or pairing rights.
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			p, ok := m.stillTrustedLocked(remote.DeviceID, remote.PublicKey)
+			if remote.DeviceID != expectedID || !ok || p.Role != RoleFull || !m.allowControl {
+				return errNoLongerTrusted
+			}
+			authorizedPeer = *p
+			return nil
+		}
 		peer, err := m.authorizeInbound(hsCtx, remote)
 		if err != nil {
 			return err
@@ -1643,7 +1674,11 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 	if err != nil {
 		// Knock failures from the internet are scanner noise: not logged.
 		if !errors.Is(err, meshcrypto.ErrKnockRejected) {
-			log.Printf("mesh inbound (%s) rejected: %v", transport, err)
+			if transport == TransportScreenRelay {
+				log.Print("mesh: dedicated screen relay handshake failed")
+			} else {
+				log.Printf("mesh inbound (%s) rejected: %v", transport, err)
+			}
 			lingerReject(raw)
 		}
 		return
@@ -1664,7 +1699,7 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 	// Configure may have run while the ack was being sent (INV-T1/T2, M10).
 	m.mu.Lock()
 	rec, ok := m.stillTrustedLocked(authorizedPeer.DeviceID, sc.Peer().PublicKey)
-	if !ok {
+	if !ok || (transport == TransportScreenRelay && (!m.allowControl || rec.Role != RoleFull)) {
 		m.mu.Unlock()
 		_ = sc.Close()
 		log.Printf("mesh inbound (%s) dropped: %s is no longer authorized", transport, authorizedPeer.DeviceID)
@@ -1677,9 +1712,20 @@ func (m *Manager) handleInbound(ctx context.Context, raw net.Conn, transport str
 	// The device list shows who is controlling this device right now.
 	m.notifyPeersChanged()
 
-	// A newly online computer found us. Open the return direction now,
-	// without waiting for the next directory refresh.
-	if sc.Peer().ReverseRPC && !rec.ControllerOnly {
+	if transport == TransportPunched {
+		kind := "QUIC"
+		if _, ok := raw.(*webrtcConn); ok {
+			kind = "WebRTC"
+		} else if _, ok := raw.(*quicStreamConn); ok {
+			m.finishPunchTo(udpAddrPort(raw.RemoteAddr()))
+		}
+		log.Printf("mesh punch: authenticated %s connection", kind)
+	}
+	if transport == TransportScreenRelay {
+		log.Print("mesh: dedicated screen relay connected")
+		defer log.Print("mesh: dedicated screen relay disconnected")
+	} else if sc.Peer().ReverseRPC && !rec.ControllerOnly {
+		// Open the return direction without waiting for the directory refresh.
 		m.autoReverse(sess)
 	}
 	_ = sess.rpc.Serve(ctx)
@@ -1828,6 +1874,9 @@ func (h *inboundHandler) Request(ctx context.Context, method string, params json
 	h.m.mu.Lock()
 	peer := h.sess.peer
 	h.m.mu.Unlock()
+	if h.sess.transport == TransportScreenRelay && (!screenMethod(method) || peer.Role != RoleFull) {
+		return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "screen-only session"}
+	}
 	if method == MethodPluginMessage {
 		// Not remote control: it only reaches a plugin the user installed
 		// and granted mesh, from a full-trust paired desktop.
@@ -1836,10 +1885,18 @@ func (h *inboundHandler) Request(ctx context.Context, method string, params json
 	if !h.sess.local && !h.m.AllowControl() {
 		return nil, &jsonrpc.Error{Code: -32040, Message: "remote control is disabled on this device"}
 	}
-	if IsDirectOnlyMethod(method) && !h.sess.local && (h.sess.transport == TransportRelay || h.sess.transport == TransportAlcoveRelay) {
-		return nil, &jsonrpc.Error{Code: -32042, Message: "远程桌面仅支持直连（局域网或 P2P 打洞），不支持通过中继传输"}
+	if requiresScreenTransport(method) && !h.sess.canStreamScreen() {
+		return nil, &jsonrpc.Error{Code: -32042, Message: "普通中继不传输远程桌面，请更新手机端并使用直连、打洞或高速中继"}
 	}
 	if method == MethodPing {
+		if peer.Role == RoleFull && !h.sess.local && h.sess.transport != TransportScreenRelay {
+			var p struct {
+				Traversal bool `json:"traversal"`
+			}
+			if json.Unmarshal(params, &p) == nil && p.Traversal {
+				return map[string]any{"ok": true, "stunIPv4": h.m.privateSTUN()}, nil
+			}
+		}
 		return map[string]any{"ok": true}, nil
 	}
 	if method == MethodAccountGrant {
@@ -1853,7 +1910,14 @@ func (h *inboundHandler) Request(ctx context.Context, method string, params json
 	if h.m.Handler == nil {
 		return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "remote handler not ready"}
 	}
-	return h.m.Handler.HandleRemoteRequest(ctx, peer, method, params)
+	result, err := h.m.Handler.HandleRemoteRequest(ctx, peer, method, params)
+	if err == nil && method == MethodScreenList {
+		if list, ok := result.(ScreenListResponse); ok && list.Supported {
+			list.ScreenRelay = h.screenOffer(ctx, peer, params)
+			return list, nil
+		}
+	}
+	return result, err
 }
 
 // InOrder keeps a remote desktop's clicks and keys in the order they were made.
@@ -1861,21 +1925,11 @@ func (h *inboundHandler) InOrder(method string) bool { return method == MethodSc
 
 func (h *inboundHandler) Notify(method string, params json.RawMessage) {
 	if method == MethodScreenInput {
-		// Pointer movement is a high-frequency stream. It is sent as an
-		// ordered notification so the controller does not wait for an unused
-		// JSON-RPC response for every movement. Keep the same authorization and
-		// transport checks as the request path before handing it to the app.
-		if h.m == nil || h.sess == nil {
-			return
+		// Use the request path's authorization without holding m.mu here.
+		// AllowControl takes that same lock. Notifications need no reply.
+		if h.m != nil && h.sess != nil {
+			_, _ = h.Request(context.Background(), method, params)
 		}
-		h.m.mu.Lock()
-		peer := h.sess.peer
-		allowed := h.sess.local || h.m.AllowControl()
-		h.m.mu.Unlock()
-		if !allowed || peer.Role == RoleReadOnly || h.m.Handler == nil {
-			return
-		}
-		_, _ = h.m.Handler.HandleRemoteRequest(context.Background(), peer, method, params)
 		return
 	}
 	h.m.mu.Lock()

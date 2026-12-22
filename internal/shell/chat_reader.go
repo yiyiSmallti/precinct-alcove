@@ -66,6 +66,7 @@ type chatReader struct {
 	indexed                         []chatLine
 	matches                         []chatHit
 	anchor                          ui.Rect
+	opener                          ui.Element // what the outline hangs under, this frame's
 }
 
 type chatHit struct {
@@ -100,13 +101,27 @@ func (r *chatReader) jump(id string) { r.target, r.reveal = id, true }
 func (r *chatReader) openFind(q string) {
 	r.finding, r.outline, r.focus, r.query, r.last, r.pos = true, false, true, q, "", 0
 }
+func (r *chatReader) toggleOutline() {
+	r.outline, r.finding = !r.outline, false
+	r.focus = r.outline
+	r.filter, r.target = "", ""
+}
 
 func (r *chatReader) buttons(c *ui.Context, pal *palette) {
-	if iconButton(c, pal, icOutline, tx("消息目录"), r.outline).Clicked() {
-		r.outline, r.finding = !r.outline, false
-		r.filter, r.target = "", ""
+	r.opener = iconButton(c, pal, icOutline, tx("消息目录"), r.outline).Key("hdr-outline")
+	if r.opener.Clicked() {
+		r.toggleOutline()
 	}
-	if iconButton(c, pal, icSearch, tx("在对话中查找"), r.finding).Tooltip(withKey(tx("在对话中查找"), "F")).Clicked() {
+	if iconButton(c, pal, icSearch, tx("在对话中查找"), r.finding).Key("hdr-find").Tooltip(withKey(tx("在对话中查找"), "F")).Clicked() {
+		r.openFind(r.query)
+	}
+}
+
+func (r *chatReader) menuItems(m *ui.Menu) {
+	if m.Item(tx("消息目录")).Chosen() {
+		r.toggleOutline()
+	}
+	if m.Item(tx("在对话中查找")).Chosen() {
 		r.openFind(r.query)
 	}
 }
@@ -137,18 +152,17 @@ func (r *chatReader) bar(c *ui.Context, pal *palette, keys bool, lines func() []
 	if !r.finding {
 		r.indexed, r.matches = nil, nil
 	}
-	if !r.finding && !r.outline {
+	if r.outline {
+		r.directory(c, pal, lines)
+	}
+	if !r.finding {
 		return
 	}
 	if keys && c.Shortcut(0, ui.KeyEscape) {
-		r.finding, r.outline, r.target = false, false, ""
+		r.finding, r.target = false, ""
 		return
 	}
 	ui.Column(c).Key("chat-navigation").Padding(4, 16).Gap(4).Children(func() {
-		if r.outline {
-			r.directory(c, pal, lines())
-			return
-		}
 		var hits []chatHit
 		ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
 			in := bareField(c, &r.query, 13).Label(tx("查找对话")).Placeholder(tx("在对话中查找")).Grow(1).MinWidth(0)
@@ -202,52 +216,43 @@ func (r *chatReader) bar(c *ui.Context, pal *palette, keys bool, lines func() []
 	})
 }
 
-func (r *chatReader) directory(c *ui.Context, pal *palette, lines []chatLine) {
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, tx("消息目录")).FontSize(13).FontWeight(600)
-		bareField(c, &r.filter, 13).Label(tx("筛选消息目录")).Placeholder(tx("筛选提问")).MinWidth(0).Grow(1)
-		if iconButton(c, pal, icClose, tx("关闭目录"), false).Clicked() {
-			r.outline = false
-		}
-	})
-	var prompts []chatLine
-	for _, l := range lines {
-		if l.me && strings.Contains(strings.ToLower(l.text), strings.ToLower(r.filter)) {
-			prompts = append(prompts, l)
-		}
-	}
-	if len(prompts) == 0 {
-		ui.Text(c, tx("没有匹配的提问")).FontSize(12).TextColor(pal.subtle)
-		return
-	}
-	ui.Row(c).Gap(4).Children(func() {
-		n := min(len(prompts), 20)
-		for i := 0; i < n; i++ {
-			p := prompts[i*(len(prompts)-1)/max(n-1, 1)]
-			tick := reach(ui.ButtonBase(c).Key(p.id), 12).Grow(1).MinWidth(0).Justify(ui.Center).Tooltip(clipRunes(p.text, 140)).Label(tx("跳到 ") + clipRunes(p.text, 30))
-			color := pal.subtle
-			if tick.Hovered() || r.target == p.id {
-				color = c.Theme().Accent
+// directory is the outline: the user's prompts, hung under what opened it so
+// the conversation stays where it is. A press outside it or Escape closes it.
+func (r *chatReader) directory(c *ui.Context, pal *palette, lines func() []chatLine) {
+	winW, winH := c.Size()
+	ui.PopoverBase(c, r.opener, &r.outline, func(panel ui.Element) {
+		floatSurface(c, pal, panel.AttachTo(r.opener, ui.AnchorBottomRight, ui.AnchorTopRight).
+			Margin(4, 0, 0, 0).Width(min(360, winW-24)).Padding(8).Gap(8))
+		var prompts []chatLine
+		total := 0
+		for _, l := range lines() {
+			if !l.me {
+				continue
 			}
-			tick.Children(func() { ui.Box(c).Height(2).Radius(radS).Background(color) })
-			if tick.Clicked() {
-				r.jump(p.id)
+			total++
+			if strings.Contains(strings.ToLower(l.text), strings.ToLower(r.filter)) {
+				prompts = append(prompts, l)
 			}
 		}
-	})
-	ui.Column(c).MaxHeight(148).Children(func() {
-		ui.Scroll(c).Children(func() {
-			ui.Column(c).Gap(4).Children(func() {
-				for i, l := range prompts {
-					row := ui.Row(c).Key(l.id).Padding(4, 8).Gap(8).Radius(radM).Cursor(ui.CursorPointer).Focusable().Label(tx("定位 ") + clipRunes(l.text, 36))
-					if row.Hovered() || r.target == l.id {
-						row.Background(pal.hover)
-					}
-					row.Children(func() {
-						ui.Text(c, fmt.Sprint(i+1)).FontSize(12).TextColor(pal.subtle)
+		ui.Row(c).Padding(4, 8, 0).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, tx("消息目录")).FontSize(13).FontWeight(600).Grow(1).MinWidth(0)
+			ui.Text(c, fmt.Sprint(total)).FontSize(12).TextColor(pal.subtle)
+		})
+		in := textField(c, pal, &r.filter, btnS, true).Label(tx("筛选消息目录")).Placeholder(tx("筛选提问"))
+		if r.focus {
+			in.Focus()
+			r.focus = false
+		}
+		if len(prompts) == 0 {
+			ui.Text(c, tx("没有匹配的提问")).FontSize(12).TextColor(pal.subtle).Padding(8)
+			return
+		}
+		ui.Scroll(c).MaxHeight(max(120, min(400, winH-200))).Children(func() {
+			ui.Column(c).Gap(2).Children(func() {
+				for _, l := range prompts {
+					if listRow(c, pal, l.id, tx("定位 ")+clipRunes(l.text, 36), r.target == l.id, func() {
 						ui.Text(c, singleLinePreview(l.text)).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).FontSize(13)
-					})
-					if row.Clicked() {
+					}) {
 						r.jump(l.id)
 						r.outline = false
 					}

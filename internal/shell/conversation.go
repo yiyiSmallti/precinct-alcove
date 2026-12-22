@@ -104,8 +104,13 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		s.taskState(c, pal, v, tk)
 	}}
 	s.agentHead(c, pal, v, tk, &h)
+	sw := s.sheetW(c)
+	wideActions := sw >= 860
+	narrowHeader := sw < 680
 	h.actions = func() {
-		tk.chat.reader.buttons(c, pal)
+		if !narrowHeader {
+			tk.chat.reader.buttons(c, pal)
+		}
 		// The bot whose work it is (ownerOf): the one that dispatched it, or
 		// whose card's hand runs it; a bot not among the contacts by name.
 		if o, ok := s.ownerOf(v, tk); ok {
@@ -121,19 +126,26 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			}
 		}
 		if tk.isTerminal() && s.isRemote() && tk.meta.Terminal != nil && termsess.Rich(tk.meta.Terminal.Program) {
-			termViewSwitch(c, pal, false, func(toTerminal bool) {
+			termViewSwitch(c, pal, false, narrowHeader, func(toTerminal bool) {
 				if toTerminal {
 					v.desk.showHostScreen(tk)
 				}
 			})
 		}
-		if tk.isTerminal() && s.isRemote() {
+		if wideActions && tk.isTerminal() && s.isRemote() {
 			s.switchAgentButton(c, pal, v, tk)
 		}
 		s.overviewButton(c, pal, v, tk, ch)
 		s.sideToggleButton(c, pal, v)
-		more := iconButton(c, pal, icMore, tx("更多操作"), false)
+		more := iconButton(c, pal, icMore, tx("更多操作"), false).Key("hdr-more")
+		if narrowHeader {
+			tk.chat.reader.opener = more
+		}
 		more.PopoverMenuButton(func(m *ui.Menu) {
+			if narrowHeader {
+				tk.chat.reader.menuItems(m)
+				m.Separator()
+			}
 			s.deskEntry(m, v)
 			if tk.isTerminal() && s.isRemote() {
 				if tk.meta.Terminal != nil && tk.meta.Terminal.Exited {
@@ -249,7 +261,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		tk.thread.find(&tk.chat.reader, rows)
 		s.thread(c, pal, &tk.thread, &tk.scroll, tk.meta.ID, 28, 16, foldsOpen(tk.open), rows)
 		jumpToLatest(c, tk)
-		ui.Column(c).Padding(0, 32, 16).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Padding(0, s.chatGutter(c), 16).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Width(pal.chatW()).MaxWidthPercent(100).Gap(8).Children(func() {
 				if s.envBlocks(tk) {
 					// The composer knows this task's executor is gone: it is
@@ -562,6 +574,8 @@ func (s *Shell) queueList(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 			ui.Row(c).Key(fmt.Sprintf("steer:%d", i)).Height(24).Gap(8).AlignItems(ui.Center).Children(func() {
 				markTag(c, pal, t.Accent, tx("即将插入"))
 				ui.Text(c, singleLinePreview(st)).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				// The runtime reads it between two steps: a long command holds it back.
+				ui.Text(c, tx("当前步骤结束后送达")).FontSize(12).TextColor(pal.subtle).Shrink(0).SingleLine()
 			})
 		}
 		if tk.pendingImmediate != "" {
@@ -2646,7 +2660,7 @@ func (s *Shell) replyMarkdown(pal *palette, v *wsView, tk *taskView) *markdown.O
 }
 
 // liveRow is a turn at work between its steps as one line, in the place
-// the next will stand: a spinner while it works, and the 等你 diamond when
+// the next will stand: the thinking orb while it works, and the 等你 diamond when
 // what it is doing is waiting on the user, which is not work. Before
 // anything comes back, the reply's head row (replyHead) says it instead.
 func (s *Shell) liveRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
@@ -2657,8 +2671,8 @@ func (s *Shell) liveRow(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 	ui.Column(c).Key("live").Children(func() { s.liveLine(c, pal, v, tk) })
 }
 
-// liveLine is what a turn at work is doing now in one line; its mark stands
-// where the steps' do. How long the turn has run is said once: a task's
+// liveLine is what a turn at work is doing now in one line; its mark, the
+// thinking orb (orb.go), stands where the steps' do. How long the turn has run is said once: a task's
 // header chip counts it (taskState), so the line under it does not; a bot's
 // turn, with no such header, counts it here once it is more than a moment.
 func (s *Shell) liveLine(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
@@ -2670,7 +2684,7 @@ func (s *Shell) liveLine(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		if asking {
 			stateMark(c, pal, markWait)
 		} else {
-			stepGutter(c, pal, gutterRun)
+			thinkingOrb(c, pal, liveOrb(tk))
 		}
 		ui.Text(c, nowLine(v, tk, moodWorking)).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		if !asking && tk.botTurn && !tk.turnAt.IsZero() {

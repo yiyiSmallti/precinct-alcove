@@ -6,7 +6,11 @@ private final class NotificationChannel: MessageChannel, @unchecked Sendable {
     private let lock = NSLock()
     private(set) var sent: [Data] = []
 
-    func receive() async throws -> Data { throw AlcoveError.closed }
+    func receive() async throws -> Data {
+        // Keep RemoteSession open until the test closes its reader.
+        try await Task.sleep(for: .seconds(30))
+        throw AlcoveError.closed
+    }
 
     func send(_ p: Data) throws {
         lock.lock()
@@ -42,5 +46,32 @@ final class RPCNotificationTests: XCTestCase {
         XCTAssertNotNil(root["id"])
         XCTAssertNotNil(root["params"])
         XCTAssertTrue(rpc.isIdle)
+    }
+}
+
+extension RPCNotificationTests {
+    func testOrderedInputAndFrameFeedback() throws {
+        let channel = NotificationChannel()
+        let rpc = RPCConnection(channel: channel)
+        let peer = RemotePeer(deviceID: "pc", deviceName: "pc", publicKey: Data(),
+                              fingerprint: "", safetyNumber: "", directAddrs: [])
+        let session = RemoteSession(peer: peer, transport: .relay(""), rpc: rpc, isScreenRelay: true)
+        defer { session.close() }
+        XCTAssertEqual(ScreenStartRequest.interactive(displayID: nil).frameFeedback, true)
+        let video = #"{"params":{"seq":9,"ptsUs":45,"probeID":7,"roundTripMs":80,"data":"AQ=="}}"#
+        let simple = #"{"params":{"seq":10,"ptsUs":46,"data":"AQ=="}}"#
+        rpc.onNotification?(RemoteMethod.notifyScreenVideo, Data(video.utf8))
+        rpc.onNotification?(RemoteMethod.notifyScreenVideo, Data(simple.utf8))
+        for kind in ["leftDown", "leftDrag", "leftUp"] {
+            session.postScreenInput(.init(kind: kind), orderedNotifications: true)
+        }
+        let messages = try channel.sent.map { try XCTUnwrap(JSONSerialization.jsonObject(with: $0) as? [String: Any]) }
+        XCTAssertTrue(messages.allSatisfy { $0["id"] == nil && $0["method"] as? String == RemoteMethod.screenInput })
+        let params = try messages.map { try XCTUnwrap($0["params"] as? [String: Any]) }
+        XCTAssertEqual(params.compactMap { $0["kind"] as? String }, ["frameAck", "leftDown", "leftDrag", "leftUp"])
+        XCTAssertEqual(params.first?["probeID"] as? Int, 7)
+        session.postScreenInput(.init(kind: "leftDown"))
+        let legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(channel.sent.last)) as? [String: Any])
+        XCTAssertNotNil(legacy["id"])
     }
 }

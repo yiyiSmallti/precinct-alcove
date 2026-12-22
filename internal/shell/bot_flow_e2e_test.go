@@ -22,7 +22,10 @@ package shell
 // window computes it, and from the screen; the reminder is read from the
 // conversation file and the app's alerts, and a repeated report must not
 // say it twice; the sidebar's order is read before 阿桂 had work (name
-// order, 老周 first) so 阿桂 coming first after is the work's doing.
+// order, 老周 first) so 阿桂 coming first after is the work's doing; the
+// light round a working card is read from the frame's pixels on the
+// card's edge, must move between frames, and must be gone once the card
+// waits on review.
 //
 // Needs ALCOVE_E2E_NODE, ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES
 // (absolute paths). Writes e2e/report/bot-flow.md; with ALCOVE_SCREENS
@@ -32,6 +35,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -47,6 +52,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 )
@@ -359,21 +365,97 @@ func TestBotFlowEndToEnd(t *testing.T) {
 	shot("01-flow-running")
 	fatal("对话里这件活只剩一张进度卡片，停在「编码」、写着编码 1 次 · 审查 1 次；方案卡片、设备那句和两条开工通知不再各占一行；阿桂说的别的话照旧", err, "")
 
-	// 5. The plan opens and closes on the card; its task opens.
+	// While the work goes on, a light runs round the card's edge
+	// (2026-12-21), read from the frame, not from the code that draws it:
+	// lit points on the edge, elsewhere a second later; with less motion
+	// asked for, the whole edge lit and still.
+	s.mu.Lock()
+	ap, _ := s.extensionAppearance()
+	s.mu.Unlock()
+	lit := lookFor(ap, false).pal.running
+	var edge image.Rectangle
+	litNow := func() []image.Point {
+		tt.Frame()
+		r, ok := tt.Find(title)
+		if !ok {
+			return nil
+		}
+		var pts []image.Point
+		pts, edge = edgeLight(tt.Image(), r, lit)
+		return pts
+	}
+	a1 := litNow()
+	tt.Advance(time.Second)
+	a2 := litNow()
+	var b1, b2 []image.Point
+	switch {
+	case len(a1) < 20 || len(a2) < 20:
+		err = fmt.Errorf("卡片边上亮的点只有 %d、%d 个", len(a1), len(a2))
+	case pointDist(centroid(a1), centroid(a2)) < 8:
+		err = fmt.Errorf("隔一秒光还在原处：%v → %v", centroid(a1), centroid(a2))
+	}
+	shot("01b-flow-beam")
+	if err == nil {
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+		b1 = litNow()
+		tt.Advance(time.Second)
+		b2 = litNow()
+		shot("01c-flow-beam-still")
+		tt.SetPreferences(ui.Preferences{})
+		tt.SetDark(true)
+		shot("01d-flow-beam-dark")
+		tt.SetDark(false)
+		if len(b1) <= len(a1) || !slices.Equal(b1, b2) {
+			err = fmt.Errorf("少动画时边上亮 %d、%d 个点（动着时 %d 个），应当整圈亮着、不动", len(b1), len(b2), len(a1))
+		}
+	}
+	fatal("干活中的卡片边上有一道光绕着走，一秒后换了位置；系统要少动画时整圈静静亮着", err,
+		fmt.Sprintf("亮点 %d → %d，中心 %v → %v；少动画 %d / %d", len(a1), len(a2), centroid(a1), centroid(a2), len(b1), len(b2)))
+
+	// 5. The plan opens in the pane beside the conversation (2026-12-21),
+	// not on the card, and closes from the card or the pane's head; its
+	// task opens.
+	chat := s.botChatState(botPage(home, "agui"))
+	// Called in wait's conditions, which hold s.mu.
+	inPane := func(kind string) bool { return chat.showing(cardID, kind) }
+	planOpen := func() bool {
+		return onScreen("导出当前筛选条件下的全部记录") && hasExact(tt, "收起方案") && hasExact(tt, "方案") &&
+			countExact(title) == 2 && inPane(flowDetailPlan)
+	}
+	planShut := func() bool {
+		return !onScreen("导出当前筛选条件下的全部记录") && hasExact(tt, "看方案") && chat.rail == "closed"
+	}
 	err = tt.Click("看方案")
 	if err == nil {
-		err = wait("方案展开", 10*time.Second, func() bool {
-			return onScreen("导出当前筛选条件下的全部记录") && hasExact(tt, "收起方案")
-		})
+		err = wait("方案在右栏打开", 10*time.Second, planOpen)
 	}
 	shot("02-flow-plan")
 	if err == nil {
 		err = tt.Click("收起方案")
 	}
 	if err == nil {
-		err = wait("方案收起", 10*time.Second, func() bool { return !onScreen("导出当前筛选条件下的全部记录") })
+		err = wait("卡片上收起方案", 10*time.Second, planShut)
 	}
-	fatal("点「看方案」展开通过的方案，「收起方案」收回", err, "")
+	if err == nil {
+		err = tt.Click("看方案")
+	}
+	if err == nil {
+		err = wait("方案再打开", 10*time.Second, planOpen)
+	}
+	// The new-message notice hangs over the pane's head: put it away, as
+	// a person would, before reaching for the pane's close.
+	for i := 0; err == nil && i < 5 && onScreen("发来新消息"); i++ {
+		err = tt.Click("关闭")
+		tt.Advance(50 * time.Millisecond)
+		tt.Frame()
+	}
+	if err == nil {
+		err = tt.Click("关闭方案")
+	}
+	if err == nil {
+		err = wait("右栏顶上关掉方案", 10*time.Second, planShut)
+	}
+	fatal("点「看方案」在右侧栏打开通过的方案（对话里卡片照旧，标题在卡片和右栏各一次），卡片上「收起方案」或右栏顶上的关闭都能收回，右栏回到原来的样子", err, "")
 	err = tt.Click("打开任务")
 	if err == nil {
 		err = wait("打开最近一个执行者的任务", 10*time.Second, func() bool {
@@ -438,8 +520,13 @@ func TestBotFlowEndToEnd(t *testing.T) {
 		}
 		s.mu.Unlock()
 	}
+	if err == nil {
+		if pts := litNow(); len(pts) > 2 {
+			err = fmt.Errorf("等评审的卡片边上还亮着 %d 个点（%v…，边 %v）：光只在干活时有", len(pts), pts[:8], edge)
+		}
+	}
 	shot("03-flow-review")
-	fatal("进度卡片挪到最新一行：走到「组织评审」、写「"+wordInReview+"」，评审就在卡片上：「合并」「要求修改」「看改动」（不再有跳到网页的「去评审」「查看 PR」），带阿桂那句做好了", err, "")
+	fatal("进度卡片挪到最新一行：走到「组织评审」、写「"+wordInReview+"」，评审就在卡片上：「合并」「要求修改」「看改动」（不再有跳到网页的「去评审」「查看 PR」），带阿桂那句做好了；轮到评审，边上的光熄了", err, "")
 
 	// The review is done on the card (2026-12-21), never in a browser: 合并
 	// asks once more, 要求修改 opens a box for what to change, and 看改动
@@ -494,13 +581,87 @@ func TestBotFlowEndToEnd(t *testing.T) {
 	fatal("点「要求修改」在卡片上展开写修改意见的框，写好点「发回修改」交给连廊插件（这里没装，卡片上说原因、写的话留着），「取消」收起", err, "")
 	err = tt.Click("看改动")
 	if err == nil {
-		err = wait("看改动说为什么不行", 10*time.Second, func() bool { return onScreen("连廊插件") && hasExact(tt, "看改动") })
+		err = wait("看改动在右栏说为什么不行", 10*time.Second, func() bool {
+			r := chat.flowReviews[cardID]
+			why := r != nil && strings.Contains(r.diffErr, "连廊插件")
+			return why && inPane(flowDetailDiff) && hasExact(tt, "PR 改动") && hasExact(tt, "重试") && hasExact(tt, "收起改动")
+		})
+	}
+	shot("03e-flow-diff-unavailable")
+	fatal("点「看改动」在右侧栏读 PR 的差异，不挤在对话的卡片里；没装连廊插件时右栏说原因、给「重试」", err, prURL)
+
+	// How a read diff lays out in the pane: the 连廊 plugin is not here, so
+	// the answer it gives (e2e/orgcode_test.go) is put in its place. The
+	// files are a tree, single-child folders one row; the first file's diff
+	// shows beside it, a click shows another's, a folder closes.
+	s.mu.Lock()
+	r := chat.flowReviews[cardID]
+	r.diffErr, r.loaded, r.truncated = "", true, false
+	r.files = worktree.ParseGitDiff(flowSampleDiff)
+	s.mu.Unlock()
+	const controller, jsp, javaDir = "WorkRecordController.java", "list.jsp", "java/com/guoxinqitong/workrecord"
+	err = wait("右栏把 PR 的文件排成树，先显示第一个文件的差异", 10*time.Second, func() bool {
+		for _, row := range []string{"src/main", javaDir, "webapp/workrecord", controller, jsp} {
+			if !hasExact(tt, row) {
+				return false
+			}
+		}
+		// A row names its file and its change's letter; the lines it
+		// gained are in the chosen file's head, so list.jsp's +1 is not up.
+		return onScreen("2 个文件") && onScreen("receiptStatusFilter") && !onScreen(`id="export"`) && !onScreen("src/main/java/com/guoxinqitong/workrecord/"+controller) &&
+			!hasExact(tt, "+1")
+	})
+	if err == nil {
+		// Two columns: the chosen file's head stands right of the tree and
+		// above its last row, not under the whole tree.
+		top, _ := tt.Find("src/main")
+		last, _ := tt.Find(jsp)
+		dir, ok := tt.Find("src/main/java/com/guoxinqitong/workrecord")
+		switch {
+		case !ok:
+			err = fmt.Errorf("没看到所选文件的目录：%v", tt.Texts())
+		case dir.X < top.X+top.W || dir.Y > last.Y:
+			err = fmt.Errorf("文件树（%v … %v）和所选文件（%v）不是左右两列", top, last, dir)
+		case hasExact(tt, "方案通过") || !hasExact(tt, "组织评审"):
+			// The pane took the conversation's room: the card's steps
+			// keep only the name of the one it is on.
+			err = fmt.Errorf("对话挤窄后卡片的步骤没收起名字：%v", tt.Texts())
+		}
+	}
+	shot("03e2-flow-diff-tree")
+	if err == nil {
+		err = tt.Click(jsp)
+	}
+	if err == nil {
+		err = wait("点另一个文件看它的差异", 10*time.Second, func() bool {
+			return onScreen(`id="export"`) && !onScreen("receiptStatusFilter") && chat.flowReviews[cardID].sel == "src/main/webapp/workrecord/"+jsp && countExact("+1") == 1
+		})
+	}
+	shot("03e3-flow-diff-tree-file")
+	if err == nil {
+		err = tt.Click(javaDir)
+	}
+	if err == nil {
+		err = wait("收起文件夹", 10*time.Second, func() bool { return !hasExact(tt, controller) && hasExact(tt, jsp) })
+	}
+	if err == nil {
+		err = tt.Click(javaDir)
+	}
+	if err == nil {
+		err = wait("再展开文件夹", 10*time.Second, func() bool { return hasExact(tt, controller) })
+	}
+	fatal("右栏分两列：左边 PR 的文件树（只有一个子文件夹的连成一行，如 src/main；行里只有文件名和改动字母，行数在右边文件头），右边所选文件的差异，对话被挤窄时卡片步骤只留当前一步的名字；先显示第一个文件，点哪个文件看哪个，文件夹能收起展开", err, "")
+
+	err = tt.Click("收起改动")
+	if err == nil {
+		err = wait("收起改动", 10*time.Second, func() bool {
+			return !inPane(flowDetailDiff) && !hasExact(tt, "PR 改动") && hasExact(tt, "看改动") && hasExact(tt, "方案通过")
+		})
 	}
 	if err == nil && len(tt.OpenedURLs()) != opened {
 		err = fmt.Errorf("评审时打开了网页 %q", tt.OpenedURLs()[opened:])
 	}
-	shot("03e-flow-diff-unavailable")
-	fatal("点「看改动」在卡片上读 PR 的差异；没装连廊插件时卡片上直接说原因；整个评审没有打开任何网页", err, prURL)
+	fatal("「收起改动」关掉右栏、卡片的步骤名字都回来；整个评审没有打开任何网页", err, prURL)
 
 	// The bot's settings list the card among its work as waiting on the
 	// review, not on the user.
@@ -613,3 +774,105 @@ func TestBotFlowEndToEnd(t *testing.T) {
 	shot("04-flow-done")
 	fatal("组织评审通过：卡片五步全勾上、写「已完成」，阿桂说一句完成了", err, "")
 }
+
+// edgeLight is where the card around the text at r is lit in col on its
+// edge in a frame: points of a band 4 DIPs either side of its border, the
+// border found from beside the text out to the first pixel unlike the
+// card's ground; a point is lit when nearer col than that ground and well
+// off it.
+func edgeLight(img *image.RGBA, r ui.Rect, col ui.Color) ([]image.Point, image.Rectangle) {
+	s := float32(img.Bounds().Dx()) / 1280
+	px := func(v float32) int { return int(v * s) }
+	dist := func(a, b color.RGBA) int {
+		d := func(x, y uint8) int { return max(int(x), int(y)) - min(int(x), int(y)) }
+		return d(a.R, b.R) + d(a.G, b.G) + d(a.B, b.B)
+	}
+	x0, ym := px(r.X-4), px(r.Y+r.H/2)
+	ground := img.RGBAAt(x0, ym)
+	same := func(x, y int) bool {
+		return image.Pt(x, y).In(img.Bounds()) && dist(img.RGBAAt(x, y), ground) < 12
+	}
+	left, top := x0, px(r.Y-2)
+	for same(left-1, ym) {
+		left--
+	}
+	for same(x0, top-1) {
+		top--
+	}
+	// Right along the foot's padding: a toast over the card's top right
+	// casts its shadow into the head's.
+	right, bottom := x0, ym
+	for same(x0, bottom+1) {
+		bottom++
+	}
+	for same(right+1, bottom-px(4)) {
+		right++
+	}
+	left, top, right, bottom = left-1, top-1, right+1, bottom+1
+	c := color.RGBA{col.R, col.G, col.B, 255}
+	seen := map[image.Point]bool{}
+	var pts []image.Point
+	add := func(x, y int) {
+		pt := image.Pt(x, y)
+		if !pt.In(img.Bounds()) || seen[pt] {
+			return
+		}
+		seen[pt] = true
+		if p := img.RGBAAt(x, y); dist(p, c) < dist(p, ground) && dist(p, ground) > 48 {
+			pts = append(pts, pt)
+		}
+	}
+	b := px(4)
+	for x := left - b; x <= right+b; x++ {
+		for d := -b; d <= b; d++ {
+			add(x, top+d)
+			add(x, bottom+d)
+		}
+	}
+	for y := top - b; y <= bottom+b; y++ {
+		for d := -b; d <= b; d++ {
+			add(left+d, y)
+			add(right+d, y)
+		}
+	}
+	return pts, image.Rect(left, top, right, bottom)
+}
+
+// centroid is the middle of pts.
+func centroid(pts []image.Point) image.Point {
+	var sum image.Point
+	for _, p := range pts {
+		sum = sum.Add(p)
+	}
+	return sum.Div(max(len(pts), 1))
+}
+
+// pointDist is how far apart a and b are, across and down together.
+func pointDist(a, b image.Point) int {
+	d := a.Sub(b)
+	return max(d.X, -d.X) + max(d.Y, -d.Y)
+}
+
+// flowSampleDiff stands for a pull request's diff as the 连廊 plugin hands
+// it over.
+const flowSampleDiff = `diff --git a/src/main/java/com/guoxinqitong/workrecord/WorkRecordController.java b/src/main/java/com/guoxinqitong/workrecord/WorkRecordController.java
+index 1111111..2222222 100644
+--- a/src/main/java/com/guoxinqitong/workrecord/WorkRecordController.java
++++ b/src/main/java/com/guoxinqitong/workrecord/WorkRecordController.java
+@@ -10,7 +10,8 @@ public class WorkRecordController {
+     public void export(HttpServletRequest req) {
+-        List<Record> rows = service.all();
++        String status = receiptStatusFilter(req.getParameter("status"));
++        List<Record> rows = service.byStatus(status);
+         excel.write(rows);
+     }
+ }
+diff --git a/src/main/webapp/workrecord/list.jsp b/src/main/webapp/workrecord/list.jsp
+index 3333333..4444444 100644
+--- a/src/main/webapp/workrecord/list.jsp
++++ b/src/main/webapp/workrecord/list.jsp
+@@ -1,3 +1,4 @@
+ <div class="toolbar">
++  <button id="export">导出 Excel</button>
+ </div>
+`

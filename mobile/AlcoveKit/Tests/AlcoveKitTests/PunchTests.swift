@@ -355,7 +355,10 @@ final class PunchTests: XCTestCase {
         // Nothing answers: empty at the timeout; cancelled: at once.
         servers[2].silent = true
         let target = "127.0.0.1:\(servers[0].port)"
-        let none = await sock.reach([target], sid: sid, timeout: 0.3)
+        // A last echo from the successful punch can still be in flight.
+        // Each new attempt has its own session id on the wire.
+        let silentSID = Data(repeating: 0x42, count: 16)
+        let none = await sock.reach([target], sid: silentSID, timeout: 0.3)
         XCTAssertEqual(none, [])
         let start = Date()
         let task = Task { await sock.reach([target], sid: sid, timeout: 30) }
@@ -386,6 +389,17 @@ final class PunchTests: XCTestCase {
         }
         XCTAssertEqual(first, 2)
         XCTAssertLessThan(Date().timeIntervalSince(start), 20)
+    }
+
+    func testLocalCursorNeedsDesktopAcknowledgement() throws {
+        let request = ScreenStartRequest(localCursor: true)
+        let encoded = try JSONEncoder().encode(request)
+        XCTAssertEqual(try JSONDecoder().decode(ScreenStartRequest.self, from: encoded).localCursor, true)
+        let old = #"{"displayId":1,"width":1280,"height":720,"fps":15,"videoCodec":"h264","permissions":{"accessibility":true,"screenRecording":true}}"#
+        let response = try JSONDecoder().decode(ScreenStartResponse.self, from: Data(old.utf8))
+        XCTAssertNil(response.localCursor)
+        let current = old.dropLast() + #","localCursor":true}"#
+        XCTAssertEqual(try JSONDecoder().decode(ScreenStartResponse.self, from: Data(current.utf8)).localCursor, true)
     }
 
     func testScreenTransportGuardAndPayloads() throws {
@@ -477,5 +491,82 @@ private final class UDPServer: @unchecked Sendable {
         _ = withUnsafePointer(to: &from) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.sendto(fd, out, out.count, 0, $0, len) }
         }
+    }
+}
+
+extension PunchTests {
+    func testLateWebRTCTimerCannotCloseOpenChannel() {
+        let live = WebRTCSocket()
+        live.handleOpen()
+        live.expireOpen()
+        XCTAssertFalse(live.isClosed)
+        live.close()
+        XCTAssertTrue(live.isClosed)
+        let stalled = WebRTCSocket()
+        stalled.expireOpen()
+        stalled.handleOpen()
+        XCTAssertTrue(stalled.isClosed)
+    }
+
+    func testPunchRaceDoesNotWaitForSlowLoser() async throws {
+        let late = NWStream(webrtc: WebRTCSocket())
+        let winner = NWStream(webrtc: WebRTCSocket())
+        let (gate, start) = AsyncStream<Void>.makeStream()
+        let result = try await Puncher.race([
+            {
+                start.yield()
+                // Simulate a callback that returns a stream despite cancellation.
+                try? await Task.sleep(for: .seconds(5))
+                return ("late", late)
+            },
+            {
+                for await _ in gate { break }
+                return ("winner", winner)
+            }
+        ], timeout: 1)
+        XCTAssertEqual(result.0, "winner")
+        for _ in 0..<100 where !late.closed { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(late.closed)
+        XCTAssertFalse(winner.closed)
+        winner.close()
+    }
+
+    func testPunchRaceFailureAndDeadline() async throws {
+        let result = try await Puncher.race([
+            { throw AlcoveError.closed },
+            { ("quic", NWStream(webrtc: WebRTCSocket())) }
+        ], timeout: 1)
+        XCTAssertEqual(result.0, "quic")
+        result.1.close()
+        do {
+            _ = try await Puncher.race([{
+                try await Task.sleep(for: .seconds(5))
+                return ("late", NWStream(webrtc: WebRTCSocket()))
+            }], timeout: 0.05)
+            XCTFail("ignored punch deadline")
+        } catch is PunchFailure { }
+    }
+}
+
+extension PunchTests {
+    func testTraversalCacheScope() {
+        let cache = TraversalCache()
+        let a = Data(repeating: 1, count: 32)
+        let b = Data(repeating: 2, count: 32)
+        cache.update(key: a, host: "203.0.113.10")
+        XCTAssertEqual(cache.host(for: a), "203.0.113.10")
+        XCTAssertNil(cache.host(for: b))
+        for ip in ["127.0.0.1", "10.10.0.1", "100.64.1.1", "198.18.0.1", "host.example", "::1"] {
+            cache.update(key: a, host: ip)
+            XCTAssertNil(cache.host(for: a))
+        }
+    }
+
+    func testTrickleOfferBeforeCandidates() async throws {
+        let (socket, offer) = try await WebRTCSocket.startOffer(stunServer: "", trickle: true)
+        defer { socket.close() }
+        XCTAssertTrue(offer.contains("m=application"))
+        XCTAssertFalse(offer.contains("a=candidate:"))
+        XCTAssertFalse(offer.contains("a=end-of-candidates"))
     }
 }

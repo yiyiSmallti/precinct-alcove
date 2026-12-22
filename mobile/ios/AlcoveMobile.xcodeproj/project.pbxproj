@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		AC0000000000000000000102 /* OpenUI in Resources */ = {isa = PBXBuildFile; fileRef = AC0000000000000000000203 /* OpenUI */; };
 		AC0000000000000000000101 /* AlcoveKit in Frameworks */ = {isa = PBXBuildFile; productRef = AC0000000000000000000301 /* AlcoveKit */; };
+		AC0000000000000000000103 /* ThinkingOrbsKit in Frameworks */ = {isa = PBXBuildFile; productRef = AC0000000000000000000302 /* ThinkingOrbsKit */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -46,6 +47,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				AC0000000000000000000101 /* AlcoveKit in Frameworks */,
+				AC0000000000000000000103 /* ThinkingOrbsKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -99,6 +101,7 @@
 			name = AlcoveMobile;
 			packageProductDependencies = (
 				AC0000000000000000000301 /* AlcoveKit */,
+				AC0000000000000000000302 /* ThinkingOrbsKit */,
 			);
 			productName = AlcoveMobile;
 			productReference = AC0000000000000000000201 /* AlcoveMobile.app */;
@@ -156,6 +159,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				AC0000000000000000000B01 /* XCLocalSwiftPackageReference "../AlcoveKit" */,
+				AC0000000000000000000B02 /* XCLocalSwiftPackageReference "../ThinkingOrbsKit" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = AC0000000000000000000602 /* Products */;
@@ -400,12 +404,20 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = ../AlcoveKit;
 		};
+		AC0000000000000000000B02 /* XCLocalSwiftPackageReference "../ThinkingOrbsKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../ThinkingOrbsKit;
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
 		AC0000000000000000000301 /* AlcoveKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = AlcoveKit;
+		};
+		AC0000000000000000000302 /* ThinkingOrbsKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ThinkingOrbsKit;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

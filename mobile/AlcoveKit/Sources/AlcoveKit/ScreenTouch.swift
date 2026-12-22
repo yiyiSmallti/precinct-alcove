@@ -206,11 +206,17 @@ public struct ScreenTouch: Sendable {
         switch phase {
         case .pressed:
             let p = fingers[0]
+            // Preserve small tap jitter, but send the first intentional movement
+            // including its delta. Waiting for another sample loses short strokes.
+            if mode == .trackpad {
+                guard Self.distance(p, start) > 3 else { return [] }
+                phase = .pointing
+                movePointer(follow(p, time))
+                return [mouse("move")]
+            }
             guard Self.distance(p, start) > Self.slop else { return [] }
             let sideways = abs(p.x - start.x) > abs(p.y - start.y)
-            if mode == .trackpad {
-                phase = .pointing
-            } else if sideways ? viewport.overflowsX : viewport.overflowsY {
+            if sideways ? viewport.overflowsX : viewport.overflowsY {
                 phase = .panning
             } else {
                 phase = .scrolling
@@ -442,7 +448,9 @@ public struct ScreenInputPacer: Sendable {
 
     /// Returns the event held back, once its time has come.
     public mutating func flush(at time: TimeInterval) -> [ScreenInputRequest] {
-        guard waiting != nil, time - sentAt >= Self.interval * 0.9 else { return [] }
+        // A 120 Hz trackpad sample need not wait for the next video frame.
+        let gap = waiting?.kind == "scroll" ? Self.interval : Self.interval / 2
+        guard waiting != nil, time - sentAt >= gap * 0.9 else { return [] }
         guard let w = take() else { return [] }
         sentAt = time
         return [w]
@@ -480,14 +488,13 @@ public extension RemoteSession {
     /// Sends an input event without waiting for a reply. JSON-RPC notifications
     /// are read in order by the desktop, so a lost movement is not allowed to
     /// hold back the next one.
-    func postScreenInput(_ req: ScreenInputRequest) {
-        // Movement and scrolling must not accumulate replies. Clicks, key
-        // events and drags use an ordered request on relays, where a
-        // notification gives no delivery signal when video is congested.
-        switch req.kind {
-        case "move", "scroll":
+    func postScreenInput(_ req: ScreenInputRequest, orderedNotifications: Bool = false) {
+        guard canStreamScreen else { return }
+        // Current desktops serialize notifications with requests. Avoid
+        // blocking subsequent input on a reply behind a large video frame.
+        if orderedNotifications || req.kind == "move" || req.kind == "scroll" {
             rpc.notify(RemoteMethod.screenInput, req)
-        default:
+        } else {
             rpc.sendNoReply(RemoteMethod.screenInput, req)
         }
     }

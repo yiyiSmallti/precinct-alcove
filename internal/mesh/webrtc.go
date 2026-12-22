@@ -11,6 +11,9 @@ import (
 	"time"
 
 	"github.com/pion/datachannel"
+	"github.com/pion/logging"
+	"github.com/pion/transport/v5"
+	"github.com/pion/transport/v5/stdnet"
 	"github.com/pion/webrtc/v4"
 )
 
@@ -22,11 +25,53 @@ const (
 	webrtcReadBufSize      = 64 * 1024
 )
 
+// Pion uses wildcard UDP sockets for server-reflexive candidates. Filtering
+// host candidates alone does not scope those sockets to the physical route.
+type iceNet struct {
+	*stdnet.Net
+	path netPath
+}
+
+func (n *iceNet) ResolveUDPAddr(network, address string) (*net.UDPAddr, error) {
+	if network == "udp4" && address == DefaultSTUNServer {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if servers := resolveSTUN(ctx, address, n.path, true); len(servers) > 0 {
+			return net.UDPAddrFromAddrPort(servers[0]), nil
+		}
+		return nil, errors.New("no physical STUN route")
+	}
+	a, err := n.Net.ResolveUDPAddr(network, address)
+	if err == nil && isFakeIP(a.AddrPort().Addr()) {
+		return nil, errors.New("fake STUN address")
+	}
+	return a, err
+}
+
+func (n *iceNet) ListenUDP(network string, addr *net.UDPAddr) (transport.UDPConn, error) {
+	lc := net.ListenConfig{Control: n.path.bindControl()}
+	pc, err := lc.ListenPacket(context.Background(), network, addr.String())
+	if err != nil {
+		return nil, err
+	}
+	return pc.(*net.UDPConn), nil
+}
+
 // newWebRTCAPI creates a pure-Go pion/webrtc API with detached DataChannels
 // so each channel exposes a standard io.ReadWriteCloser for alcove-e2ee/1.
 func newWebRTCAPI() *webrtc.API {
 	var se webrtc.SettingEngine
 	se.DetachDataChannels()
+	path := detectNetPath()
+	if path.Tunnel != "" && path.PhysIndex != 0 {
+		if base, err := stdnet.NewNet(); err == nil {
+			se.SetNet(&iceNet{base, path})
+		}
+	}
+	// Library errors can contain private STUN endpoints.
+	se.LoggerFactory = &logging.DefaultLoggerFactory{DefaultLogLevel: logging.LogLevelDisabled}
+	se.SetInterfaceFilter(func(name string) bool { return !isTunnelName(name) && (path.Phys == "" || path.Phys == name) })
+	se.SetIPFilter(func(ip net.IP) bool { a, ok := netip.AddrFromSlice(ip); return ok && !isFakeIP(a) })
 	// Keep ICE consent / keepalive responsive on mobile NATs.
 	se.SetICETimeouts(15*time.Second, 25*time.Second, 2*time.Second)
 	return webrtc.NewAPI(webrtc.WithSettingEngine(se))
@@ -65,8 +110,16 @@ func waitICEGathering(ctx context.Context, pc *webrtc.PeerConnection, timeout ti
 // ICE candidates using the free STUN server, returns the local answer SDP,
 // and hands the detached DataChannel stream to m.handleInbound when it opens.
 func (m *Manager) answerWebRTCOffer(ctx context.Context, offerSDP, peerIP string) (string, error) {
+	return m.webRTCAnswer(ctx, offerSDP, peerIP, nil)
+}
+
+func (m *Manager) webRTCAnswer(ctx context.Context, offerSDP, peerIP string, ice *iceExchange) (string, error) {
 	api := newWebRTCAPI()
-	pc, err := api.NewPeerConnection(webrtcConfig(m.stunServer()))
+	cfg := webrtcConfig(m.stunServer())
+	if host := m.privateSTUN(); host != "" {
+		cfg.ICEServers[0].URLs = append(cfg.ICEServers[0].URLs, "stun:"+host+":29445", "stun:"+host+":3478")
+	}
+	pc, err := api.NewPeerConnection(cfg)
 	if err != nil {
 		return "", err
 	}
@@ -114,13 +167,19 @@ func (m *Manager) answerWebRTCOffer(ctx context.Context, offerSDP, peerIP string
 		_ = pc.Close()
 		return "", err
 	}
+	if ice != nil {
+		ice.gather(pc, opened)
+	}
 	if err := pc.SetLocalDescription(answer); err != nil {
 		_ = pc.Close()
 		return "", err
 	}
 
-	waitICEGathering(ctx, pc, webrtcGatherTimeout)
-	localDesc := pc.LocalDescription()
+	localDesc := &answer
+	if ice == nil {
+		waitICEGathering(ctx, pc, webrtcGatherTimeout)
+		localDesc = pc.LocalDescription()
+	}
 	if localDesc == nil || localDesc.SDP == "" {
 		_ = pc.Close()
 		return "", errors.New("webrtc: empty local answer SDP")

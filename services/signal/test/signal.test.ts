@@ -355,3 +355,36 @@ describe('expiry', () => {
 		expect(await p.next()).toEqual({ t: 'error', code: 'unavailable' });
 	});
 });
+
+describe('encrypted trickle ICE', () => {
+	it('relays only the negotiated sid after answer and enforces a per-direction budget', async () => {
+		const k = await desktopKeys(randomSeed());
+		const d = await connect('desktop', k.rid);
+		d.c.send({ ...(await registerMsg(k, d.hello.nonce)), trickle: true });
+		expect((await d.c.next()).t).toBe('registered');
+		const p = await connect('phone', k.rid);
+		p.c.send({ ...(await punchMsg(k.authKey, p.hello.nonce, newSid())), trickle: true });
+		const offer = await d.c.next();
+		expect(offer.trickle).toBe(true);
+		const ice = { t: 'ice', sid: offer.sid, sealed: b64encode(new Uint8Array(80)) };
+		d.c.send({ ...ice, t: 'answer' });
+		expect((await p.c.next()).trickle).toBe(true);
+		await evictDurableObject(stubFor(k.rid));
+		for (let i = 0; i < 17; i++) p.c.send(ice);
+		for (let i = 0; i < 16; i++) expect(await d.c.next()).toEqual(ice);
+		expect(await d.c.quiet()).toBe(true);
+		d.c.send(ice);
+		expect(await p.c.next()).toEqual(ice);
+		p.c.send({ ...ice, sid: b64encode(newSid()) });
+		expect((await p.c.next()).code).toBe('bad_request');
+		expect(await d.c.quiet()).toBe(true);
+	});
+	it('allows a legacy retry only after verifying the phone', async () => {
+		const k = await desktopKeys(randomSeed());
+		const desktop = await registeredDesktop(k);
+		const p = await connect('phone', k.rid);
+		p.c.send({ ...(await punchMsg(k.authKey, p.hello.nonce, newSid())), trickle: true });
+		expect((await p.c.next()).code).toBe('legacy');
+		expect(await desktop.quiet()).toBe(true);
+	});
+});

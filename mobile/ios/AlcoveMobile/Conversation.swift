@@ -1,5 +1,6 @@
 import AlcoveKit
 import SwiftUI
+import ThinkingOrbsKit
 
 /// The conversation open on the agent page.
 struct OpenConversation: Hashable, Identifiable {
@@ -249,10 +250,31 @@ private struct LiveLine: View {
         if !streaming {
             HStack(spacing: 8) {
                 AgentAvatar(agent: chatAgent ?? model.contact(for: Permission.indexKind), size: 20)
-                Spinner(size: 12)
+                // The words beside it say what she is doing; the orb only
+                // shows it, so VoiceOver reads the words alone.
+                ThinkingOrb(state: orbState(busy), size: .px20)
+                    .accessibilityHidden(true)
                 Text(line(busy)).font(.footnote).foregroundStyle(Pc.ink3).lineLimit(1).truncationMode(.middle)
             }
             .transition(.opacity)
+        }
+    }
+
+    /// The orb's state for what she is doing: thinking breathes, reading
+    /// and searching search, writing composes, a command solves, a
+    /// subagent connects, anything else works.
+    private func orbState(_ busy: TranscriptRow?) -> OrbState {
+        guard let b = busy else {
+            return rows.last?.kind == .reasoning ? .breathing : .working
+        }
+        if !b.agent.isEmpty { return .connecting }
+        switch ToolVerb.of(b.toolName).icon {
+        case "doc.text", "folder", "magnifyingglass", "globe": return .searching
+        case "doc.badge.plus", "pencil": return .composing
+        case "terminal": return .solving
+        case "person.2": return .connecting
+        case "list.bullet.clipboard": return .shaping
+        default: return .working
         }
     }
 

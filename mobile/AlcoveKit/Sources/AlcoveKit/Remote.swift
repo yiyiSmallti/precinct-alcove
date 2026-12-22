@@ -152,6 +152,7 @@ public enum TransportKind: Sendable, Equatable {
 
 /// An open, authenticated remote-control session with one desktop.
 public final class RemoteSession: @unchecked Sendable {
+    public let isScreenRelay: Bool
     public let peer: RemotePeer
     public let transport: TransportKind
     let rpc: RPCConnection
@@ -171,12 +172,16 @@ public final class RemoteSession: @unchecked Sendable {
     nonisolated(unsafe) public static var heartbeatInterval: TimeInterval = 15
     nonisolated(unsafe) public static var heartbeatTimeout: TimeInterval = 10
 
-    init(peer: RemotePeer, transport: TransportKind, rpc: RPCConnection) {
+    init(peer: RemotePeer, transport: TransportKind, rpc: RPCConnection, isScreenRelay: Bool = false) {
+        self.isScreenRelay = isScreenRelay
         self.peer = peer
         self.transport = transport
         self.rpc = rpc
         rpc.onNotification = { [weak self] method, line in
             guard let self, let n = RemoteNotification.decode(method: method, line: line) else { return }
+            if case .screenVideo(let frame) = n, let id = frame.probeID {
+                self.acknowledgeFrame(id)
+            }
             self.lock.lock()
             let hs = Array(self.handlers.values)
             self.lock.unlock()
@@ -532,6 +537,7 @@ public enum Connector {
             relayAddr: (inv.relay ?? "").isEmpty ? nil : inv.relay,
             signalURL: signal,
             pairedAt: now, lastSeen: now)
+        if signal != nil { session.refreshTraversal() }
         return (desk, session)
     }
 
@@ -550,13 +556,14 @@ public enum Connector {
         if !session.peer.directAddrs.isEmpty { updated.directAddrs = session.peer.directAddrs }
         if !session.peer.deviceName.isEmpty { updated.deviceName = session.peer.deviceName }
         updated.lastSeen = Date()
+        if desk.signalURL != nil { session.refreshTraversal() }
         return (updated, session)
     }
 
     /// How long the direct addresses are tried alone before the punch
     /// starts too: on the same network one answers well within it, and the
     /// signaling service never hears of the connection.
-    static let punchStartDelay: TimeInterval = 1.5
+    static let punchStartDelay: TimeInterval = 0.3
     /// How long, once the direct addresses failed, a punch still under way
     /// is waited for before the relay.
     static let punchRelayWait: TimeInterval = 6
@@ -616,6 +623,10 @@ public enum Connector {
                 do {
                     let timeout: TimeInterval
                     switch kind {
+                    // A proxy can accept TCP for a stale LAN address and then
+                    // stall the hello while an outside path is already ready.
+                    case .direct(let addr) where pairToken == nil && !signal.isEmpty && classify(addr) == .privateV4:
+                        timeout = 1.5
                     case .punched: timeout = 8
                     case .alcoveRelay: timeout = 10
                     default: timeout = 6
@@ -770,23 +781,43 @@ public enum Connector {
         var error: String?
     }
 
+    /// Re-authenticate exactly the desktop that supplied this one-use offer.
+    /// No pairing token, account claim or change to the shared session.
+    public static func openScreenRelay(_ offer: ScreenRelayOffer, from base: RemoteSession,
+                                       local: DeviceIdentity) async throws -> RemoteSession {
+        guard base.transport.isRelayed, !base.isScreenRelay, offer.valid else {
+            throw AlcoveError.refused(String(localized: "高速中继不可用"))
+        }
+        // Keep the endpoint out of session metadata and user-visible errors.
+        do {
+            let (stream, reader) = try await dialRelay(offer.address, from: nil, target: offer.ticket)
+            let ch = try await handshake(stream, reader, local, nil, base.peer.deviceID, base.peer.publicKey, timeout: 4)
+            return RemoteSession(peer: ch.peer, transport: .relay(""), rpc: RPCConnection(channel: ch), isScreenRelay: true)
+        } catch {
+            try Task.checkCancellation()
+            throw AlcoveError.refused(String(localized: "高速中继不可用"))
+        }
+    }
+
     /// Asks the blind relay to splice a stream to the desktop (relay "dial").
-    static func dialRelay(_ relay: String, from local: DeviceIdentity, target: String) async throws -> (NWStream, StreamReader) {
-        let stream = try await NWStream.connect(relay, timeout: 8)
+    static func dialRelay(_ relay: String, from local: DeviceIdentity?, target: String) async throws -> (NWStream, StreamReader) {
+        let stream = try await NWStream.connect(relay, timeout: local == nil ? 3 : 8)
         let reader = StreamReader(stream)
-        var req = try JSONEncoder().encode(RelayMsg(type: "dial", fromDeviceId: local.deviceID,
-                                                    fromDeviceName: local.deviceName, targetDeviceId: target))
+        var req = try JSONEncoder().encode(RelayMsg(type: "dial", fromDeviceId: local?.deviceID,
+                                                    fromDeviceName: local?.deviceName, targetDeviceId: target))
         req.append(0x0A)
-        try await stream.write(req)
         let timer = DispatchWorkItem { stream.close() }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 20, execute: timer)
+        DispatchQueue.global().asyncAfter(deadline: .now() + (local == nil ? 3 : 20), execute: timer)
         defer { timer.cancel() }
         let line: Data
-        do { line = try await reader.readLine(max: 64 * 1024) } catch {
+        do {
+            try await stream.write(req)
+            line = try await reader.readLine(max: 64 * 1024)
+        } catch {
             stream.close()
             throw AlcoveError.refused(String(localized: "中继没有回应"))
         }
-        guard let ack = try? JSONDecoder().decode(RelayMsg.self, from: line), ack.ok == true else {
+        guard let ack = try? JSONDecoder().decode(RelayMsg.self, from: line), ack.ok == true, local != nil || ack.type == "ready" else {
             stream.close()
             let why = (try? JSONDecoder().decode(RelayMsg.self, from: line))?.error ?? ""
             switch why {
@@ -811,7 +842,6 @@ final class StaggeredDial: @unchecked Sendable {
     private var waiter: CheckedContinuation<Result?, Never>?
     private var remaining: Int
     private var directLeft: Int
-    private var punching = false
     private var finished = false
     private var tasks: [Task<Void, Never>] = []
 
@@ -837,7 +867,6 @@ final class StaggeredDial: @unchecked Sendable {
     func add(punchAfter delay: TimeInterval, _ punch: @escaping @Sendable () async throws -> (TransportKind, NWStream)) {
         lock.lock()
         remaining += 1
-        punching = true
         lock.unlock()
         let task = Task {
             let start = Date()
@@ -865,7 +894,7 @@ final class StaggeredDial: @unchecked Sendable {
     private func deliver(_ r: Result, direct: Bool) {
         lock.lock()
         remaining -= 1
-        if direct { directLeft -= 1 } else { punching = false }
+        if direct { directLeft -= 1 }
         if finished {
             lock.unlock()
             if case .success(let (_, s)) = r { s.close() }
@@ -896,7 +925,15 @@ final class StaggeredDial: @unchecked Sendable {
             }
         }
         defer { timer?.cancel() }
-        return await withCheckedContinuation { (cont: CheckedContinuation<Result?, Never>) in
+        return await withTaskCancellationHandler {
+            await waitForResult()
+        } onCancel: {
+            self.finish()
+        }
+    }
+
+    private func waitForResult() async -> Result? {
+        await withCheckedContinuation { (cont: CheckedContinuation<Result?, Never>) in
             lock.lock()
             if !ready.isEmpty {
                 let r = ready.removeFirst()
@@ -930,6 +967,7 @@ final class StaggeredDial: @unchecked Sendable {
         let w = waiter
         waiter = nil
         let ts = tasks
+        tasks.removeAll()
         lock.unlock()
         w?.resume(returning: nil)
         for t in ts { t.cancel() }

@@ -228,7 +228,6 @@
 "加密" = "Encryption";
 "密钥交换" = "Key exchange";
 "身份认证" = "Authentication";
-"对端地址" = "Peer address";
 "本机网络" = "Local network";
 "更多" = "More";
 "助手" = "Assistants";
@@ -439,8 +438,8 @@
 "无法启动" = "Could not start";
 "轻点关闭" = "Tap to close";
 "正在建立直连（局域网 / P2P 打洞，不走中继）…" = "Connecting directly over LAN or P2P without a relay…";
-"正在建立远程桌面连接（直连优先，可用中继测试）…" = "Connecting to the remote desktop, direct first with relay testing…";
-"直连优先，支持中继流量测试" = "Direct first, with relay traffic testing";
+"正在连接远程桌面…" = "Connecting to remote desktop…";
+"直连优先，支持专用高速中继" = "Direct first, with dedicated fast relay support";
 "已接收流量" = "Received traffic";
 "无法建立直连远程桌面" = "Couldn’t connect directly to the remote desktop";
 "无法建立远程桌面连接" = "Couldn’t connect to the remote desktop";
@@ -813,3 +812,10 @@
 "无法获取本地 WebRTC SDP" = "Could not get the local WebRTC description";
 "无法应用对端 WebRTC SDP" = "Could not apply the computer’s WebRTC description";
 "WebRTC 连接" = "WebRTC connection";
+"高速中继" = "Fast relay";
+"高速中继不可用" = "Fast relay unavailable";
+"含传输开销" = "With overhead";
+"高画质约 2.5 GB/小时" = "High quality ≈ 2.5 GB/h";
+"远程桌面需要直连、打洞或高速中继" = "Remote desktop requires a direct connection, P2P or a fast relay.";
+"直连和打洞未成功，高速中继不可用。请检查电脑端配置后重试。" = "Direct and P2P connections failed and the fast relay is unavailable. Check the desktop settings and try again.";
+"画面传输往返" = "Video round trip";

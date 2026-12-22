@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -95,20 +96,29 @@ func (a *abrController) step(queued, capacity int) (int, bool) {
 }
 
 // Manager runs alcove-screen-helper on demand and bridges its H.264/AAC
-// streams and CGEvent input to a direct-only mesh peer.
+// streams and CGEvent input to the active viewer.
 type Manager struct {
 	sink Sink
 
-	mu        sync.Mutex
-	cmd       *exec.Cmd
-	stdin     io.WriteCloser
-	viewerID  string
-	connID    uint64
-	streaming bool
-	abrStop   chan struct{}
-	waitCh    chan helperReply
-	videoSeq  atomic.Uint64
-	audioSeq  atomic.Uint64
+	// Helper replies have no request IDs. Only one command can wait for
+	// a reply at a time. Never hold mu across a wait: readLoop needs it.
+	controlMu sync.Mutex
+
+	mu          sync.Mutex
+	cmd         *exec.Cmd
+	stdin       io.WriteCloser
+	route       mesh.ScreenRoute
+	viewerID    string
+	connID      uint64
+	streaming   bool
+	inputSent   bool
+	inputFailed bool
+	abrStop     chan struct{}
+	waitCh      chan helperReply
+	videoSeq    atomic.Uint64
+	audioSeq    atomic.Uint64
+	feedback    *frameFeedback
+	probeID     uint64
 }
 
 type helperReply struct {
@@ -119,6 +129,7 @@ type helperReply struct {
 	Width       int                    `json:"width,omitempty"`
 	Height      int                    `json:"height,omitempty"`
 	FPS         int                    `json:"fps,omitempty"`
+	LocalCursor bool                   `json:"localCursor,omitempty"`
 	VideoCodec  string                 `json:"videoCodec,omitempty"`
 	AudioCodec  string                 `json:"audioCodec,omitempty"`
 	SampleRate  int                    `json:"sampleRate,omitempty"`
@@ -181,7 +192,7 @@ func (m *Manager) ensureHelperLocked() error {
 	m.cmd = cmd
 	m.stdin = stdin
 	m.waitCh = make(chan helperReply, 8)
-	go m.readLoop(cmd, stdout)
+	go m.readLoop(cmd, stdout, m.waitCh)
 	return nil
 }
 
@@ -196,8 +207,35 @@ func (m *Manager) restartHelperLocked() {
 	m.cmd = nil
 }
 
-func (m *Manager) readLoop(cmd *exec.Cmd, stdout io.Reader) {
+// Once an H.264 reference is skipped, no dependent frame is usable until
+// a fresh keyframe arrives. Wait for the transport to drain before asking.
+type videoRecovery struct {
+	waiting   bool
+	requested time.Time
+}
+
+func (v *videoRecovery) step(busy, key bool, now time.Time) (send, refresh bool) {
+	if busy {
+		v.waiting = true
+		return false, false
+	}
+	if key {
+		v.waiting = false
+	}
+	if !v.waiting {
+		return true, false
+	}
+	if now.Sub(v.requested) < time.Second {
+		return false, false
+	}
+	v.requested = now
+	return false, true
+}
+
+func (m *Manager) readLoop(cmd *exec.Cmd, stdout io.Reader, replies chan helperReply) {
+	defer close(replies)
 	r := bufio.NewReaderSize(stdout, 256<<10)
+	var recovery videoRecovery
 	var hdr [5]byte
 	for {
 		if _, err := io.ReadFull(r, hdr[:]); err != nil {
@@ -217,16 +255,20 @@ func (m *Manager) readLoop(cmd *exec.Cmd, stdout io.Reader) {
 			var rep helperReply
 			if err := json.Unmarshal(payload, &rep); err == nil {
 				m.mu.Lock()
-				ch := m.waitCh
+				if m.cmd != cmd {
+					m.mu.Unlock()
+					continue
+				}
 				viewer := m.viewerID
 				if rep.Type == "started" && viewer != "" {
+					recovery = videoRecovery{}
 					m.streaming = true
 				} else if rep.Type == "error" || rep.Type == "stopped" {
 					m.streaming = false
 				}
 				m.mu.Unlock()
 				select {
-				case ch <- rep:
+				case replies <- rep:
 				default:
 				}
 				if rep.Type == "error" && viewer != "" && m.sink != nil {
@@ -237,31 +279,29 @@ func (m *Manager) readLoop(cmd *exec.Cmd, stdout io.Reader) {
 					})
 				}
 			}
-		case frameVideo:
-			if v, ok := parseVideoFrame(payload, m.videoSeq.Add(1)); ok {
-				m.mu.Lock()
-				viewer := m.viewerID
-				active := m.streaming
-				m.mu.Unlock()
-				if active && viewer != "" && m.sink != nil {
-					if !v.Keyframe {
-						if qs, ok := m.sink.(QueueStatsSink); ok {
-							if q, c := qs.QueueStats(viewer); c > 0 && q*2 >= c {
-								continue
-							}
-						}
-					}
-					m.sink.NotifyPeer(viewer, mesh.NotifyScreenVideo, v)
-				}
+		case frameVideo, frameAudio:
+			m.mu.Lock()
+			viewer, route, feedback := m.viewerID, m.route, m.feedback
+			active := m.cmd == cmd && m.streaming
+			m.mu.Unlock()
+			if !active || viewer == "" || route.Send == nil {
+				continue
 			}
-		case frameAudio:
-			if a, ok := parseAudioFrame(payload, m.audioSeq.Add(1)); ok {
-				m.mu.Lock()
-				viewer := m.viewerID
-				active := m.streaming
-				m.mu.Unlock()
-				if active && viewer != "" && m.sink != nil {
-					m.sink.NotifyPeer(viewer, mesh.NotifyScreenAudio, a)
+			busy := route.Busy != nil && route.Busy()
+			if typ == frameAudio {
+				if a, ok := parseAudioFrame(payload, m.audioSeq.Add(1)); ok && !busy {
+					route.Send(mesh.NotifyScreenAudio, a)
+				}
+				continue
+			}
+			if v, ok := parseVideoFrame(payload, m.videoSeq.Add(1)); ok {
+				send, refresh := recovery.step(busy, v.Keyframe, time.Now())
+				if refresh {
+					_ = m.Keyframe(viewer)
+				}
+				if send {
+					m.markVideo(feedback, &v, time.Now())
+					route.Send(mesh.NotifyScreenVideo, v)
 				}
 			}
 		}
@@ -307,7 +347,7 @@ func (m *Manager) startABRLocked(peerID string, initialKbps int) {
 					continue
 				}
 				m.mu.Lock()
-				stillActive := m.streaming && m.viewerID == peerID && m.stdin != nil
+				stillActive := m.abrStop == stop && m.streaming && m.viewerID == peerID && m.stdin != nil
 				if stillActive {
 					_ = m.sendCmdLocked(map[string]any{
 						"cmd":         "setBitrate",
@@ -401,7 +441,10 @@ func (m *Manager) drainRepliesLocked() {
 	}
 	for {
 		select {
-		case <-m.waitCh:
+		case _, ok := <-m.waitCh:
+			if !ok {
+				return
+			}
 		default:
 			return
 		}
@@ -413,11 +456,15 @@ func (m *Manager) awaitReply(ctx context.Context, ch chan helperReply, wantType 
 	defer timer.Stop()
 	for {
 		select {
-		case rep := <-ch:
+		case rep, ok := <-ch:
+			if !ok {
+				return helperReply{}, errors.New("屏幕共享组件已退出，请重试")
+			}
 			if rep.Type == wantType || rep.Type == "error" {
 				return rep, nil
 			}
 		case <-timer.C:
+			log.Printf("screen: timed out waiting for helper reply %s", wantType)
 			return helperReply{}, errors.New("屏幕共享组件响应超时")
 		case <-ctx.Done():
 			return helperReply{}, ctx.Err()
@@ -427,6 +474,11 @@ func (m *Manager) awaitReply(ctx context.Context, ch chan helperReply, wantType 
 
 // List returns available displays and macOS permission state.
 func (m *Manager) List(ctx context.Context) (mesh.ScreenListResponse, error) {
+	m.controlMu.Lock()
+	defer m.controlMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return mesh.ScreenListResponse{}, err
+	}
 	if runtime.GOOS != "darwin" {
 		return mesh.ScreenListResponse{Supported: false, Reason: "当前系统暂不支持屏幕共享（仅支持 macOS 13+）"}, nil
 	}
@@ -462,6 +514,11 @@ func (m *Manager) List(ctx context.Context) (mesh.ScreenListResponse, error) {
 // Permissions checks macOS Screen Recording and Accessibility authorization
 // without triggering a system permission prompt.
 func (m *Manager) Permissions(ctx context.Context) (mesh.ScreenPermissions, error) {
+	m.controlMu.Lock()
+	defer m.controlMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return mesh.ScreenPermissions{}, err
+	}
 	if runtime.GOOS != "darwin" {
 		return mesh.ScreenPermissions{}, errors.New("当前系统暂不支持屏幕共享（仅支持 macOS 13+）")
 	}
@@ -492,6 +549,11 @@ func (m *Manager) Permissions(ctx context.Context) (mesh.ScreenPermissions, erro
 // available) so Alcove appears in System Settings, and opens the corresponding
 // Privacy & Security pane.
 func (m *Manager) RequestPermission(ctx context.Context, kind string) (mesh.ScreenPermissions, error) {
+	m.controlMu.Lock()
+	defer m.controlMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return mesh.ScreenPermissions{}, err
+	}
 	if runtime.GOOS != "darwin" {
 		return mesh.ScreenPermissions{}, errors.New("当前系统暂不支持屏幕共享（仅支持 macOS 13+）")
 	}
@@ -540,15 +602,59 @@ func OpenPermissionSettings(kind string) error {
 	return exec.Command("open", permissionSettingsURL(kind)).Start()
 }
 
-// Start begins screen + audio capture for peerID (direct/P2P session only).
+func (m *Manager) screenRoute(peerID string, connID uint64) mesh.ScreenRoute {
+	if router, ok := m.sink.(interface {
+		ScreenRoute(string, uint64) mesh.ScreenRoute
+	}); ok {
+		return router.ScreenRoute(peerID, connID)
+	}
+	if m.sink == nil {
+		return mesh.ScreenRoute{}
+	}
+	return mesh.ScreenRoute{Send: func(method string, data any) { m.sink.NotifyPeer(peerID, method, data) }}
+}
+
+func fastRelayProfile(req mesh.ScreenStartRequest) mesh.ScreenStartRequest {
+	if req.MaxWidth <= 0 || req.MaxWidth > 1920 {
+		req.MaxWidth = 1920
+	}
+	if req.FPS <= 0 || req.FPS > 60 {
+		req.FPS = 60
+	}
+	if req.BitrateKbps <= 0 || req.BitrateKbps > 4000 {
+		req.BitrateKbps = 4000
+	}
+	return req
+}
+
+// Start begins screen + audio capture for peerID.
 func (m *Manager) Start(ctx context.Context, peerID string, connID uint64, req mesh.ScreenStartRequest) (mesh.ScreenStartResponse, error) {
+	m.controlMu.Lock()
+	defer m.controlMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return mesh.ScreenStartResponse{}, err
+	}
+	route := m.screenRoute(peerID, connID)
+	if route.Send == nil && m.sink != nil {
+		return mesh.ScreenStartResponse{}, errors.New("远程桌面连接已断开")
+	}
+	if route.FastRelay {
+		req = fastRelayProfile(req)
+	}
 	m.mu.Lock()
 	if err := m.ensureHelperLocked(); err != nil {
 		m.mu.Unlock()
 		return mesh.ScreenStartResponse{}, err
 	}
+	m.stopABRLocked()
+	m.route = route
+	m.feedback = newFrameFeedback(req, route.FastRelay)
+	if m.feedback != nil {
+		req.BitrateKbps = m.feedback.rate
+	}
 	m.viewerID = peerID
 	m.connID = connID
+	m.inputSent, m.inputFailed = false, false
 	m.streaming = true
 	m.videoSeq.Store(0)
 	m.audioSeq.Store(0)
@@ -563,12 +669,23 @@ func (m *Manager) Start(ctx context.Context, peerID string, connID uint64, req m
 		"audio":       req.Audio,
 	})
 	m.mu.Unlock()
-	if err != nil {
-		return mesh.ScreenStartResponse{}, err
+	var rep helperReply
+	if err == nil {
+		rep, err = m.awaitReply(ctx, ch, "started")
 	}
-	rep, err := m.awaitReply(ctx, ch, "started")
 	if err != nil {
-		m.Stop(peerID)
+		// A stuck start cannot process a queued stop. Discard this helper
+		// so neither a late reply nor a hung capture affects the next start.
+		m.mu.Lock()
+		if m.waitCh == ch {
+			m.streaming = false
+			m.route = mesh.ScreenRoute{}
+			m.viewerID = ""
+			m.connID = 0
+			m.stopABRLocked()
+			m.restartHelperLocked()
+		}
+		m.mu.Unlock()
 		return mesh.ScreenStartResponse{}, err
 	}
 	if rep.Type == "error" {
@@ -585,27 +702,36 @@ func (m *Manager) Start(ctx context.Context, peerID string, connID uint64, req m
 		}
 	}
 	m.mu.Unlock()
+	log.Printf("screen: capture started, accessibility=%t size=%dx%d fps=%d fastRelay=%t localCursor=%t", rep.Permissions.Accessibility, rep.Width, rep.Height, rep.FPS, route.FastRelay, rep.LocalCursor)
 	return mesh.ScreenStartResponse{
-		DisplayID:   rep.DisplayID,
-		Width:       rep.Width,
-		Height:      rep.Height,
-		FPS:         rep.FPS,
-		VideoCodec:  rep.VideoCodec,
-		AudioCodec:  rep.AudioCodec,
-		SampleRate:  rep.SampleRate,
-		Channels:    rep.Channels,
-		Permissions: rep.Permissions,
+		OrderedInput: true,
+		DisplayID:    rep.DisplayID,
+		Width:        rep.Width,
+		Height:       rep.Height,
+		FPS:          rep.FPS,
+		VideoCodec:   rep.VideoCodec,
+		LocalCursor:  rep.LocalCursor,
+		AudioCodec:   rep.AudioCodec,
+		SampleRate:   rep.SampleRate,
+		Channels:     rep.Channels,
+		Permissions:  rep.Permissions,
 	}, nil
 }
 
 // Stop halts active screen capture if peerID owns it (or always when peerID == "").
 func (m *Manager) Stop(peerID string) {
+	m.StopSession(peerID, 0)
+}
+
+// StopSession ignores delayed stop requests from a previous viewer connection.
+func (m *Manager) StopSession(peerID string, connID uint64) {
 	m.mu.Lock()
-	if peerID != "" && m.viewerID != peerID {
+	if (peerID != "" && m.viewerID != peerID) || (connID != 0 && m.connID != connID) {
 		m.mu.Unlock()
 		return
 	}
 	m.streaming = false
+	m.route = mesh.ScreenRoute{}
 	m.viewerID = ""
 	m.connID = 0
 	m.stopABRLocked()
@@ -617,11 +743,8 @@ func (m *Manager) Stop(peerID string) {
 
 // OnPeerDisconnected stops capture when the viewing connection drops.
 func (m *Manager) OnPeerDisconnected(peerID string, connID uint64) {
-	m.mu.Lock()
-	match := m.viewerID == peerID && (connID == 0 || m.connID == connID)
-	m.mu.Unlock()
-	if match {
-		m.Stop(peerID)
+	if peerID != "" {
+		m.StopSession(peerID, connID)
 	}
 }
 
@@ -642,7 +765,10 @@ func (m *Manager) Input(peerID string, req mesh.ScreenInputRequest) error {
 	if !m.streaming || m.viewerID != peerID {
 		return errors.New("未在投屏中")
 	}
-	return m.sendCmdLocked(map[string]any{
+	if req.Kind == "frameAck" {
+		return m.frameAckLocked(req.ProbeID, time.Now())
+	}
+	err := m.sendCmdLocked(map[string]any{
 		"cmd":       "input",
 		"kind":      req.Kind,
 		"x":         req.X,
@@ -653,6 +779,16 @@ func (m *Manager) Input(peerID string, req mesh.ScreenInputRequest) error {
 		"modifiers": req.Modifiers,
 		"text":      req.Text,
 	})
+	// Record only the first delivery and first failure per stream. Never
+	// log the input payload, which can contain typed text or key codes.
+	if err == nil && !m.inputSent {
+		m.inputSent = true
+		log.Print("screen: first input written to helper")
+	} else if err != nil && !m.inputFailed {
+		m.inputFailed = true
+		log.Print("screen: input write to helper failed")
+	}
+	return err
 }
 
 // Close shuts down the screen helper process.
@@ -663,6 +799,7 @@ func (m *Manager) Close() {
 	m.cmd = nil
 	m.stdin = nil
 	m.streaming = false
+	m.route = mesh.ScreenRoute{}
 	m.viewerID = ""
 	m.mu.Unlock()
 	if stdin != nil {

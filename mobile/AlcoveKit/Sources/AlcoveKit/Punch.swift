@@ -26,8 +26,7 @@ public enum Signal {
     static let maxAddrs = 8
     static let maxSealedBytes = 8 * 1024
     static let clockSkew: TimeInterval = 120
-    /// Prefer WebRTC ICE + DataChannel over raw QUIC hole punching when talking
-    /// through the signaling service.
+    /// Allow WebRTC ICE alongside the physical-interface QUIC attempts.
     nonisolated(unsafe) public static var useWebRTC: Bool = true
 
     /// L(name): "alcove-signal/1 " + name + 0x00.
@@ -132,6 +131,7 @@ public enum Signal {
         var proof: Data?
         var sealed: Data?
         var code: String?
+        var trickle: Bool?
     }
 
     /// "<base>/v1/phone?rid=<rid>"; http(s) taken as ws(s).
@@ -194,24 +194,56 @@ enum Puncher {
                      stun: (host: String, port: UInt16) = Signal.stunServer,
                      timeout: TimeInterval = 12,
                      onAnswer: @escaping @Sendable () -> Void = {}) async throws -> (String, NWStream) {
+        let answered = Once()
+        let signalAnswer: @Sendable () -> Void = { answered.run(onAnswer) }
+        let quic: Attempt = {
+            try await dialLegacyQUIC(signalURL: signalURL, desktopKey: desktopKey, deviceName: deviceName,
+                                     stun: stun, timeout: timeout, onAnswer: signalAnswer)
+        }
+        var attempts = [quic]
         if Signal.useWebRTC {
-            // Some mobile networks complete signaling and ICE gathering while
-            // dropping the final connectivity checks. Keep the existing QUIC
-            // punch as a second attempt within the same dial budget.
-            let started = Date()
-            do {
-                return try await dialWebRTC(
-                    signalURL: signalURL, desktopKey: desktopKey, deviceName: deviceName,
-                    stun: stun, timeout: min(timeout, 8), onAnswer: onAnswer)
-            } catch {
-                let remaining = timeout - Date().timeIntervalSince(started)
-                guard remaining > 1 else { throw error }
-                return try await dialLegacyQUIC(
-                    signalURL: signalURL, desktopKey: desktopKey, deviceName: deviceName,
-                    stun: stun, timeout: remaining, onAnswer: onAnswer)
+            attempts.append {
+                // A fast QUIC path needs just one signaling exchange. On a
+                // slower path start ICE without waiting for QUIC to time out.
+                try await Task.sleep(for: .milliseconds(300))
+                return try await dialWebRTC(signalURL: signalURL, desktopKey: desktopKey, deviceName: deviceName,
+                                            stun: stun, timeout: min(timeout, 8), onAnswer: signalAnswer)
             }
         }
-        return try await dialLegacyQUIC(signalURL: signalURL, desktopKey: desktopKey, deviceName: deviceName, stun: stun, timeout: timeout, onAnswer: onAnswer)
+        return try await race(attempts, timeout: timeout)
+    }
+
+    typealias Attempt = @Sendable () async throws -> (String, NWStream)
+
+    /// One owner for every stream. Late successes get closed by finish()
+    /// without making the winning path wait for DNS, ICE or a slow interface.
+    static func race(_ attempts: [Attempt], timeout: TimeInterval) async throws -> (String, NWStream) {
+        try Task.checkCancellation()
+        let dials = StaggeredDial([])
+        defer { dials.finish() }
+        for attempt in attempts {
+            dials.add(punchAfter: 0) {
+                let (addr, stream) = try await attempt()
+                return (.punched(addr), stream)
+            }
+        }
+        let timer = Task {
+            try await Task.sleep(nanoseconds: UInt64(max(0, timeout) * 1e9))
+            dials.finish()
+        }
+        defer { timer.cancel() }
+        var last: Error = PunchFailure(.noAnswer)
+        while let result = await dials.next() {
+            switch result {
+            case .success(let (kind, stream)):
+                if Task.isCancelled { stream.close(); throw CancellationError() }
+                return (kind.endpoint, stream)
+            case .failure(let error):
+                last = error
+            }
+        }
+        try Task.checkCancellation()
+        throw last
     }
 
     /// Establishes a direct P2P WebRTC DataChannel (ICE + free STUN) through
@@ -219,6 +251,7 @@ enum Puncher {
     static func dialWebRTC(signalURL: String, desktopKey: Data, deviceName: String?,
                            stun: (host: String, port: UInt16) = Signal.stunServer,
                            timeout: TimeInterval = 12,
+                           legacy: Bool = false,
                            onAnswer: @escaping @Sendable () -> Void = {}) async throws -> (String, NWStream) {
         let keys = Signal.Keys(desktopKey: desktopKey)
         guard let url = Signal.endpoint(signalURL, rid: keys.rid) else { throw PunchFailure(.unreachable) }
@@ -237,27 +270,27 @@ enum Puncher {
         if path.vpn && bindAddress == nil {
             throw PunchFailure(.vpn, deviceName: deviceName)
         }
-        async let offerTask = WebRTCSocket.startOffer(
-            stunServer: stunAddr, gatherTimeout: 3.5, bindAddress: bindAddress)
 
         let ws = URLSession.shared.webSocketTask(with: url)
         ws.resume()
         defer { ws.cancel(with: .normalClosure, reason: nil) }
 
         let hello: Signal.Msg
-        do { hello = try await receive(ws, until: Date().addingTimeInterval(8)) } catch {
-            if let (sock, _) = try? await offerTask { sock.close() }
+        do { hello = try await receive(ws, until: min(deadline, Date().addingTimeInterval(8))) } catch {
             throw PunchFailure(.unreachable)
         }
         guard hello.t == "hello", let nonce = hello.nonce, nonce.count == 32 else {
-            if let (sock, _) = try? await offerTask { sock.close() }
             throw PunchFailure(.unreachable)
         }
 
+        let trickle = hello.trickle == true && !legacy
+        let extra = TraversalCache.shared.host(for: desktopKey)
         let webrtcSock: WebRTCSocket
         let offerSDP: String
         do {
-            (webrtcSock, offerSDP) = try await offerTask
+            (webrtcSock, offerSDP) = try await WebRTCSocket.startOffer(
+                stunServer: stunAddr, gatherTimeout: min(3.5, max(0, deadline.timeIntervalSinceNow)),
+                bindAddress: bindAddress, trickle: trickle, extraSTUN: extra)
         } catch {
             throw PunchFailure(.blocked)
         }
@@ -272,7 +305,7 @@ enum Puncher {
             throw PunchFailure(.unreachable)
         }
 
-        let punch = Signal.Msg(t: "punch", sid: sid, proof: keys.proof(nonce: nonce, sid: sid), sealed: sealed)
+        let punch = Signal.Msg(t: "punch", sid: sid, proof: keys.proof(nonce: nonce, sid: sid), sealed: sealed, trickle: trickle ? true : nil)
         do {
             try await ws.send(.string(String(data: JSONEncoder().encode(punch), encoding: .utf8)!))
         } catch {
@@ -285,10 +318,12 @@ enum Puncher {
             webrtcSock.close()
             throw PunchFailure(.noAnswer, deviceName: deviceName)
         }
-        ws.cancel(with: .normalClosure, reason: nil)
-
         switch reply.t {
         case "answer": break
+        case "error" where reply.code == "legacy" && trickle && deadline.timeIntervalSinceNow > 1:
+            webrtcSock.close()
+            return try await dialWebRTC(signalURL: signalURL, desktopKey: desktopKey, deviceName: deviceName,
+                                        stun: stun, timeout: deadline.timeIntervalSinceNow, legacy: true, onAnswer: onAnswer)
         case "error" where reply.code == "unavailable" || reply.code == "timeout":
             webrtcSock.close()
             throw PunchFailure(.offline, deviceName: deviceName)
@@ -316,10 +351,13 @@ enum Puncher {
         }
         onAnswer()
 
-        let left = max(1, deadline.timeIntervalSinceNow)
+        let left = max(0, deadline.timeIntervalSinceNow)
         do {
-            let stream = try await webrtcSock.completeWithAnswer(answerSDP, timeout: left)
-            return ("webrtc", stream)
+            try webrtcSock.applyAnswer(answerSDP)
+            let exchange = trickle && reply.trickle == true
+                ? webrtcSock.exchangeCandidates(ws, keys: keys, sid: sid, deadline: deadline) : []
+            defer { for task in exchange { task.cancel() } }
+            return ("webrtc", try await webrtcSock.waitForOpen(timeout: left))
         } catch {
             webrtcSock.close()
             throw PunchFailure(.noAnswer, deviceName: deviceName)
@@ -339,32 +377,22 @@ enum Puncher {
         // and cellular can race independently. The unbound attempt stays as a
         // final compatibility path for VPNs that support peer traffic.
         if !interfaces.isEmpty {
-            let result = await withTaskGroup(of: Result<(String, NWStream), Error>.self) { group in
-                for interface in interfaces.prefix(3) {
-                    group.addTask {
-                        do {
-                            return .success(try await dialLegacyQUICOnPath(
-                                path: path, via: interface, signalURL: signalURL,
-                                desktopKey: desktopKey, deviceName: deviceName, stun: stun,
-                                timeout: timeout, onAnswer: onAnswer))
-                        } catch {
-                            return .failure(error)
-                        }
-                    }
+            // A desktop has four active probe slots. Give the preferred
+            // interface a head start so quick reconnects do not fill them.
+            let attempts: [Attempt] = interfaces.prefix(3).enumerated().map { index, interface in
+                { @Sendable in
+                    if index > 0 { try await Task.sleep(for: .milliseconds(index * 550)) }
+                    return try await dialLegacyQUICOnPath(path: path, via: interface, signalURL: signalURL,
+                                                   desktopKey: desktopKey, deviceName: deviceName, stun: stun,
+                                                   timeout: timeout, onAnswer: onAnswer)
                 }
-                var last: Error = PunchFailure(.noAnswer, deviceName: deviceName)
-                while let result = await group.next() {
-                    switch result {
-                    case .success:
-                        group.cancelAll()
-                        return result
-                    case .failure(let error):
-                        last = error
-                    }
-                }
-                return .failure(last)
             }
-            if case .success(let value) = result { return value }
+            do {
+                return try await race(attempts, timeout: timeout)
+            } catch {
+                try Task.checkCancellation()
+                if path.vpn { throw error }
+            }
         }
 
         // An unbound socket is guaranteed to follow the TUN route here. It
@@ -405,14 +433,15 @@ enum Puncher {
         // on 4G/5G: many carriers use cone NAT, and even behind symmetric
         // NAT giving the desktop our public IPv4 lets it open its own
         // address-restricted cone NAT pinhole toward us.
-        async let localNAT: STUNResult = STUNProbe.run(sock, host: stun.0, port: stun.1, via: via)
+        async let localNAT: STUNResult = STUNProbe.run(sock, host: stun.0, port: stun.1, via: via,
+                                                       extra: TraversalCache.shared.host(for: desktopKey))
 
         let ws = URLSession.shared.webSocketTask(with: url)
         ws.resume()
         defer { ws.cancel(with: .normalClosure, reason: nil) }
         let deadline = Date().addingTimeInterval(timeout)
         let hello: Signal.Msg
-        do { hello = try await receive(ws, until: Date().addingTimeInterval(8)) } catch {
+        do { hello = try await receive(ws, until: min(deadline, Date().addingTimeInterval(8))) } catch {
             throw PunchFailure(.unreachable)
         }
         guard hello.t == "hello", let nonce = hello.nonce, nonce.count == 32 else { throw PunchFailure(.unreachable) }
@@ -449,7 +478,7 @@ enum Puncher {
             try await ws.send(.string(String(data: JSONEncoder().encode(punch), encoding: .utf8)!))
         } catch { throw PunchFailure(.unreachable) }
         let reply: Signal.Msg
-        do { reply = try await receive(ws, until: Date().addingTimeInterval(15.5)) } catch {
+        do { reply = try await receive(ws, until: deadline) } catch {
             throw PunchFailure(.offline, deviceName: deviceName)
         }
         ws.cancel(with: .normalClosure, reason: nil)
@@ -467,7 +496,7 @@ enum Puncher {
         onAnswer()
 
         do {
-            let left = max(3, deadline.timeIntervalSinceNow)
+            let left = max(0, deadline.timeIntervalSinceNow)
             let end = Date().addingTimeInterval(left)
             let publicV4 = BirthdayPunch.firstPublicIPv4(targets)
             let tryBirthday = publicV4 != nil && (nat.kind == "symmetric" || nat.kind == nil)
@@ -687,7 +716,7 @@ struct STUNResult: Sendable {
 enum STUNProbe {
     private enum Event: Sendable {
         case asked
-        case answer(String?)
+        case answer(String?, String?)
         case enough
     }
 
@@ -699,7 +728,7 @@ enum STUNProbe {
 
     /// Asks two STUN servers at once from sock's port: two of host's
     /// addresses, or host and a secondary one when it has a single address.
-    static func run(_ sock: PunchSocket, host: String, port: UInt16, via: NWInterface? = nil) async -> STUNResult {
+    static func run(_ sock: PunchSocket, host: String, port: UInt16, via: NWInterface? = nil, extra: String? = nil) async -> STUNResult {
         let (events, sink) = AsyncStream.makeStream(of: Event.self)
         let primary = Task { await resolve(host, via: via) }
         let secondary = Task { () -> [String] in
@@ -711,22 +740,25 @@ enum STUNProbe {
             }
             return []
         }
-        @Sendable func ask(_ server: String?) async {
-            guard let server, !Task.isCancelled else { sink.yield(.answer(nil)); return }
+        @Sendable func ask(_ server: String?, _ targetPort: UInt16) async {
+            guard let server, !Task.isCancelled else { sink.yield(.answer(nil, nil)); return }
             sink.yield(.asked)
-            sink.yield(.answer(await sock.stunQuery(server, port)))
+            sink.yield(.answer(server, await sock.stunQuery(server, targetPort)))
         }
         var tasks = [
-            Task { await ask(await primary.value.first) },
+            Task { await ask(await primary.value.first, port) },
             Task {
                 let own = await primary.value
-                if own.count > 1 { await ask(own[1]) } else { await ask(await secondary.value.first { !own.contains($0) }) }
+                if own.count > 1 { await ask(own[1], port) } else { await ask(await secondary.value.first { !own.contains($0) }, port) }
             },
             Task {
                 try? await Task.sleep(nanoseconds: UInt64(limit * 1e9))
                 sink.yield(.enough)
             },
         ]
+        if let extra, host == Signal.stunHost, port == Signal.stunPort, BirthdayPunch.isPublicIPv4(extra) {
+            for p: UInt16 in [29445, 3478] { tasks.append(Task { await ask(extra, p) }) }
+        }
         // Tasks, not a group: a group would wait for a getaddrinfo that hangs.
         defer {
             sink.finish()
@@ -734,16 +766,19 @@ enum STUNProbe {
             secondary.cancel()
             for t in tasks { t.cancel() }
         }
-        var got: [String] = [], left = 2, asked = false
+        var got: [String] = [], left = tasks.count - 1, asked = false
+        var sources = Set<String>()
         loop: for await e in events {
             switch e {
             case .asked: asked = true
             case .enough: break loop
-            case .answer(let a):
+            case .answer(let source, let a):
                 left -= 1
-                if let a { got.append(a) }
-                if left == 0 { break loop }
-                if got.count == 1 {
+                // Two ports on the same host count as one observation.
+                let fresh = source.flatMap { ip in a.map { (ip, $0) } }
+                if let (ip, value) = fresh, sources.insert(ip).inserted { got.append(value) }
+                if left == 0 || got.count == 2 { break loop }
+                if got.count == 1 && fresh != nil {
                     tasks.append(Task {
                         try? await Task.sleep(nanoseconds: UInt64(secondAnswerWait * 1e9))
                         sink.yield(.enough)
@@ -753,7 +788,7 @@ enum STUNProbe {
         }
         guard let first = got.first else { return STUNResult(mapped: nil, kind: asked ? "blocked" : nil) }
         guard got.count == 2 else { return STUNResult(mapped: first, kind: nil) }
-        return STUNResult(mapped: first, kind: splitHostPort(got[0])?.1 == splitHostPort(got[1])?.1 ? "cone" : "symmetric")
+        return STUNResult(mapped: first, kind: got[0] == got[1] ? "cone" : "symmetric")
     }
 
     /// The STUN server's real IPv4 addresses. A proxy app's fake-IP DNS
