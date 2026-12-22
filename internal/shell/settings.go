@@ -190,22 +190,15 @@ func (s *Shell) settingsInFront() bool {
 	return s.page == PageSettings && (s.gitReview == nil || s.isRemote()) && s.diff == nil && !s.gitHistoryCurrent()
 }
 
-// settingsHead is what stands over the directory: the way back to where the
-// window was, where the sidebar's switch is on the other pages, and under it
+// settingsHead is what stands over the directory: the window's own buttons'
+// line, left to them, and under it the way back to where the window was with
 // what the pages below are.
 func (s *Shell) settingsHead(c *ui.Context, pal *palette) {
-	left := float32(8)
-	if c.TitleBar().Left > 0 {
-		left = switchLeft(c)
-	}
-	ui.Row(c).Key("settings-head").Height(barHeight(c)).Padding(0, 8, 0, left).Gap(4).Shrink(0).AlignItems(ui.Center).DragWindow().Children(func() {
+	ui.Box(c).Key("settings-head").Height(barHeight(c)).Shrink(0).DragWindow()
+	ui.Row(c).Key("settings-name").Height(32).Padding(0, 8).Gap(4).Shrink(0).AlignItems(ui.Center).Children(func() {
 		if iconButton(c, pal, icBack, tx("返回"), false).Size(headBtn, headBtn).Clicked() {
 			s.leaveSettings()
 		}
-	})
-	// The name stands under the window's buttons, where the other pages'
-	// sidebar has its first heading.
-	ui.Row(c).Key("settings-name").Height(32).Padding(0, 16).Shrink(0).AlignItems(ui.Center).Children(func() {
 		heading(c, s.extensionText("settings", tx("设置")), 16).SingleLine()
 	})
 }

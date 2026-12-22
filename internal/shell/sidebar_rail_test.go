@@ -199,10 +199,9 @@ func TestSettingsInTheCorner(t *testing.T) {
 		s.mu.Unlock()
 		tt.Frame()
 		tt.Frame()
-		// The way back is beside the window's buttons, over the directory;
-		// the page's own bar starts past it.
-		if r := deskRect(t, tt, "返回"); r.X < 74 || r.X+r.W > settingsDirW || r.Y+r.H/2 != 26 {
-			t.Errorf("folded %v: 返回 is at %v, not over the directory", fold, r)
+		// The way back leads 设置, on the line under the window's buttons.
+		if r := deskRect(t, tt, "返回"); r.X != 8 || r.Y+r.H/2 != 52+16 {
+			t.Errorf("folded %v: 返回 is at %v, not before 设置", fold, r)
 		}
 		shot(t, tt, fmt.Sprintf("set-page-%v", fold))
 	}
