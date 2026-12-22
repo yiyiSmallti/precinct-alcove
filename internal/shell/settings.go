@@ -190,9 +190,9 @@ func (s *Shell) settingsInFront() bool {
 	return s.page == PageSettings && (s.gitReview == nil || s.isRemote()) && s.diff == nil && !s.gitHistoryCurrent()
 }
 
-// settingsHead is the line over the directory: the way back to where the
-// window was, standing where the sidebar's switch does on the other pages,
-// and what the pages under it are.
+// settingsHead is what stands over the directory: the way back to where the
+// window was, where the sidebar's switch is on the other pages, and under it
+// what the pages below are.
 func (s *Shell) settingsHead(c *ui.Context, pal *palette) {
 	left := float32(8)
 	if c.TitleBar().Left > 0 {
@@ -202,7 +202,11 @@ func (s *Shell) settingsHead(c *ui.Context, pal *palette) {
 		if iconButton(c, pal, icBack, tx("返回"), false).Size(headBtn, headBtn).Clicked() {
 			s.leaveSettings()
 		}
-		heading(c, s.extensionText("settings", tx("设置")), headingCard).SingleLine()
+	})
+	// The name stands under the window's buttons, where the other pages'
+	// sidebar has its first heading.
+	ui.Row(c).Key("settings-name").Height(32).Padding(0, 16).Shrink(0).AlignItems(ui.Center).Children(func() {
+		heading(c, s.extensionText("settings", tx("设置")), 16).SingleLine()
 	})
 }
 
