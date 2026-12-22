@@ -636,6 +636,8 @@ func (s *Shell) sidebarTakes(c *ui.Context) float32 {
 		return s.sidebarWidth()
 	case s.sidebarRailed(c):
 		return railWidth(c)
+	case s.settingsInFront():
+		return settingsDirW
 	}
 	return 0
 }

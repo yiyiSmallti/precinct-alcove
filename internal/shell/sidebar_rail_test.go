@@ -2,6 +2,7 @@ package shell
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -167,5 +168,42 @@ func TestOpensOnIndex(t *testing.T) {
 		if s.openFirst(); s.page != c.want {
 			t.Errorf("%s: opened %q, want %q", c.name, s.page, c.want)
 		}
+	}
+}
+
+// TestSettingsInTheCorner: 设置 is one click away at the sidebar's foot, and
+// stays there with the sidebar folded.
+func TestSettingsInTheCorner(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetTitleBar(ui.TitleBar{Height: 52, Left: 74})
+	tt.SetSize(1280, 800)
+	for _, fold := range []bool{false, true} {
+		s.mu.Lock()
+		s.page = PageTasks
+		s.mu.Unlock()
+		tt.Frame()
+		if fold {
+			boardClick(t, tt, "收起侧栏")
+		}
+		tt.Frame()
+		if r := deskRect(t, tt, "设置"); r.X+r.W > sideW || r.Y+r.H/2 < 800-footH {
+			t.Errorf("folded %v: 设置 is at %v, not at the sidebar's foot", fold, r)
+		}
+		shot(t, tt, fmt.Sprintf("set-%v", fold))
+		boardClick(t, tt, "设置")
+		s.mu.Lock()
+		if s.page != PageSettings {
+			t.Errorf("folded %v: 设置 opened %s", fold, s.page)
+		}
+		s.prefs.tab = tabOther
+		s.mu.Unlock()
+		tt.Frame()
+		tt.Frame()
+		// The way back is beside the window's buttons, over the directory;
+		// the page's own bar starts past it.
+		if r := deskRect(t, tt, "返回"); r.X < 74 || r.X+r.W > settingsDirW || r.Y+r.H/2 != 26 {
+			t.Errorf("folded %v: 返回 is at %v, not over the directory", fold, r)
+		}
+		shot(t, tt, fmt.Sprintf("set-page-%v", fold))
 	}
 }

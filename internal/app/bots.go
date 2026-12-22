@@ -273,6 +273,9 @@ func (a *App) runBots(ctx context.Context) {
 		case <-t.C:
 		case <-a.bots.kick:
 		}
+		if ctx.Err() != nil {
+			return // closing: no new round
+		}
 		a.pumpBots(ctx)
 	}
 }

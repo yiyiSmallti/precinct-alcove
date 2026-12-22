@@ -94,7 +94,16 @@ func (s *Shell) sidebarRail(c *ui.Context, pal *palette, sum waitSum) {
 	s.botRoster(c, pal, true)
 	ui.Column(c).Key("rail-foot").Padding(8, 0, (footH-headBtn)/2).Gap(4).Shrink(0).AlignItems(ui.Center).Children(func() {
 		s.pageButtons(c, pal, sum)
+		s.settingsButton(c, pal)
 	})
+}
+
+// settingsButton is 设置 at the sidebar's foot, folded or not.
+func (s *Shell) settingsButton(c *ui.Context, pal *palette) {
+	name := s.extensionText("settings", tx("设置"))
+	if iconButton(c.Key("side-settings"), pal, icGear, name, false).Size(headBtn, headBtn).Tooltip(s.shortcutTip(name, "settings")).Clicked() {
+		s.page = PageSettings
+	}
 }
 
 // pageButtons are the ways to the pages that are not a bot, where the whole
@@ -221,34 +230,34 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette, sum waitSum) {
 		s.deviceMenu(c, pal)
 	})
 	ui.Column(c).Key("sidebar-foot").Height(footH).Shrink(0).Justify(ui.Center).Padding(0, 8).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
-		bar := ui.Row(c).Height(36).AlignItems(ui.Center).Radius(radL)
-		if s.isRemote() {
-			bar.Background(t.Accent.Alpha(0.14))
-		}
-		bar.Children(func() {
-			s.deviceSwitcher(c, pal)
-			ui.Box(c).Width(1).Height(18).Background(pal.hairline).Shrink(0)
-			n := len(s.workspaces)
-			folders := ui.Row(c).Height(36).Padding(0, 8).Gap(4).Shrink(0).Radius(radM).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(tx("工作区管理")).
-				Tooltip(txn("这台设备上有 %d 个工作区文件夹，点开查看或添加", n))
-			if folders.Hovered() {
-				folders.Background(pal.hover)
+		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+			bar := ui.Row(c).Height(36).AlignItems(ui.Center).Radius(radL).Grow(1).MinWidth(0)
+			if s.isRemote() {
+				bar.Background(t.Accent.Alpha(0.14))
 			}
-			folders.Children(func() {
-				ui.Icon(c, icFolder).Size(15, 15).TextColor(t.TextMuted)
-				if s.addedFolder != "" {
-					ui.Text(c, tx("已添加")).FontSize(12).TextColor(pal.done).Tooltip(s.addedFolder)
-				} else {
-					// The count says what it counts: a bare number by a
-					// folder reads as anything.
-					ui.Text(c, tx("文件夹")).FontSize(12).TextColor(t.TextMuted)
-					ui.Text(c, fmt.Sprint(n)).FontSize(12).FontWeight(600).FontFeatures("tnum")
+			bar.Children(func() {
+				s.deviceSwitcher(c, pal)
+				ui.Box(c).Width(1).Height(18).Background(pal.hairline).Shrink(0)
+				n := len(s.workspaces)
+				folders := ui.Row(c).Height(36).Padding(0, 8).Gap(4).Shrink(0).Radius(radM).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(tx("工作区管理")).
+					Tooltip(txn("这台设备上有 %d 个工作区文件夹，点开查看或添加", n))
+				if folders.Hovered() {
+					folders.Background(pal.hover)
+				}
+				folders.Children(func() {
+					ui.Icon(c, icFolder).Size(15, 15).TextColor(t.TextMuted)
+					if s.addedFolder != "" {
+						ui.Text(c, tx("已添加")).FontSize(12).TextColor(pal.done).Tooltip(s.addedFolder)
+					} else {
+						ui.Text(c, fmt.Sprint(n)).FontSize(12).FontWeight(600).FontFeatures("tnum")
+					}
+				})
+				if folders.Clicked() {
+					s.remote.switcherOpen = false
+					s.foldersOpen = true
 				}
 			})
-			if folders.Clicked() {
-				s.remote.switcherOpen = false
-				s.foldersOpen = true
-			}
+			s.settingsButton(c, pal)
 		})
 	})
 }
