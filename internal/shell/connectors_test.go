@@ -26,7 +26,7 @@ func TestConnectorSettings(t *testing.T) {
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
 
-	tt := ui.NewTester(s.View, 1200, 2300)
+	tt := ui.NewTester(s.View, 1200, 3200)
 	tt.Frame()
 	click := func(label string) {
 		t.Helper()
@@ -124,7 +124,7 @@ func TestConnectorSettingsPairingAndPeople(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tt := ui.NewTester(s.View, 1200, 2300)
+	tt := ui.NewTester(s.View, 1200, 3200)
 	tt.Frame()
 	for _, label := range []string{"通用", "外部聊天", "编辑 Telegram 连接"} {
 		if err := tt.Click(label); err != nil {
@@ -162,7 +162,7 @@ func TestConnectorSettingsUnbind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tt := ui.NewTester(s.View, 1200, 2300)
+	tt := ui.NewTester(s.View, 1200, 3200)
 	tt.Frame()
 	click := func(label string) {
 		t.Helper()
@@ -223,7 +223,7 @@ func TestConnectorSettingsLanguage(t *testing.T) {
 			t.Errorf("untranslated %q", got)
 		}
 	}
-	tt := ui.NewTester(s.View, 1200, 2300)
+	tt := ui.NewTester(s.View, 1200, 3200)
 	s.mu.Lock()
 	s.page = PageSettings
 	s.setSectionOpen("other:chatLinks", true)

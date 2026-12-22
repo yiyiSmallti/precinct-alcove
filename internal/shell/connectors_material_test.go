@@ -26,7 +26,7 @@ func TestConnectorSettingsFilesAndContext(t *testing.T) {
 	if cfg.ReadFiles || cfg.Context != 0 {
 		t.Fatalf("on by default: %+v", cfg)
 	}
-	tt := ui.NewTester(s.View, 1200, 2600)
+	tt := ui.NewTester(s.View, 1200, 3200)
 	tt.Frame()
 	click := func(label string) {
 		t.Helper()
