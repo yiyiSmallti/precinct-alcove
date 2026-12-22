@@ -603,6 +603,16 @@ func (s *Shell) botComposer(c *ui.Context, pal *palette, ct app.Contact, ch *bot
 		input:  input, draft: draft, placeholder: placeholder, lines: 1,
 		busy: ch.sending, disabled: ct.Status == "disabled", compact: compact,
 		files: s.draftFiles(input),
+		history: func() []string {
+			// The bot conversation's own words, for the box's prediction.
+			var out []string
+			for _, m := range s.bots.convs[botPage(ct.Home, ct.ID)].Messages {
+				if m.From == "me" && strings.TrimSpace(m.Text) != "" {
+					out = append(out, m.Text)
+				}
+			}
+			return out
+		},
 		send: func(text string) {
 			full, err := s.withAttachments(input, text)
 			if err != nil {

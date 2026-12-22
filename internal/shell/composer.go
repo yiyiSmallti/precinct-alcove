@@ -98,8 +98,9 @@ type composerSpec struct {
 	busy        bool
 	disabled    bool
 	send        func(string)
-	suggest     string       // what the user may say next, offered in the empty box (Tab takes it)
-	immediate   func(string) // Cmd+Enter: the way send does not take while a turn runs, in it or after it (nil: none)
+	suggest     string          // what the user may say next, offered in the empty box (Tab takes it)
+	history     func() []string // the page's own past words, for the prediction's line; nil: none
+	immediate   func(string)    // Cmd+Enter: the way send does not take while a turn runs, in it or after it (nil: none)
 	stop        func()
 	stopTip     string                // the stop's tooltip when it ends more than the turn
 	stopQuiet   bool                  // the turn waits on a card above: no stop in the box
@@ -265,6 +266,11 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 			composerHeadBar(c, pal, *sp.head)
 		}
 		voice.strip(c, pal)
+		// The prediction's line above the words, when the page has words of
+		// its own to go on with.
+		if sp.history != nil {
+			predictRow(c, pal, sp.input, sp.history)
+		}
 		// A text area reports no Submitted: Enter sends through OnTextKey,
 		// Shift+Enter (any modifier) breaks the line, and an input method's
 		// own Enter never reaches it.
@@ -314,6 +320,9 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 					return true
 				}
 				if voice.takesKey(k) {
+					return true
+				}
+				if predictKey(sp.input, k, sp.history) {
 					return true
 				}
 				if k.Key == ui.KeyEscape && k.Mods == 0 && k.Text() == "" && sp.stop != nil && !sp.stopQuiet {

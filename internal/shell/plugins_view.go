@@ -1958,6 +1958,16 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 		composerCard(c, pal, composerSpec{
 			input: &ch.input, draft: "plugin:" + name, placeholder: fmt.Sprintf(tx("发给 %s…"), s.pluginTitle(name)), lines: 1,
 			send: func(text string) { s.sendInbox(name, ch, text) }, lead: lead, files: files,
+			history: func() []string {
+				// The plugin conversation's own words, for the box's prediction.
+				var out []string
+				for _, e := range ch.entries {
+					if e.out != nil && strings.TrimSpace(e.out.text) != "" {
+						out = append(out, e.out.text)
+					}
+				}
+				return out
+			},
 			editor: s.chatEditor(nil, nil, &ch.editor, ch.lines),
 		})
 	}

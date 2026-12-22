@@ -796,7 +796,8 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 		editor: s.taskEditor(v, tk), input: input, draft: draft, placeholder: placeholder, lines: lines,
 		busy: busy || unavailable, disabled: disabled || s.remote.uploading[input] || s.isRemote() && s.remote.activeRole == mesh.RoleReadOnly, files: s.draftFiles(input),
 		send: attach(send, running && !steers), immediate: attach(immediate, running && steers), suggest: s.suggestionFor(tk, compact), stop: stop, stopTip: workStopTip(tk), stopQuiet: quiet,
-		head: head, compact: compact, newTask: tk == nil, fly: !compact && s.composerFlies(v, tk),
+		history: func() []string { return userWords(tk) },
+		head:    head, compact: compact, newTask: tk == nil, fly: !compact && s.composerFlies(v, tk),
 		lead: func(fit composerFit) {
 			s.addToMessage(c, pal, v, tk, input)
 			s.executorChip(c, pal, v, tk, fit)
@@ -824,12 +825,12 @@ func (s *Shell) composerFlies(v *wsView, tk *taskView) bool {
 // messageBox is the rounded input with its send (and stop) button, shared by
 // plugin conversations and terminals; lead and trail, if any, stand left and
 // right of its foot.
-func messageBox(c *ui.Context, pal *palette, input *string, draft, placeholder string, lines int, busy bool, send func(string), stop func(), lead, trail func(composerFit), disabled bool, files composerFiles, editor editorHook) {
+func messageBox(c *ui.Context, pal *palette, input *string, draft, placeholder string, lines int, busy bool, send func(string), stop func(), lead, trail func(composerFit), disabled bool, files composerFiles, editor editorHook, history func() []string) {
 	composerCard(c, pal, composerSpec{
 		editor: editor,
 		input:  input, draft: draft, placeholder: placeholder, lines: lines,
 		busy: busy, disabled: disabled, send: send, stop: stop,
-		lead: lead, trail: trail, files: files,
+		lead: lead, trail: trail, files: files, history: history,
 	})
 }
 
