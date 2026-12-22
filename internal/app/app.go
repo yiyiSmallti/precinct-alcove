@@ -432,6 +432,8 @@ type App struct {
 	cfg    Config
 	mu     sync.Mutex
 	cancel context.CancelFunc
+	// botsDone closes once the bots' pump (runBots) has ended.
+	botsDone chan struct{}
 	// Workspace lifecycle (opened/closed), by runtime id: each started
 	// workspace runtime gets one opened and one closed, in that order.
 	lifeMu sync.Mutex
@@ -740,7 +742,12 @@ func (a *App) Start(ctx context.Context) error {
 	a.startScheduler(ctx)
 	a.startControl(ctx)
 	a.startMail(ctx)
-	go a.runBots(ctx)
+	done := make(chan struct{})
+	a.botsDone = done
+	go func() {
+		defer close(done)
+		a.runBots(ctx)
+	}()
 	a.ChatLinks.Start(ctx)
 	if a.cfg.DetectLocalAgents || a.cfg.LocalAgentDetector != nil {
 		go a.detectLocalAgentBots(ctx)
@@ -793,7 +800,19 @@ func (a *App) Close() {
 	if a.cancel != nil {
 		a.cancel()
 	}
+	if a.botsDone != nil {
+		// A round under way still writes the cards: the data folder is left
+		// alone only once it ends. Bounded, so that nothing it waits on can
+		// keep Alcove from quitting.
+		select {
+		case <-a.botsDone:
+		case <-time.After(botsCloseWait):
+		}
+	}
 }
+
+// botsCloseWait is how long Close waits for the bots' pump to end.
+const botsCloseWait = 3 * time.Second
 
 func (a *App) sidecarSpec(r host.Installed) sidecar.Spec {
 	spec := sidecar.Spec{Name: r.Name, Version: r.Version, Exe: a.Plugins.SidecarPath(r), Caps: r.Capabilities}
