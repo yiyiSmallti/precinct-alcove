@@ -121,7 +121,7 @@ func TestPreinstallRemoveDSH(t *testing.T) {
 
 	openLegacyDSHTask(t, tt, a, seed)
 	awaitDSHView(t, tt, "read-only legacy task", func() bool {
-		return tt.HasText(seed.Reply) && tt.HasText("执行环境已经不在了") &&
+		return tt.HasText(seed.Reply) && tt.HasText("需要更新旧版 Index 才能继续") &&
 			tt.HasText("重新安装")
 	})
 	requests := len(model.Requests())
@@ -140,7 +140,7 @@ func TestPreinstallRemoveDSH(t *testing.T) {
 	mustDSH(t, tt.Click("重新安装"))
 	waitDSHPlugin(t, a)
 	awaitDSHView(t, tt, "restored legacy composer", func() bool {
-		return tt.HasText(seed.Reply) && !tt.HasText("执行环境已经不在了") && !tt.HasText("执行环境正在准备")
+		return tt.HasText(seed.Reply) && !tt.HasText("需要更新旧版 Index 才能继续") && !tt.HasText("正在准备")
 	})
 	sendDSHTestMessage(t, tt, restoredPrompt)
 	awaitLegacyDSHTranscript(t, tt, a, seed, restoredPrompt, restoredReply)

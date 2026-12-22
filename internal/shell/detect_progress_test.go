@@ -19,7 +19,7 @@ func TestDetectProgress(t *testing.T) {
 	s.page, s.prefs.tab = PageSettings, tabAgents
 	s.mu.Unlock()
 	tt.Frame()
-	if !tt.HasText("正在看这台电脑上装了哪些执行者") {
+	if !tt.HasText("正在检测执行者") {
 		t.Fatalf("the look says nothing; texts: %v", tt.Texts())
 	}
 	if !tt.HasText("已经 3 秒") {

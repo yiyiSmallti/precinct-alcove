@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		AC0000000000000000000102 /* OpenUI in Resources */ = {isa = PBXBuildFile; fileRef = AC0000000000000000000203 /* OpenUI */; };
 		AC0000000000000000000101 /* AlcoveKit in Frameworks */ = {isa = PBXBuildFile; productRef = AC0000000000000000000301 /* AlcoveKit */; };
 /* End PBXBuildFile section */
 
@@ -21,6 +22,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		AC0000000000000000000203 /* OpenUI */ = {isa = PBXFileReference; lastKnownFileType = folder; name = OpenUI; path = ../../internal/openui/OpenUI; sourceTree = "<group>"; };
 		AC0000000000000000000201 /* AlcoveMobile.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AlcoveMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AC0000000000000000000202 /* AlcoveMobileUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AlcoveMobileUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -61,6 +63,7 @@
 			isa = PBXGroup;
 			children = (
 				AC0000000000000000000401 /* AlcoveMobile */,
+				AC0000000000000000000203 /* OpenUI */,
 				AC0000000000000000000402 /* AlcoveMobileUITests */,
 				AC0000000000000000000602 /* Products */,
 			);
@@ -145,6 +148,7 @@
 			developmentRegion = "zh-Hans";
 			hasScannedForEncodings = 0;
 			knownRegions = (
+				en,
 				"zh-Hans",
 				Base,
 			);
@@ -169,6 +173,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AC0000000000000000000102 /* OpenUI in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -266,6 +271,8 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Alcove;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "录入语音消息并转成文字";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "使用设备端语音识别，将听写内容填入草稿";
 				INFOPLIST_KEY_NSCameraUsageDescription = "扫描电脑上 Alcove 显示的配对二维码";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "在同一局域网内直接连接你电脑上的 Alcove";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -299,6 +306,8 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Alcove;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "录入语音消息并转成文字";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "使用设备端语音识别，将听写内容填入草稿";
 				INFOPLIST_KEY_NSCameraUsageDescription = "扫描电脑上 Alcove 显示的配对二维码";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "在同一局域网内直接连接你电脑上的 Alcove";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;

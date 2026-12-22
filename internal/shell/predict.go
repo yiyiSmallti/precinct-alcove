@@ -14,10 +14,12 @@ import (
 // itself.
 //
 // Ways it can go wrong, and what guards against each:
-//   - Tab lands while the 「/」 menu shows and takes the command's key: the
-//     menu's slashKey runs ahead of predictKey in every composer, so a Tab
-//     it takes never comes here, and no prediction is drawn while a command
-//     is being typed (predictRow);
+//   - Tab lands on a key another part of the box wanted: an editor hook, the
+//     「/」 menu's slashKey and voice.takesKey run ahead of predictKey in
+//     every composer, so a key they take never comes here; the box's own
+//     next-message hint (suggest) asks for an empty box, where no
+//     prediction shows, and none is drawn while a command is being typed
+//     (predictRow);
 //   - a suffix drawn for words no longer in the box fills into words the
 //     user did not type: the drawn suffix only takes Tab on the very words
 //     it was drawn for, and words that ran ahead of the frame ask history
@@ -124,9 +126,9 @@ func predictRow(c *ui.Context, pal *palette, input *string, history func() []str
 	// Other words showing clear the closing, the 「/」 menu's way: Esc
 	// closed the line for the words it was closed on, not for good.
 	p.dismissed = ""
-	ui.Row(c).Key("predict-row").Label("预测").Gap(8).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Key("predict-row").Label(tx("预测")).Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, suffix).FontSize(12.5).TextColor(pal.subtle).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		ui.Text(c, "Tab 填入 · Esc 关闭").FontSize(11).TextColor(pal.subtle).Shrink(0)
+		ui.Text(c, tx("Tab 填入 · Esc 关闭")).FontSize(11).TextColor(pal.subtle).Shrink(0)
 	})
 }
 

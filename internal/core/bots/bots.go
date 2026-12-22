@@ -5,12 +5,15 @@
 package bots
 
 import (
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -52,11 +55,52 @@ type Def struct {
 	Home        string      `json:"home"`
 	Brain       Brain       `json:"brain"`
 	Skills      []string    `json:"skills,omitempty"`
+	MCPOff      []string    `json:"mcpOff,omitempty"`
 	Tools       []string    `json:"tools,omitempty"`
 	Requires    Requires    `json:"requires,omitempty"`
 	Triggers    []Trigger   `json:"triggers,omitempty"`
 	Hands       Hands       `json:"hands"`
 	Permissions Permissions `json:"permissions"`
+	// OrgIssues are the organisation's code Issues the member's own bot asks
+	// to take on its home device; it gets them only while the organisation's
+	// policy says alcove_bots.member_bots_take_code_issues.
+	OrgIssues *OrgIssues `json:"orgIssues,omitempty"`
+}
+
+// OrgIssues names, by repository, the organisation's code Issues a bot
+// takes: each pattern is matched with path.Match, against the repository's
+// name when it has no "/", else against owner/name.
+type OrgIssues struct {
+	Repos []string `json:"repos"`
+}
+
+// MaxOrgIssueRepos caps orgIssues.repos.
+const MaxOrgIssueRepos = 16
+
+var orgRepoRe = regexp.MustCompile(`^[A-Za-z0-9._*?/-]{1,64}$`)
+
+// MatchRepo reports whether one of patterns names repo (owner/name), as
+// path.Match: a pattern without "/" against the name, one with "/" against
+// owner/name; a pattern out of shape matches nothing. The daily plugin and
+// its engine match the same way (Dovetail's conformance/repo-patterns.json).
+func MatchRepo(patterns []string, repo string) bool {
+	_, name, ok := strings.Cut(repo, "/")
+	if !ok {
+		name = repo
+	}
+	for _, p := range patterns {
+		if !orgRepoRe.MatchString(p) {
+			continue
+		}
+		subject := name
+		if strings.Contains(p, "/") {
+			subject = repo
+		}
+		if ok, err := path.Match(p, subject); err == nil && ok {
+			return true
+		}
+	}
+	return false
 }
 
 // Brain is which runtime, credential and model the bot thinks with.
@@ -88,7 +132,8 @@ type Trigger struct {
 	// Workspace is the workspace the run works in ("" lets the bot pick).
 	Workspace string `json:"workspace,omitempty"`
 	// Paused keeps the schedule from firing until the owner turns it on.
-	Paused bool `json:"paused,omitempty"`
+	Paused    bool   `json:"paused,omitempty"`
+	LocalRule string `json:"localRule,omitempty"` // device-local automation revision, never a command or secret
 }
 
 // Hands is where and with what the bot may act.
@@ -183,7 +228,7 @@ func Validate(d Def) error {
 				return fmt.Errorf("bot %s: a file trigger needs extensions", d.ID)
 			}
 		case "schedule":
-			if _, err := ParseCron(tr.Cron, tr.TZ); err != nil {
+			if _, err := ParseCron(tr.Cron, tr.TZ); err != nil && (tr.LocalRule == "" || tr.Cron != "") {
 				return fmt.Errorf("bot %s: %w", d.ID, err)
 			}
 			if strings.TrimSpace(tr.Card) == "" {
@@ -196,6 +241,16 @@ func Validate(d Def) error {
 	for _, a := range d.Permissions.Assign {
 		if a != "*" && a != IndexID && !idRe.MatchString(a) {
 			return fmt.Errorf("bot %s: may assign to %q", d.ID, a)
+		}
+	}
+	if d.OrgIssues != nil {
+		if len(d.OrgIssues.Repos) > MaxOrgIssueRepos {
+			return fmt.Errorf("bot %s: orgIssues.repos has at most %d patterns", d.ID, MaxOrgIssueRepos)
+		}
+		for _, p := range d.OrgIssues.Repos {
+			if _, err := path.Match(p, ""); err != nil || !orgRepoRe.MatchString(p) {
+				return fmt.Errorf("bot %s: orgIssues.repos %q: 1 to 64 of letters, digits and . _ - / * ?", d.ID, p)
+			}
 		}
 	}
 	return nil
@@ -286,19 +341,7 @@ func (s *Store) Put(d Def, soul string) (Bot, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	dir := s.dir(d.ID)
-	if err := os.MkdirAll(filepath.Join(dir, "memory"), 0o700); err != nil {
-		return Bot{}, err
-	}
-	if soul != "" {
-		if err := fsutil.WriteFile(filepath.Join(dir, "SOUL.md"), []byte(soul), 0o600); err != nil {
-			return Bot{}, err
-		}
-	}
-	if err := fsutil.WriteJSON(filepath.Join(dir, "bot.json"), d, 0o600); err != nil {
-		return Bot{}, err
-	}
-	return s.Get(d.ID)
+	return s.putLocked(d, soul)
 }
 
 // SetSoul replaces a bot's SOUL.md.
@@ -355,6 +398,76 @@ func Resolve(d Def, soul, dir string) Bot {
 // oldNames are the names the first-party bots went by before they had
 // names of their own.
 var oldNames = map[string]string{"code": "编码", "maker": "造 bot"}
+
+// oldSouls are sha256 of the bodies (after the frontmatter, trimmed) of
+// the SOULs a first-party bot shipped with before. A bot whose SOUL is
+// still one of them was never changed by its owner and takes the new one.
+var oldSouls = map[string][]string{
+	"maker": {
+		"fe4bfba22c2221b7f25c03a9dde9e1e9a8c4cb0e288964c5c054903617380838", // 造 bot（1d1638b1）
+		"1a4eb1f6743f48f587cf9ac8b2ff9e159c48595dedf83a6e0fc7166c7971018e", // Loom（afbede35）
+		"c99497fa2197000edfff0da4b931f0310de5c0fa3650da013c03779f313cb7e4", // 石头头像（5f2e92f9）
+	},
+	"code": {
+		"7865fa084729e6a6ad48b37adddebd0a6a545b9c9b6027c37626f5ff4bb505e3", // 编码（a7f6974a）
+		"f34881b3d8426e21e2727e8547e14bb1b076a6bea2c78c1f1f8be698db954704", // Mason（afbede35）
+		"01159dbb8bacdd73a82b59e5fab4fb03998776ff044698e60f5280342f482e6b", // poteto-mode（cea383e3）
+	},
+}
+
+// splitSoul is a SOUL's frontmatter (with its --- lines) and its body.
+func splitSoul(text string) (front, body string) {
+	if !strings.HasPrefix(text, "---\n") && !strings.HasPrefix(text, "---\r\n") {
+		return "", text
+	}
+	end := strings.Index(text[3:], "\n---")
+	if end < 0 {
+		return "", text
+	}
+	end += 3 + len("\n---")
+	if nl := strings.IndexByte(text[end:], '\n'); nl >= 0 {
+		end += nl + 1
+	} else {
+		end = len(text)
+	}
+	return text[:end], text[end:]
+}
+
+func soulHash(body string) string {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(strings.ReplaceAll(body, "\r\n", "\n"))))
+	return hex.EncodeToString(sum[:])
+}
+
+// upgradeSoul gives a first-party bot the SOUL Alcove ships now when the
+// one it has is an older default; its frontmatter (the name) stays.
+func (s *Store) upgradeSoul(id string) error {
+	if len(oldSouls[id]) == 0 {
+		return nil
+	}
+	p := filepath.Join(s.dir(id), "SOUL.md")
+	raw, err := os.ReadFile(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	front, body := splitSoul(string(raw))
+	if !slices.Contains(oldSouls[id], soulHash(body)) {
+		return nil
+	}
+	shipped, err := firstParty.ReadFile("firstparty/" + id + "/SOUL.md")
+	if err != nil {
+		return err
+	}
+	shippedFront, newBody := splitSoul(string(shipped))
+	if front == "" {
+		front = shippedFront
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return fsutil.WriteFile(p, []byte(front+newBody), 0o600)
+}
 
 // renameSoul changes the name line of a bot's SOUL.md frontmatter from old
 // to name, the rest as the owner left it. It reads the line as
@@ -467,6 +580,9 @@ func (s *Store) Seed() error {
 			}
 		}
 		if _, err := s.Put(d, ""); err != nil {
+			return err
+		}
+		if err := s.upgradeSoul(id); err != nil {
 			return err
 		}
 		// The first-party bots took names of their own (编码 → Mason,

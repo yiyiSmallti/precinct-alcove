@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
@@ -18,7 +19,8 @@ import (
 // modes like Claude Code's (permission.IndexModes), and a change reaches a
 // running turn at its next tool call.
 
-// defaultPermission is the tier new tasks get on this device.
+// defaultPermission is the tier new tasks get on this device; a project may
+// have its own (app.Settings.ProjectPermission).
 func (s *Shell) defaultPermission() string {
 	return permission.Norm(s.settings.DefaultPermission)
 }
@@ -31,7 +33,7 @@ func (s *Shell) taskPermission(v *wsView, tk *taskView) string {
 	if v.draftPermission != "" {
 		return v.draftPermission
 	}
-	return s.defaultPermission()
+	return s.settings.ProjectPermission(v.ws.ID)
 }
 
 // permissionNow is tk's tier as the window has it, read off the UI thread.
@@ -48,58 +50,9 @@ func (s *Shell) indexTask(v *wsView, tk *taskView) bool {
 	}
 	kind := v.draftRuntime
 	if kind == "" {
-		kind = s.settings.RuntimeFor("")
+		kind = s.settings.ProjectRuntime(v.ws.ID)
 	}
 	return alrt.NormalizeKind(kind) == alrt.KindIndex
-}
-
-// permissionChip is the composer's tier picker. Raising a task to 完全放行
-// asks once more. Another executor's task takes a change from its next
-// turn, on a process of the tier's own; an Index task's session at once.
-func (s *Shell) permissionChip(c *ui.Context, pal *palette, v *wsView, tk *taskView, fit composerFit) {
-	t := c.Theme()
-	cur := s.taskPermission(v, tk)
-	name := permission.Labels[cur]
-	chip := composerChip(c, pal, "perm-pick", "权限", false).Tooltip(name + "：" + permission.Hints[cur]).Shrink(0)
-	ink := t.Text
-	if cur == permission.Full {
-		ink = t.Danger
-		chip.Background(t.Danger.Alpha(0.1))
-	}
-	chip.Children(func() {
-		ui.Icon(c, icShield).Size(14, 14).TextColor(ink).Shrink(0)
-		// Its name while the foot has room, its sign alone after: the
-		// tooltip and the menu still say which tier it is.
-		if fit.permission {
-			ui.Text(c, name).FontSize(12).FontWeight(600).TextColor(ink).SingleLine().Ellipsis("…").MinWidth(0)
-		}
-		if fit.chevron {
-			ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
-		}
-	})
-	chip.PopoverMenuButton(func(mn *ui.Menu) {
-		def := s.defaultPermission()
-		tiers := permission.ExecutorTiers
-		if s.indexTask(v, tk) {
-			tiers = permission.IndexModes
-		}
-		for _, tier := range tiers {
-			label := permission.Labels[tier]
-			if tier == def {
-				label += "（默认）"
-			}
-			// What the tier means, beside its name: four tiers are not
-			// self-explaining.
-			label += " · " + permission.Hints[tier]
-			if mn.Item(label).Radio(tier == cur).Chosen() {
-				s.setPermission(v, tk, tier)
-			}
-		}
-		if tk != nil && !s.indexTask(v, tk) {
-			mn.Separator()
-			mn.Item("这个执行者从下一轮起按新档位运行").Disabled(true)
-		}
-	})
 }
 
 // showsPermission reports whether a composer offers the tier picker at all: a
@@ -111,7 +64,7 @@ func (s *Shell) showsPermission(v *wsView, tk *taskView) bool {
 	}
 	kind := v.draftRuntime
 	if kind == "" {
-		kind = s.settings.RuntimeFor("")
+		kind = s.settings.ProjectRuntime(v.ws.ID)
 	}
 	return !strings.HasPrefix(kind, draftTerminal)
 }
@@ -126,13 +79,13 @@ func (s *Shell) fullConfirm(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	ui.Row(c).Key("perm-full-bar").Gap(8).AlignItems(ui.Center).Padding(8, 12).Radius(radL).
 		Background(t.Danger.Alpha(0.08)).Border(1, t.Danger.Alpha(0.3)).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, "切到「完全放行」？").FontSize(13).FontWeight(600).TextColor(t.Danger)
-			ui.Text(c, permission.Hints[permission.Full]+"，直到你调回来。").FontSize(12).TextColor(pal.subtle)
+			ui.Text(c, tx("切到「完全放行」？")).FontSize(13).FontWeight(600).TextColor(t.Danger)
+			ui.Text(c, tx(permission.Hints[permission.Full])+tx("，直到你调回来。")).FontSize(12).TextColor(pal.subtle)
 		})
-		if button(c, btnSecondary, "取消").Key("perm-full-cancel").Clicked() {
+		if button(c, btnSecondary, tx("取消")).Key("perm-full-cancel").Clicked() {
 			tk.confirmFull = false
 		}
-		if button(c, btnDanger, "确认完全放行").Key("perm-full").Clicked() {
+		if button(c, btnDanger, tx("确认完全放行")).Key("perm-full").Clicked() {
 			tk.confirmFull = false
 			s.applyPermission(v, tk, permission.Full)
 		}
@@ -142,9 +95,12 @@ func (s *Shell) fullConfirm(c *ui.Context, pal *palette, v *wsView, tk *taskView
 // setPermission picks a draft's tier, or changes a task's; raising a task
 // to 完全放行 waits for its confirmation.
 func (s *Shell) setPermission(v *wsView, tk *taskView, tier string) {
+	if tier == permission.Plan && s.taskPermission(v, tk) != permission.Plan {
+		*v.workOptions(tk) = workOptions{beforePlan: s.taskPermission(v, tk)}
+	}
 	if tk == nil {
 		v.draftPermission = tier
-		if tier == s.defaultPermission() {
+		if tier == s.settings.ProjectPermission(v.ws.ID) {
 			v.draftPermission = ""
 		}
 		return
@@ -157,6 +113,9 @@ func (s *Shell) setPermission(v *wsView, tk *taskView, tier string) {
 
 func (s *Shell) applyPermission(v *wsView, tk *taskView, tier string) {
 	before := tk.meta.Permission
+	if permission.Norm(before) != tier && tk.run != nil {
+		tk.endWork(tx("权限已更改，已停止自动执行"))
+	}
 	tk.meta.Permission = tier
 	if tier == permission.Workspace {
 		tk.meta.Permission = ""
@@ -166,7 +125,7 @@ func (s *Shell) applyPermission(v *wsView, tk *taskView, tier string) {
 		// switches its running session.
 		rc := s.remote.activeClient
 		if rc == nil {
-			tk.meta.Permission, s.notice = before, "远程连接已断开"
+			tk.meta.Permission, s.notice = before, tx("远程连接已断开")
 			return
 		}
 		wsID, id := v.ws.ID, tk.meta.ID
@@ -177,7 +136,7 @@ func (s *Shell) applyPermission(v *wsView, tk *taskView, tier string) {
 			if permission.Norm(tk.meta.Permission) == mode {
 				tk.meta.Permission = before
 			}
-			tk.err = "切换模式失败：" + describe(err)
+			tk.err = tx("切换模式失败：") + describe(err)
 		})
 		return
 	}
@@ -194,7 +153,7 @@ func (s *Shell) pushSessionMode(tk *taskView, rt, sid string) {
 	s.pushMode(tk, func(ctx context.Context, mode string) error {
 		return s.App.SetSessionMode(ctx, rt, sid, mode)
 	}, func(_ string, err error) {
-		tk.err = "切换模式没送到正在跑的会话，下一条消息时生效：" + describe(err)
+		tk.err = tx("切换模式没送到正在跑的会话，下一条消息时生效：") + describe(err)
 	})
 }
 
@@ -223,32 +182,32 @@ func (s *Shell) permissionPill(c *ui.Context, pal *palette, tk *taskView) {
 	}
 	if alrt.NormalizeKind(tk.meta.RuntimeKind()) == alrt.KindIndex {
 		if got := s.App.IndexMode(tk.runtimeID, want); got != want {
-			statusTag(c, pal, markWait, "组织上限是「"+permission.Labels[got]+"」，按「"+permission.Labels[got]+"」运行")
+			statusTag(c, pal, markWait, tx("组织上限是「")+tx(permission.Labels[got])+tx("」，按「")+tx(permission.Labels[got])+tx("」运行"))
 			return
 		}
 	} else if got := s.App.RuntimePermission(tk.runtimeID); got != "" && got != want {
-		statusTag(c, pal, markWait, "执行者做不到「"+permission.Labels[want]+"」，按「"+permission.Labels[got]+"」运行")
+		statusTag(c, pal, markWait, tx("执行者做不到「")+tx(permission.Labels[want])+tx("」，按「")+tx(permission.Labels[got])+tx("」运行"))
 		return
 	}
 	switch want {
 	case permission.Full:
-		statusTag(c, pal, markFail, "完全放行")
+		statusTag(c, pal, markFail, tx("完全放行"))
 	case permission.ReadOnly, permission.Plan, permission.Ask, permission.AcceptEdits:
-		statusTag(c, pal, markRest, permission.Labels[want])
+		statusTag(c, pal, markRest, tx(permission.Labels[want]))
 	}
 }
 
 // permissionSettings is the 新任务的默认权限 row of the settings page.
 // Making 完全放行 the default asks once more, as raising a task to it does.
 func (s *Shell) permissionSettings(c *ui.Context, pal *palette) {
-	settingsGroup(c, pal, "权限", func() {
-		prefRow(c, pal, "新任务的默认权限", "", func() {
+	settingsGroup(c, pal, tx("权限"), func() {
+		prefBlock(c, pal, tx("新任务的默认权限"), tx("新任务的默认权限"), "", func() {
 			cur := s.defaultPermission()
 			t := c.Theme()
 			ui.Column(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(4).Wrap().Children(func() {
 					for _, tier := range []string{permission.ReadOnly, permission.Ask, permission.AcceptEdits, permission.Plan, permission.Workspace, permission.Full} {
-						b := button(c, btnGhost, permission.Labels[tier]).Key("perm-default-" + tier)
+						b := button(c, btnGhost, tx(permission.Labels[tier])).Key("perm-default-" + tier)
 						if tier == cur {
 							// The chosen tier reads at a glance.
 							tint := t.Accent
@@ -269,20 +228,34 @@ func (s *Shell) permissionSettings(c *ui.Context, pal *palette) {
 					ui.Row(c).Key("perm-default-full-bar").Gap(8).AlignItems(ui.Center).Padding(8, 12).Radius(radL).
 						Background(t.Danger.Alpha(0.08)).Border(1, t.Danger.Alpha(0.3)).Children(func() {
 						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-							ui.Text(c, "新任务默认「完全放行」？").FontSize(13).FontWeight(600).TextColor(t.Danger)
-							ui.Text(c, "之后新建的任务"+permission.Hints[permission.Full]+"；插件发起的任务也能要这一档。").FontSize(12).TextColor(pal.subtle)
+							ui.Text(c, tx("新任务默认「完全放行」？")).FontSize(13).FontWeight(600).TextColor(t.Danger)
+							ui.Text(c, tx("之后新建的任务")+tx(permission.Hints[permission.Full])+tx("；插件发起的任务也能要这一档。")).FontSize(12).TextColor(pal.subtle)
 						})
-						if button(c, btnSecondary, "取消").Key("perm-default-full-cancel").Clicked() {
+						if button(c, btnSecondary, tx("取消")).Key("perm-default-full-cancel").Clicked() {
 							s.confirmDefaultFull = false
 						}
-						if button(c, btnDanger, "确认").Key("perm-default-full").Clicked() {
+						if button(c, btnDanger, tx("确认")).Key("perm-default-full").Clicked() {
 							s.confirmDefaultFull = false
 							s.saveDefaultPermission(permission.Full)
 						}
 					})
 				}
-				ui.Text(c, permission.Hints[cur]).FontSize(12).TextColor(pal.subtle)
+				ui.Text(c, tx(permission.Hints[cur])).FontSize(12).TextColor(pal.subtle)
 			})
+		})
+		prefRow(c, pal, tx("主 Bot 代审"), "", func() {
+			on := !s.settings.Bots.ManualReview
+			if toggle(c, &on).Label(tx("主 Bot 代审")).Changed() {
+				s.settings.Bots.ManualReview = !on
+				go func() {
+					err := s.editLocalSettings(func(st *app.Settings) {
+						st.Bots.ManualReview = !on
+					})
+					if err != nil {
+						s.post(func() { s.notice = tx("保存设置失败：") + describe(err) })
+					}
+				}()
+			}
 		})
 	})
 }
@@ -294,13 +267,11 @@ func (s *Shell) saveDefaultPermission(tier string) {
 	}
 	s.settings.DefaultPermission = tier
 	go func() {
-		st, err := s.App.Settings()
-		if err == nil {
+		err := s.editLocalSettings(func(st *app.Settings) {
 			st.DefaultPermission = tier
-			err = s.App.SaveSettings(st)
-		}
+		})
 		if err != nil {
-			s.post(func() { s.notice = "保存设置失败：" + describe(err) })
+			s.post(func() { s.notice = tx("保存设置失败：") + describe(err) })
 		}
 	}()
 }

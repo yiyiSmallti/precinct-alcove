@@ -1,0 +1,51 @@
+name: windows-go-cache
+
+# Keeps one Windows Go cache on main for every pull request to use. A cache
+# saved by a pull request is only for that pull request, and ci.yml, which
+# has the only job on Windows, does not run on main: without this each pull
+# request saved its own 327 MB, and 30 of them filled the repository's 10 GB
+# and pushed out the caches releases use (macOS and Linux get theirs on main
+# from release.yml).
+#
+# setup-go names the cache by the Go version and go.sum, so a new one is
+# needed only when those change. The daily run restores it, which keeps
+# GitHub from dropping it after 7 days without use, and makes it again if it
+# is gone.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/windows-go-cache.yml'
+  schedule:
+    - cron: '23 18 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-go-cache-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  cache:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        id: go
+        with:
+          go-version-file: go.mod
+      # What windows-host-terminals in ci.yml compiles, without running the
+      # tests: setup-go saves the cache only when the job succeeds.
+      - name: Compile what the Windows job of ci.yml does
+        if: steps.go.outputs.cache-hit != 'true'
+        run: |
+          go test -tags e2e -run '^$' ./internal/app
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go test -run '^$' ./cmd/alcove
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go build ./cmd/alcove ./e2e/faketerm

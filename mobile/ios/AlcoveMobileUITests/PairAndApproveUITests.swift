@@ -44,6 +44,428 @@ final class PairAndApproveUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    /// The tests look for the app's Chinese words, whatever the simulator speaks.
+    private static func installed(language: String) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(\(language))"]
+        return app
+    }
+
+    /// Opens the conversation's page from its header. An alert lies over the
+    /// header for a few seconds and takes the tap: close it and tap again.
+    private func openInfo(showing content: XCUIElement) {
+        for _ in 0..<3 {
+            let alert = element("task-alert")
+            if alert.exists { alert.tap(); _ = alert.waitForNonExistence(timeout: 3) }
+            element("conversation-header").tap()
+            if content.waitForExistence(timeout: 5) { return }
+        }
+    }
+
+    /// Driven by e2e/mobile_pair_ui_test.go, which runs both computers.
+    func testPairSecondComputerKeepsTheFirstQueue() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let first = env["ALCOVE_PAIR_FIRST"], let second = env["ALCOVE_PAIR_SECOND"],
+              let folder = env["ALCOVE_UI_OUT"] else {
+            throw XCTSkip("由 e2e/mobile_pair_ui_test.go 启动两台电脑并提供配对码")
+        }
+        let out = URL(fileURLWithPath: folder, isDirectory: true)
+        self.out = out
+        func ask(_ name: String) throws {
+            let file = out.appendingPathComponent(name)
+            try Data().write(to: file)
+            let gone = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                !FileManager.default.fileExists(atPath: file.path)
+            }, object: nil)
+            wait(for: [gone], timeout: 60)
+        }
+        func text(_ part: String) -> XCUIElement {
+            app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch
+        }
+        func enter(_ code: String) {
+            let field = element("pair-code")
+            XCTAssertTrue(field.waitForExistence(timeout: 30))
+            app.buttons["改用配对码"].tap()
+            field.typeText(code)
+            element("pair-submit").tap()
+        }
+
+        app = Self.installed(language: "zh-Hans")
+        app.launch()
+        enter(first)
+        XCTAssertTrue(element("pair-confirm").waitForExistence(timeout: 30))
+        element("pair-confirm").tap()
+        XCTAssertTrue(element("composer").waitForExistence(timeout: 30))
+        XCTAssertTrue(element("agent-index").waitForExistence(timeout: 30))
+
+        // The first computer goes away; a message waits for it.
+        try ask("first-stop")
+        XCTAssertTrue(text("First-Mac").waitForExistence(timeout: 60))
+        element("composer").tap()
+        element("composer").typeText("queued-for-first")
+        element("composer-send").tap()
+        let waiting = app.buttons["待发 1"]
+        XCTAssertTrue(waiting.waitForExistence(timeout: 10))
+        shot("pair-1-queued")
+
+        // The safety check of the second one stays until it is answered.
+        element("open-me").tap()
+        element("me-add-desktop").tap()
+        enter(second)
+        XCTAssertTrue(element("pair-confirm").waitForExistence(timeout: 30))
+        sleep(2)
+        XCTAssertTrue(element("pair-confirm").isHittable, "切换电脑后核对页消失了")
+        XCTAssertFalse(element("me-done").exists)
+        shot("pair-2-safety")
+        element("pair-confirm").tap()
+        XCTAssertTrue(element("open-me").waitForExistence(timeout: 15))
+
+        // Back on the first one, its message goes out by itself.
+        try ask("first-start")
+        element("open-me").tap()
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "First-Mac")).firstMatch.tap()
+        XCTAssertTrue(element("agent-index").waitForExistence(timeout: 60))
+        if waiting.waitForExistence(timeout: 5) {
+            let sent = XCTNSPredicateExpectation(predicate: NSPredicate { [app] _, _ in
+                guard waiting.exists, waiting.isHittable else { return !waiting.exists }
+                waiting.tap()
+                defer { app!.swipeDown(velocity: .fast) }
+                // Without a runtime the computer turns it down.
+                return app!.buttons["重新发送"].waitForExistence(timeout: 3)
+            }, object: nil)
+            wait(for: [sent], timeout: 60)
+        }
+        shot("pair-3-sent")
+        app.terminate()
+
+        // The English interface says in English what is wrong.
+        try ask("first-stop")
+        app = Self.installed(language: "en")
+        app.launch()
+        XCTAssertTrue(text("Can't connect to First-Mac").waitForExistence(timeout: 60))
+        shot("pair-4-english")
+
+        // Opened without its computer, the app still has the projects of
+        // the last time, and a new conversation there waits.
+        XCTAssertTrue(element("offline-banner").waitForExistence(timeout: 10))
+        tab("Projects")
+        let project = app.buttons["第一台的项目"]
+        XCTAssertTrue(project.waitForExistence(timeout: 10), "离线打开后没有上次的项目")
+        project.tap()
+        XCTAssertTrue(element("composer").waitForExistence(timeout: 10))
+        XCTAssertTrue(element("composer").isEnabled, "离线时不能写新会话")
+        element("composer").tap()
+        element("composer").typeText("queued-offline")
+        element("composer-send").tap()
+        // The message the first computer turned down may be listed too.
+        let queued = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Queued ")).firstMatch
+        XCTAssertTrue(queued.waitForExistence(timeout: 10), "离线的新会话没有排队")
+        shot("pair-5-offline-project")
+        queued.tap()
+        XCTAssertTrue(text("queued-offline").waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Waiting to send"].exists, "离线写的消息没有在等待发送")
+        shot("pair-6-offline-queue")
+        // One turned down holds back the later ones of its place.
+        if app.buttons["Resend"].exists {
+            app.buttons["Remove"].firstMatch.tap()
+            let confirm = app.alerts.buttons["Remove"]
+            XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+            confirm.tap()
+            XCTAssertTrue(app.buttons["Resend"].waitForNonExistence(timeout: 5))
+        }
+        XCTAssertTrue(text("queued-offline").exists)
+        app.terminate()
+
+        // It survives a relaunch and goes out once the computer is back.
+        app.launch()
+        XCTAssertTrue(element("offline-banner").waitForExistence(timeout: 30))
+        try ask("first-start")
+        let live = XCTNSPredicateExpectation(predicate: NSPredicate { [self] _, _ in !element("offline-banner").exists }, object: nil)
+        wait(for: [live], timeout: 90)
+        tab("Projects")
+        project.tap()
+        // Sent: it is gone, or the computer without a runtime turned it
+        // down; either way it no longer waits.
+        if queued.waitForExistence(timeout: 5) {
+            queued.tap()
+            let sent = XCTNSPredicateExpectation(predicate: NSPredicate { [app] _, _ in !app!.staticTexts["Waiting to send"].exists }, object: nil)
+            wait(for: [sent], timeout: 60)
+        }
+        shot("pair-7-offline-sent")
+    }
+
+    /// 设置: every page in both looks and in English, then that choices last
+    /// a relaunch and do what they say.
+    func testSettingsPages() throws {
+        guard ProcessInfo.processInfo.environment["ALCOVE_SETTINGS_UI"] == "1" else {
+            throw XCTSkip("需要独立的演示模拟器")
+        }
+        out = ProcessInfo.processInfo.environment["ALCOVE_UI_OUT"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let pages = ["appearance", "chat", "alerts", "voice", "terminal", "links", "computer", "projects", "desktops",
+                     "phone", "connection", "about"]
+        for (name, language, look) in [("light", "zh-Hans", "light"), ("dark", "zh-Hans", "dark"), ("en", "en", "light")] {
+            app = Self.installed(language: language)
+            app.launchArguments += ["-settings.appearance", look]
+            app.launch()
+            pairDemoIfNeeded()
+            openSettings()
+            shot("settings-\(name)-menu")
+            for page in pages {
+                openPage(page)
+                shot("settings-\(name)-\(page)")
+                if ["chat", "alerts", "terminal", "connection", "computer"].contains(page) {
+                    app.swipeUp()
+                    shot("settings-\(name)-\(page)-2")
+                }
+                app.navigationBars.buttons.element(boundBy: 0).tap()
+            }
+            app.terminate()
+        }
+
+        app = Self.installed(language: "zh-Hans")
+        app.launch()
+        openSettings()
+        func pick(_ row: String, _ value: String) {
+            element(row).tap()
+            let choice = app.buttons[value].firstMatch
+            XCTAssertTrue(choice.waitForExistence(timeout: 5), "没有「\(value)」")
+            choice.tap()
+        }
+        openPage("appearance")
+        pick("settings-appearance", "深色")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        openPage("chat")
+        for _ in 0..<4 { app.steppers.firstMatch.buttons.element(boundBy: 1).tap() }
+        pick("settings-chat-spacing", "宽松")
+        app.swipeUp()
+        pick("settings-return-key", "发送")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        openPage("alerts")
+        let progress = toggle("settings-alert-progress")
+        progress.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertEqual(progress.value as? String, "0")
+        shot("settings-after-alerts")
+        app.terminate()
+
+        app.launch()
+        openSettings()
+        shot("settings-after-menu")
+        openPage("chat")
+        XCTAssertTrue(app.staticTexts["21"].exists, "字号没有保存")
+        shot("settings-after-chat")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        openPage("alerts")
+        XCTAssertEqual(toggle("settings-alert-progress").value as? String, "0", "通知类型没有保存")
+        element("me-done").exists ? element("me-done").tap() : app.swipeDown(velocity: .fast)
+        app.terminate()
+
+        app.launch()
+        XCTAssertTrue(element("composer").waitForExistence(timeout: 15))
+        element("composer").tap()
+        element("composer").typeText("按回车发送\n")
+        XCTAssertTrue(element("conversation-header").waitForExistence(timeout: 15), "回车没有发送")
+        sleep(2)
+        shot("settings-after-conversation")
+    }
+
+    private func pairDemoIfNeeded() {
+        guard element("pair-code").waitForExistence(timeout: 5) else { return }
+        app.buttons["改用配对码"].tap()
+        element("pair-code").typeText("alcove-demo:v1:apple-review")
+        element("pair-submit").tap()
+        XCTAssertTrue(element("pair-confirm").waitForExistence(timeout: 10))
+        element("pair-confirm").tap()
+    }
+
+    private func openSettings() {
+        XCTAssertTrue(element("open-me").waitForExistence(timeout: 20))
+        element("open-me").tap()
+        let settings = element("me-settings")
+        XCTAssertTrue(settings.waitForExistence(timeout: 10), "「我」里没有设置")
+        for _ in 0..<5 where !settings.isHittable { app.swipeUp() }
+        settings.tap()
+        XCTAssertTrue(element("settings-page-appearance").waitForExistence(timeout: 10))
+    }
+
+    private func toggle(_ id: String) -> XCUIElement { app.switches.matching(identifier: id).firstMatch }
+
+    private func openPage(_ page: String) {
+        let row = element("settings-page-\(page)")
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "设置里没有 \(page)")
+        for _ in 0..<5 where !row.isHittable { app.swipeUp() }
+        row.tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+    }
+
+    func testDemoNavigation() throws {
+        guard ProcessInfo.processInfo.environment["ALCOVE_DEMO_UI"] == "1" else {
+            throw XCTSkip("需要独立的未配对模拟器")
+        }
+        app = Self.installed(language: "zh-Hans")
+        app.launch()
+        XCTAssertTrue(element("pair-code").waitForExistence(timeout: 15))
+        shot("pair")
+        app.buttons["改用配对码"].tap()
+        element("pair-code").typeText("alcove-demo:v1:apple-review")
+        element("pair-submit").tap()
+        XCTAssertTrue(element("pair-confirm").waitForExistence(timeout: 10))
+        element("pair-confirm").tap()
+        XCTAssertTrue(element("waiting-line").waitForExistence(timeout: 15))
+        shot("home")
+        element("agent-index").tap()
+        element("conversation-options").tap()
+        XCTAssertTrue(app.navigationBars["会话信息"].waitForExistence(timeout: 5))
+        shot("options")
+        element("info-done").tap()
+        tab("消息")
+        app.segmentedControls.buttons["最近会话"].tap()
+        shot("recent")
+        tab("待办")
+        app.segmentedControls.buttons.element(boundBy: 2).tap()
+        tab("消息")
+        element("waiting-line").tap()
+        XCTAssertTrue(app.segmentedControls.buttons.element(boundBy: 0).isSelected)
+        tab("项目")
+        element("project-menu-ws-sample").tap()
+        shot("project-actions")
+        app.buttons["在这里新会话"].tap()
+        XCTAssertTrue(element("composer").waitForExistence(timeout: 5))
+        shot("new-chat")
+    }
+
+    func testPushSwitchLivesInPhoneSettings() throws {
+        guard ProcessInfo.processInfo.environment["ALCOVE_DEMO_UI"] == "1" else {
+            throw XCTSkip("需要独立的演示模拟器")
+        }
+        app = Self.installed(language: "zh-Hans")
+        app.launch()
+        if element("pair-code").waitForExistence(timeout: 5) {
+            app.buttons["改用配对码"].tap()
+            element("pair-code").typeText("alcove-demo:v1:apple-review")
+            element("pair-submit").tap()
+            XCTAssertTrue(element("pair-confirm").waitForExistence(timeout: 10))
+            element("pair-confirm").tap()
+        }
+        tab("待办")
+        app.segmentedControls.buttons["通知"].tap()
+        XCTAssertFalse(element("settings-push-toggle").exists, "待办里的通知页只看历史")
+        app.terminate()
+        app.launch()
+        openSettings()
+        openPage("alerts")
+        let push = toggle("settings-push-toggle")
+        XCTAssertTrue(push.waitForExistence(timeout: 5), "手机设置里应有通知总开关")
+        XCTAssertEqual(push.value as? String, "0", "默认不开启后台推送")
+    }
+
+    private func openSampleProject() throws {
+        guard ProcessInfo.processInfo.environment["ALCOVE_VISUALS_UI"] == "1" else {
+            throw XCTSkip("需要独立的演示模拟器")
+        }
+        out = ProcessInfo.processInfo.environment["ALCOVE_UI_OUT"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        app = Self.installed(language: "zh-Hans")
+        app.launch()
+        if element("pair-code").waitForExistence(timeout: 3) {
+            app.buttons["改用配对码"].tap()
+            element("pair-code").typeText("alcove-demo:v1:apple-review")
+            element("pair-submit").tap()
+            XCTAssertTrue(element("pair-confirm").waitForExistence(timeout: 10))
+            element("pair-confirm").tap()
+        }
+        tab("项目")
+        XCTAssertTrue(app.buttons["示例项目"].waitForExistence(timeout: 10))
+        app.buttons["示例项目"].tap()
+    }
+
+    func testDemoOpenUI() throws {
+        try openSampleProject()
+        let conversation = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "OpenUI 交互报告")).firstMatch
+        if !conversation.isHittable { app.swipeUp() }
+        conversation.tap()
+        let web = app.webViews
+        let submit = web.buttons["继续分析"]
+        XCTAssertTrue(submit.waitForExistence(timeout: 12))
+        shot("openui-chart")
+        web.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "数据表")).firstMatch.tap()
+        XCTAssertTrue(web.staticTexts["周次"].waitForExistence(timeout: 4))
+        shot("openui-table")
+        app.swipeUp()
+        let field = web.textFields.firstMatch
+        field.tap()
+        field.typeText("week4")
+        shot("openui-input")
+        if !submit.isHittable { app.swipeUp() }
+        submit.tap()
+        shot("openui-followup")
+        let draft = element("composer").value as? String ?? ""
+        XCTAssertTrue(draft.contains("请按选定的重点继续分析") && draft.contains("week4") && draft.contains("每周访问量"), draft)
+        app.swipeDown()
+        app.buttons["查看源码"].firstMatch.tap()
+        app.buttons["查看界面"].firstMatch.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        XCTAssertEqual(field.value as? String, "week4")
+        element("visual-menu").tap()
+        app.buttons["OpenUI 交互界面"].tap()
+        XCTAssertTrue((element("composer").value as? String)?.contains("root = Card") == true)
+    }
+
+    func testDemoVisuals() throws {
+        try openSampleProject()
+        element("project-overview").tap()
+        XCTAssertTrue(app.staticTexts["近 7 天 · 按会话最后更新日"].waitForExistence(timeout: 4))
+        shot("project")
+        element("filter-待处理").tap()
+        XCTAssertTrue(app.buttons["清除筛选"].waitForExistence(timeout: 3))
+        app.buttons["清除筛选"].tap()
+        element("day-今天").tap()
+        shot("filtered")
+        app.buttons["清除筛选"].tap()
+        element("project-overview").tap()
+        let conversation = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "查看访问量和发布流程")).firstMatch
+        if !conversation.isHittable { app.swipeUp() }
+        conversation.tap()
+        XCTAssertTrue(element("preview-html").waitForExistence(timeout: 8))
+        shot("figures")
+        element("filter-成功").tap()
+        XCTAssertTrue(element("step-detail").waitForExistence(timeout: 3))
+        app.buttons["收起步骤"].tap()
+        XCTAssertFalse(element("step-detail").exists)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        element("flow-node-1").tap()
+        XCTAssertTrue(app.buttons["显示全部"].waitForExistence(timeout: 3))
+        XCTAssertTrue(element("flow-detail-1").label.contains("通过"))
+        shot("interactive-flow")
+        app.buttons["显示全部"].tap()
+        element("preview-html").tap()
+        let simulate = app.webViews.buttons["模拟发布"]
+        XCTAssertTrue(simulate.waitForExistence(timeout: 8))
+        simulate.tap()
+        XCTAssertTrue(app.webViews.buttons["已发布"].waitForExistence(timeout: 5))
+        shot("preview")
+        app.buttons["完成"].tap()
+        app.swipeDown()
+        XCTAssertTrue(app.staticTexts["每周访问量"].waitForExistence(timeout: 5))
+        app.buttons["查看源码"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["查看图形"].waitForExistence(timeout: 3))
+        app.buttons["查看图形"].tap()
+        shot("chart")
+        element("chart-point-1").tap()
+        element("mode-line").tap()
+        XCTAssertTrue(element("chart-summary").label.contains("145"))
+        shot("interactive-line")
+        element("mode-pie").tap()
+        element("pie-row-0").tap()
+        shot("interactive-pie")
+        XCTAssertTrue(element("chart-summary").label.contains("120"))
+        element("mode-bar").tap()
+        element("ask-chart").tap()
+        XCTAssertTrue((element("composer").value as? String)?.contains("第一周") == true)
+        element("visual-menu").tap()
+        app.buttons["折线图"].tap()
+        XCTAssertTrue((element("composer").value as? String)?.contains("line") == true)
+        shot("visual-draft")
+    }
+
     func testPairStartTaskApproveAndFollowUp() throws {
         let env = ProcessInfo.processInfo.environment
         guard let code = env["ALCOVE_PAIR_CODE"], !code.isEmpty else {
@@ -55,7 +477,7 @@ final class PairAndApproveUITests: XCTestCase {
         out = env["ALCOVE_UI_OUT"].map { URL(fileURLWithPath: $0, isDirectory: true) }
         var observed: [String: Any] = [:]
 
-        app = XCUIApplication()
+        app = Self.installed(language: "zh-Hans")
         app.launch()
 
         // 1. Pair.
@@ -136,8 +558,8 @@ final class PairAndApproveUITests: XCTestCase {
 
         // 5b. The conversation's mode, on its page under the header:
         // 完全放行 asks once more (cancelled here); 计划模式 stays on it.
-        element("conversation-header").tap()
         let modeButton = element("mode-button")
+        openInfo(showing: modeButton)
         XCTAssertTrue(modeButton.waitForExistence(timeout: 15), "会话信息里没有权限")
         XCTAssertTrue(modeButton.waitForLabel(containing: "确认每一步", timeout: 10), "权限不是任务的模式：\(modeButton.label)")
         shot("6a-conversation-info")
@@ -169,7 +591,7 @@ final class PairAndApproveUITests: XCTestCase {
         element("info-done").tap()
         // Reopened, the sheet still names the mode picked.
         func modeOnSheet(_ name: String) -> Bool {
-            element("conversation-header").tap()
+            openInfo(showing: modeButton)
             let ok = modeButton.waitForExistence(timeout: 15) && modeButton.waitForLabel(containing: name, timeout: 30)
             element("info-done").tap()
             return ok
@@ -287,6 +709,7 @@ final class PairAndApproveUITests: XCTestCase {
         XCTAssertTrue(element("me-settings").waitForExistence(timeout: 10), "「我」里没有设置")
         shot("10b-me")
         element("me-settings").tap()
+        openPage("computer")
         let compaction = element("settings-compaction")
         XCTAssertTrue(compaction.waitForExistence(timeout: 10))
         compaction.switches.firstMatch.exists ? compaction.switches.firstMatch.tap() : compaction.tap()
@@ -294,6 +717,8 @@ final class PairAndApproveUITests: XCTestCase {
         observed["compactionOff"] = true
 
         // 9. Remove a project from the settings page.
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        openPage("projects")
         let menu = element("project-menu-\(removed)")
         XCTAssertTrue(menu.waitForExistence(timeout: 10))
         menu.tap()

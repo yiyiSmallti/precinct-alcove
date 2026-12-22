@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/termimage"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
@@ -94,18 +95,19 @@ func (a *App) TerminalCheck(ctx context.Context, wsID, program string) string {
 	owner := w.OwnerName()
 	hooks := a.Sidecars.LaunchHooks(ctx, sidecar.LaunchContext{WorkspaceID: w.ID, Profile: w.Profile, Cwd: w.Dir})
 	if err := hooks.Failed[owner]; err != nil {
-		return fmt.Sprintf("启动钩子失败：%v", err)
+		a.pluginLog("host", "warn", fmt.Sprintf("workspace %s: %s launch hook failed: %v", w.ID, owner, err))
+		return msgOrgHookFailed
 	}
 	if !hooks.Answered[owner] {
-		return "组织插件的启动钩子未应答"
+		return msgOrgHookSilent
 	}
 	env := hooks.EnvBy[owner]
 	if why := envValue(env, "PRECINCT_ORG_BLOCKED"); why != "" {
-		return why
+		return orgBlockedWhy(why)
 	}
 	if envValue(env, "PRECINCT_READ_ONLY") == "1" {
 		if !termsess.Rich(program) {
-			return "执行者 " + termsess.Title(program) + " 做不到只读，工作区只读期间不在组织工作区里拉起"
+			return readOnlyRefusal(termsess.Title(program))
 		}
 		return "工作区只读期间暂时不能开终端会话（会话层上线后可以）"
 	}
@@ -158,10 +160,12 @@ func (a *App) BroadcastTerminalStateChanged(reason string) {
 }
 
 // NotifyTerminalFrame pushes one Mirror VT frame to a watching remote peer,
-// returning false if the peer has no active inbound connection.
+// returning false if the peer has no active inbound connection. Images
+// stay here: a peer's frames carry the cells only (termimage.StripKitty).
 func (a *App) NotifyTerminalFrame(peerID string, frame mesh.TerminalFramePush) bool {
 	if a.Mesh == nil {
 		return false
 	}
+	frame.Data = termimage.StripKitty(frame.Data)
 	return a.Mesh.NotifyPeer(peerID, mesh.NotifyTerminalFrame, frame)
 }

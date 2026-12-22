@@ -36,6 +36,10 @@ type diffDraw struct {
 	lines []linediff.Line
 	// path names the file in the head, workspace relative; "" draws no head.
 	path string
+	// noHead leaves the head out where the line above already names the
+	// file and says what changed in it: a step's own row does, so its diff
+	// does not say the name a second time.
+	noHead bool
 	// dir is where path is relative to, and ws the workspace 打开 opens it
 	// in; ws "" draws no way to open it.
 	dir, ws string
@@ -66,18 +70,32 @@ type diffColors struct {
 	addBg, delBg     ui.Color
 	addWord, delWord ui.Color
 	addInk, delInk   ui.Color
+	addTone, delTone ui.Color
 	same             ui.Color
 }
 
 func diffColorsOf(th *ui.Theme, pal *palette) diffColors {
+	add, del := pal.editor.added, pal.editor.deleted
+	if add == (ui.Color{}) {
+		add = pal.done
+	}
+	if del == (ui.Color{}) {
+		del = th.Danger
+	}
+	same := th.Text.Mix(th.TextMuted, 0.45)
+	if pal.editor.text != (ui.Color{}) {
+		same = inkOn(th, pal.editor.text.Mix(th.TextMuted, 0.45), pal.code)
+	}
 	return diffColors{
-		addBg:   pal.done.Alpha(0.12),
-		delBg:   th.Danger.Alpha(0.12),
-		addWord: pal.done.Alpha(0.28),
-		delWord: th.Danger.Alpha(0.28),
-		addInk:  inkOn(th, pal.done, pal.done.Alpha(0.28).Over(pal.code)),
-		delInk:  inkOn(th, th.Danger, th.Danger.Alpha(0.28).Over(pal.code)),
-		same:    th.Text.Mix(th.TextMuted, 0.45),
+		addBg:   add.Alpha(0.12),
+		delBg:   del.Alpha(0.12),
+		addWord: add.Alpha(0.28),
+		delWord: del.Alpha(0.28),
+		addInk:  inkOn(th, add, add.Alpha(0.28).Over(pal.code)),
+		delInk:  inkOn(th, del, del.Alpha(0.28).Over(pal.code)),
+		addTone: inkOn(th, add, pal.code),
+		delTone: inkOn(th, del, pal.code),
+		same:    same,
 	}
 }
 
@@ -145,14 +163,18 @@ func diffItems(d diffDraw) []diffItem {
 func (s *Shell) drawDiff(c *ui.Context, pal *palette, d diffDraw) {
 	t := c.Theme()
 	added, removed := linediff.Count(d.lines)
+	// Both columns take the same width, so a number in one sits on the same
+	// line as the number beside it however many digits each side has.
 	oldW, newW := diffNums(d.lines)
+	oldW = max(oldW, newW)
+	newW = oldW
 	col := diffColorsOf(t, pal)
 	well(c, pal).Clip().Children(func() {
-		if d.path != "" {
+		if d.path != "" && !d.noHead {
 			s.diffHead(c, pal, d, added, removed)
 		}
 		if len(d.lines) == 0 {
-			ui.Text(c, "没有改动").FontSize(12).TextColor(t.TextMuted).Padding(8, 8)
+			ui.Text(c, tx("没有改动")).FontSize(12).TextColor(t.TextMuted).Padding(8, 8)
 			return
 		}
 		ui.ScrollHorizontal(c).AlignSelf(ui.Stretch).Children(func() {
@@ -182,12 +204,12 @@ func (s *Shell) diffHead(c *ui.Context, pal *palette, d diffDraw, added, removed
 	ui.Row(c).Height(28).Padding(0, 8, 0, 4).Gap(8).AlignItems(ui.Center).
 		BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		fileTypeIcon(c, pal, d.path, 12)
-		ui.Text(c, d.path).FontSize(11.5).Font(pal.mono).TextColor(t.TextMuted).SingleLine().
+		ui.Text(c, d.path).FontSize(11.5).TextColor(t.TextMuted).SingleLine().
 			Ellipsis("…").Grow(1).MinWidth(0).Selectable()
 		fileTypeTag(c, pal, d.path)
 		changeStat(c, pal, pal.code, added, removed)
 		if s.OpenPath != nil && d.ws != "" {
-			if smallButton(c, btnGhost, "打开").Key("open").Clicked() {
+			if smallButton(c, btnGhost, tx("打开")).Key("open").Clicked() {
 				s.openPath(d.ws, absIn(d.dir, d.path))
 			}
 		}
@@ -197,14 +219,13 @@ func (s *Shell) diffHead(c *ui.Context, pal *palette, d diffDraw, added, removed
 // diffLine draws one line of a diff: its two numbers, its sign, and its
 // words.
 func diffLine(c *ui.Context, pal *palette, col *diffColors, d diffDraw, i int, oldW, newW float32) {
-	t := c.Theme()
 	l := d.lines[i]
 	ink, bg, sign, tone := col.same, ui.Transparent, " ", ui.Transparent
 	switch l.Kind {
 	case linediff.Add:
-		ink, bg, sign, tone = col.addInk, col.addBg, "+", pal.done
+		ink, bg, sign, tone = col.addInk, col.addBg, "+", col.addTone
 	case linediff.Del:
-		ink, bg, sign, tone = col.delInk, col.delBg, "−", t.Danger
+		ink, bg, sign, tone = col.delInk, col.delBg, "−", col.delTone
 	}
 	r := ui.Row(c).Key(fmt.Sprintf("dl:%d", i)).Height(diffRowH).AlignItems(ui.Center)
 	switch {
@@ -223,9 +244,16 @@ func diffLine(c *ui.Context, pal *palette, col *diffColors, d diffDraw, i int, o
 		}
 	}
 	r.Children(func() {
-		diffNum(c, pal, l.Old, oldW)
-		diffNum(c, pal, l.New, newW)
-		ui.Text(c, sign).FontSize(diffFont).Font(pal.mono).TextColor(tone).Width(diffSignW).
+		// The margin is three fixed columns, the old number, the new and
+		// the sign, ruled off from the words: a removed line's number
+		// stands in the first, an added one's in the second, and every
+		// sign in the third, whatever the line.
+		ui.Row(c).Height(diffRowH).Shrink(0).AlignItems(ui.Center).Padding(0, 8, 0, 0).
+			BorderWidth(0, 1, 0, 0).BorderColor(pal.hairline).Children(func() {
+			diffNum(c, pal, l.Old, oldW)
+			diffNum(c, pal, l.New, newW)
+		})
+		ui.Text(c, sign).FontSize(diffFont).Font(pal.mono).TextColor(tone).Width(diffSignW + 4).
 			TextAlign(ui.Center).Shrink(0)
 		switch {
 		case len(l.Spans) > 0:
@@ -276,7 +304,7 @@ func diffSpans(spans []linediff.Span, ink, word ui.Color, mono string) []ui.Span
 func diffGap(c *ui.Context, pal *palette, d diffDraw, it diffItem) {
 	r := ui.Row(c).Key("gap:"+it.key).Height(diffRowH).Padding(0, 4).AlignItems(ui.Center).Radius(radS)
 	if it.key != "" && d.open != nil {
-		r.Cursor(ui.CursorPointer).Focusable().Label(fmt.Sprintf("省略 %d 行", it.gap))
+		r.Cursor(ui.CursorPointer).Focusable().Label(fmt.Sprintf(tx("省略 %d 行"), it.gap))
 		if r.Hovered() {
 			r.Background(pal.hover)
 		}
@@ -285,7 +313,7 @@ func diffGap(c *ui.Context, pal *palette, d diffDraw, it diffItem) {
 		}
 	}
 	r.Children(func() {
-		ui.Text(c, fmt.Sprintf("⋯ 省略 %d 行", it.gap)).FontSize(diffFont).TextColor(pal.subtle)
+		ui.Text(c, fmt.Sprintf(tx("⋯ 省略 %d 行"), it.gap)).FontSize(diffFont).TextColor(pal.subtle)
 	})
 }
 
@@ -293,11 +321,11 @@ func diffGap(c *ui.Context, pal *palette, d diffDraw, it diffItem) {
 // left, and a click to show them.
 func diffMore(c *ui.Context, pal *palette, d diffDraw, rest int) {
 	if d.open == nil {
-		ui.Text(c, fmt.Sprintf("⋯ 还有 %d 行改动", rest)).FontSize(diffFont).TextColor(pal.subtle).Padding(4, 4)
+		ui.Text(c, fmt.Sprintf(tx("⋯ 还有 %d 行改动"), rest)).FontSize(diffFont).TextColor(pal.subtle).Padding(4, 4)
 		return
 	}
 	ui.Row(c).Height(diffRowH+6).Padding(0, 2).AlignItems(ui.Center).Children(func() {
-		if smallButton(c, btnGhost, fmt.Sprintf("展开剩下 %d 行", rest)).Clicked() {
+		if smallButton(c, btnGhost, fmt.Sprintf(tx("展开剩下 %d 行"), rest)).Clicked() {
 			d.open[d.key+":all"] = true
 		}
 	})
@@ -365,7 +393,7 @@ func changeStat(c *ui.Context, pal *palette, ground ui.Color, added, removed int
 // the title bar says them: 2 个文件 +6 −1.
 func changeSummary(c *ui.Context, pal *palette, ground ui.Color, files, added, removed int) {
 	t := c.Theme()
-	spans := []ui.Span{{Text: fmt.Sprintf("%d 个文件", files), Size: 12.5, Features: "tnum", Color: t.Text}}
+	spans := []ui.Span{{Text: txn("%d 个文件", files), Size: 12.5, Features: "tnum", Color: t.Text}}
 	if added > 0 {
 		spans = append(spans, ui.Span{Text: " +" + strconv.Itoa(added), Size: 12.5, Features: "tnum",
 			Color: inkOn(t, pal.done, ground)})
@@ -388,11 +416,12 @@ func inkOn(th *ui.Theme, tone, ground ui.Color) ui.Color {
 }
 
 // diffOfText draws an edit: the lines its old and new text differ in, under
-// a head naming the file.
-func (s *Shell) diffOfText(c *ui.Context, pal *palette, v *wsView, tk *taskView, dir, path, key, old, new string) {
+// a head naming the file, unless the row above already names it.
+func (s *Shell) diffOfText(c *ui.Context, pal *palette, v *wsView, tk *taskView, dir, path, key, old, new string, noHead bool) {
 	s.diffOf(c, pal, v, tk, diffDraw{
 		lines:   linediff.Lines(old, new),
 		path:    relTo(dir, path),
+		noHead:  noHead,
 		dir:     dir,
 		ws:      v.ws.ID,
 		key:     key,
@@ -403,17 +432,18 @@ func (s *Shell) diffOfText(c *ui.Context, pal *palette, v *wsView, tk *taskView,
 
 // diffOfPatch draws a unified diff, as a step that applies a patch shows
 // one: its hunks' lines, with the ones between them left out.
-func (s *Shell) diffOfPatch(c *ui.Context, pal *palette, v *wsView, tk *taskView, dir, path, key, patch string) {
+func (s *Shell) diffOfPatch(c *ui.Context, pal *palette, v *wsView, tk *taskView, dir, path, key, patch string, noHead bool) {
 	if path == "" {
 		path = patchPath(patch)
 	}
 	s.diffOf(c, pal, v, tk, diffDraw{
-		lines: linediff.Patch(patch),
-		path:  relTo(dir, path),
-		dir:   dir,
-		ws:    v.ws.ID,
-		key:   key,
-		fold:  diffFold,
+		lines:  linediff.Patch(patch),
+		path:   relTo(dir, path),
+		noHead: noHead,
+		dir:    dir,
+		ws:     v.ws.ID,
+		key:    key,
+		fold:   diffFold,
 	})
 }
 
@@ -421,7 +451,7 @@ func (s *Shell) diffOfPatch(c *ui.Context, pal *palette, v *wsView, tk *taskView
 func (s *Shell) diffOf(c *ui.Context, pal *palette, v *wsView, tk *taskView, d diffDraw) {
 	d.open = tk.open
 	if d.path == "" {
-		d.path = "改动"
+		d.path = tx("改动")
 	}
 	s.drawDiff(c, pal, d)
 }

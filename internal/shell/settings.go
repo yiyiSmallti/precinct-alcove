@@ -24,6 +24,13 @@ const (
 	tabDevices = 4
 	tabUsage   = 5
 
+	tabNotifications = 6
+	// tabShortcuts is 7 (settings_search.go).
+	tabTerminalPage = 8
+	tabChatPage     = 9
+	tabBrowserPage  = 10
+	tabGitPage      = 11
+
 	// Legacy tab aliases kept for menu/command/test entry points after
 	// consolidating 8 tabs into 5.
 	tabRuntimes = tabAgents
@@ -33,24 +40,32 @@ const (
 
 // prefsState is the settings page's own state.
 type prefsState struct {
-	tab        int
-	open       map[string]bool // collapsible section open overrides, by key
-	monos      []string        // monospaced font families, once listed
-	listing    bool
-	codePick   string // the code font field's text
-	codeSet    string // what the field was last filled from
-	custom     ui.Color
-	picking    bool // the custom accent's picker is open
-	picked     bool // and a color was picked, not saved yet
-	soulDraft  string
-	soulPreset string // 从预设开始's pick
-	soulLoaded string
-	soulSaving bool
-	soulErr    string
-	soulSaved  bool
-	proxyDraft appProxyDraft
-	addedCred  string // the service just connected, lit for a moment
-	addedLabel string // its label, when a remote device adds it by name
+	chatLinks    chatLinks
+	shellNames   string // the variable names being typed on the 聊天 page
+	shellSaved   string // what the field was last filled from
+	chatAskErr   string // why the last title or suggestion was not got
+	tab          int
+	open         map[string]bool // collapsible section open overrides, by key
+	monos        []string        // monospaced font families, once listed
+	listing      bool
+	codePick     string // the code font field's text
+	codeSet      string // what the field was last filled from
+	custom       ui.Color
+	hue          float32 // the custom accent's hue, kept while its hex is gray
+	hex          string  // the picker's hex field
+	picking      bool    // the custom accent's picker is open
+	picked       bool    // and a color was picked, not saved yet
+	soulDraft    string
+	soulPreset   string // 从预设开始's pick
+	soulLoaded   string
+	soulSaving   bool
+	soulErr      string
+	soulSaved    bool
+	proxyDraft   appProxyDraft
+	addedCred    string // the service just connected, lit for a moment
+	addedLabel   string // its label, when a remote device adds it by name
+	serviceQuery string // the search over the connected services
+	git          gitPrefs
 }
 
 var zooms = []struct {
@@ -58,20 +73,28 @@ var zooms = []struct {
 	z     float32
 }{{"小", 0.9}, {"标准", 1}, {"大", 1.1}, {"特大", 1.25}}
 
-func (s *Shell) settingsTabs() []struct{ label, about string } {
-	return []struct{ label, about string }{
-		{"外观", ""},
-		{"模型服务", ""},
-		{"执行者", ""},
-		{"通用", ""},
-		{"设备", ""},
-		{"用量", "在这台设备上，任务跑过的 token，按天、按工作区看。"},
+func (s *Shell) settingsTabs() []struct{ label string } {
+	return []struct{ label string }{
+		{tx("外观")},
+		{tx("模型服务")},
+		{tx("执行者")},
+		{tx("通用")},
+		{tx("设备")},
+		{tx("用量")},
+		{tx("通知")},
+		{tx("快捷键")},
+		{tx("终端")},
+		{tx("聊天")},
+		{tx("浏览器")},
+		{tx("工作区与 Git")},
 	}
 }
 
 // settingsNavGroup is one heading of the settings' left directory and the
 // pages under it. The pages are main's: runtimes live in Agent, and the
-// agent's identity lives in 通用.
+// agent's identity lives in 通用. Every page is under a heading: 设备 and
+// 用量 (where tasks run, and what they ran there) share one, so no page
+// stands loose between the groups.
 type settingsNavGroup struct {
 	title string
 	tabs  []int
@@ -79,9 +102,9 @@ type settingsNavGroup struct {
 
 var settingsNavGroups = []settingsNavGroup{
 	{"执行者与模型", []int{tabAgents, tabModel}},
-	{"设备", []int{tabDevices}},
-	{"外观与通用", []int{tabLook, tabOther}},
-	{"用量", []int{tabUsage}},
+	{"功能", []int{tabChatPage, tabTerminalPage, tabBrowserPage, tabGitPage}},
+	{"设备与用量", []int{tabDevices, tabUsage}},
+	{"外观与通用", []int{tabLook, tabNotifications, tabOther, tabShortcuts}},
 }
 
 func (s *Shell) isSectionOpen(key string, def bool) bool {
@@ -103,48 +126,82 @@ func (s *Shell) setSectionOpen(key string, open bool) {
 func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 	tabs := s.settingsTabs()
 	tab := tabs[min(max(s.prefs.tab, 0), len(tabs)-1)]
-	topBar(c, pal, func() {
-		ui.Icon(c, icGear).Size(15, 15).TextColor(c.Theme().TextMuted)
-		ui.Text(c, "设置 › "+tab.label).FontSize(14).Bold().Shrink(0)
-		ui.Spacer(c)
-	})
+	pageHeader(c, pal, head{mark: func() {
+		// Settings is a page of its own, the task list put away while it
+		// shows: the way back to where the window was leads off it.
+		if iconButton(c, pal, icBack, tx("返回"), false).Clicked() {
+			s.leaveSettings()
+		}
+	}, parents: []crumb{{label: tx("设置")}}, title: tab.label})
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		s.settingsDirectory(c, pal, tabs)
+		s.beginSettingJump(c)
+		defer s.endSettingJump(c)
+		// The page stands in the middle of the room the directory leaves, at
+		// the reading width every other page has.
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-			pageColumn(c, pal, "", "", func() {
-				switch s.prefs.tab {
-				case tabLook:
-					s.appearanceSettings(c, pal)
-				case tabModel:
-					s.modelSettings(c, pal)
-				case tabAgents:
-					s.agentsAndRuntimesSettings(c, pal)
-				case tabDevices:
-					s.devicesSettings(c, pal)
-				case tabUsage:
-					s.usageSettings(c, pal)
-				default:
-					s.otherSettings(c, pal)
-				}
+			fadingPage(c, pal, func() {
+				ui.Column(c).Padding(pagePadTop, 40, pagePadFoot).AlignItems(ui.Center).Children(func() {
+					ui.Column(c).Width(colW).MaxWidthPercent(100).Gap(16).Children(func() {
+						switch s.prefs.tab {
+						case tabShortcuts:
+							s.shortcutSettings(c, pal)
+						case tabLook:
+							s.appearanceSettings(c, pal)
+							s.interfaceSettings(c, pal)
+						case tabModel:
+							s.modelSettings(c, pal)
+						case tabAgents:
+							s.agentsAndRuntimesSettings(c, pal)
+						case tabDevices:
+							s.devicesSettings(c, pal)
+						case tabUsage:
+							s.usageSettings(c, pal)
+						case tabNotifications:
+							s.notificationsSettings(c, pal)
+						case tabTerminalPage:
+							s.terminalPageSettings(c, pal)
+						case tabChatPage:
+							s.chatSettings(c, pal)
+						case tabBrowserPage:
+							s.browserSettings(c, pal)
+						case tabGitPage:
+							s.gitSettings(c, pal)
+						default:
+							s.otherSettings(c, pal)
+						}
+					})
+				})
 			})
 		})
 	})
+}
+
+// leaveSettings goes back to the page settings was opened over, or to 看板
+// when it was opened first.
+func (s *Shell) leaveSettings() {
+	s.page = s.fromSettings
+	if s.page == "" || s.page == PageSettings {
+		s.page = PageTasks
+	}
 }
 
 // settingsDirectory is the settings' left column: the pages grouped under
 // their headings, the chosen one lit, scrolled on its own. Deep links set
 // prefs.tab, and the directory follows it. Up and Down move the focus among
 // the rows; Enter opens the focused one.
-func (s *Shell) settingsDirectory(c *ui.Context, pal *palette, tabs []struct{ label, about string }) {
-	t := c.Theme()
-	ui.Column(c).Width(208).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
+func (s *Shell) settingsDirectory(c *ui.Context, pal *palette, tabs []struct{ label string }) {
+	ui.Column(c).Width(208).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.edge).Children(func() {
+		if s.settingsSearch(c, pal) {
+			return
+		}
 		ui.Scroll(c).Grow(1).Children(func() {
 			ui.Column(c).Padding(12, 8).Gap(2).FocusGroup(ui.Vertical).Children(func() {
 				for gi, g := range settingsNavGroups {
 					if gi > 0 {
-						ui.Box(c).Height(10)
+						ui.Box(c).Height(8)
 					}
-					ui.Text(c, g.title).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted).Padding(8, 8, 4)
+					heading(c, tx(g.title), 14).Padding(8, 8, 4)
 					for _, ti := range g.tabs {
 						if s.settingsDirRow(c, pal, ti, tabs[ti].label) {
 							s.prefs.tab = ti
@@ -161,10 +218,16 @@ func (s *Shell) settingsDirectory(c *ui.Context, pal *palette, tabs []struct{ la
 func (s *Shell) settingsDirRow(c *ui.Context, pal *palette, tab int, label string) bool {
 	t := c.Theme()
 	sel := s.prefs.tab == tab
-	r := ui.Row(c).Key(fmt.Sprintf("settings-tab:%d", tab)).Height(30).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
+	r := ui.Row(c).Key(fmt.Sprintf("settings-tab:%d", tab)).Height(pal.rowH).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
 	switch {
 	case sel:
-		r.Background(t.Accent.Alpha(0.14).Over(pal.content))
+		// In the dark the chosen page takes more of the accent: at the
+		// light's share it sank into the paper.
+		share := float32(0.14)
+		if t.Dark {
+			share = 0.24
+		}
+		r.Background(t.Accent.Alpha(share).Over(pal.content))
 	case r.Hovered():
 		r.Background(pal.hover)
 	}
@@ -178,9 +241,6 @@ func (s *Shell) settingsDirRow(c *ui.Context, pal *palette, tab int, label strin
 		if sel {
 			txt.FontWeight(600).TextColor(t.Text)
 		}
-		if n := s.settingsTabSummary(tab); n != "" {
-			ui.Text(c, n).FontSize(11.5).TextColor(t.TextMuted).Shrink(0)
-		}
 	})
 	return r.Clicked()
 }
@@ -191,62 +251,33 @@ func settingsTabIcon(tab int) *ui.SVG {
 	case tabAgents:
 		return icAgent
 	case tabModel:
-		return icCloud
+		return icModel
 	case tabDevices:
-		return icPanel
+		return icDevice
 	case tabLook:
 		return icImage
 	case tabUsage:
-		return icList
+		return icChart
+	case tabShortcuts:
+		return icKeyboard
+	case tabNotifications:
+		return icBell
+	case tabTerminalPage:
+		return icTerminal
+	case tabChatPage:
+		return icChat
+	case tabBrowserPage:
+		return icGlobe
+	case tabGitPage:
+		return icBranch
 	}
 	return icGear
 }
 
-// settingsTabSummary is the short count beside a page, like Eta's summaries.
-func (s *Shell) settingsTabSummary(tab int) string {
-	switch tab {
-	case tabModel:
-		return fmt.Sprint(len(s.creds))
-	case tabAgents:
-		if s.agents.report != nil {
-			n := 0
-			for _, a := range s.agents.report.Agents {
-				if a.Installed() {
-					n++
-				}
-			}
-			return fmt.Sprint(n)
-		}
-	case tabDevices:
-		if s.App != nil && s.App.Mesh != nil {
-			if list, err := s.App.Mesh.PeerStatuses(); err == nil {
-				return fmt.Sprint(len(list))
-			}
-		}
-	}
-	return ""
-}
-
-// tabButton is one segment of a segmented control: raised on the track
-// when chosen. It reports a click.
+// tabButton is one segment of a segmentTrack, named by its words. It
+// reports a click.
 func tabButton(c *ui.Context, pal *palette, label string, sel bool) bool {
-	t := c.Theme()
-	r := ui.Row(c).Key("tab:"+label).Height(26).Padding(0, 12).AlignItems(ui.Center).Radius(7).Cursor(ui.CursorPointer).Focusable().Label(label).Transition(fade)
-	switch {
-	case sel:
-		r.Background(pal.content).Shadow(0, 1, 3, 0, pal.shadow.Alpha(2.5)).Shadow(0, 0, 0, 0.5, pal.shadow.Alpha(2))
-	case r.Hovered():
-		r.Background(pal.hover)
-	}
-	r.Children(func() {
-		txt := ui.Text(c, label).FontSize(12.5)
-		if sel {
-			txt.FontWeight(600)
-		} else {
-			txt.TextColor(t.TextMuted)
-		}
-	})
-	return r.Clicked()
+	return segment(c, pal, "tab:"+label, label, label, sel)
 }
 
 // setAppearance shows a new look at once and saves it.
@@ -278,48 +309,60 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 	t := c.Theme()
 	ap := s.settings.Appearance
 	s.listFonts()
+	s.listAllFonts()
 
-	settingsGroup(c, pal, "主题", func() {
-		prefRow(c, pal, "模式", "", func() {
+	settingsGroup(c, pal, tx("主题"), func() {
+		prefRow(c, pal, tx("模式"), "", func() {
 			ui.Row(c).Gap(12).Children(func() {
-				for _, m := range []struct{ id, label string }{{"", "跟随系统"}, {"light", "浅色"}, {"dark", "深色"}} {
-					if modeCard(c, pal, ap, m.id, m.label, ap.Mode == m.id) {
+				for _, m := range []struct{ id, label string }{{"", tx("跟随系统")}, {"light", tx("浅色")}, {"dark", tx("深色")}} {
+					if s.modeCardThemes(c, pal, ap, m.id, m.label, ap.Mode == m.id) {
 						ap.Mode = m.id
 						s.setAppearance(ap)
 					}
 				}
 			})
 		})
-		prefRow(c, pal, "主题色", "", func() {
-			// The row is what the picker hangs under: its right edge is the
-			// page's, so the panel opens inside the page instead of running
-			// into the window's edge.
-			row := ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Grow(1).MinWidth(0)
-			row.Children(func() {
-				cur := institutionHex(ap)
-				for i, in := range institutions {
-					d := derive(in.hex)
-					col := d.light
-					if t.Dark {
-						col = d.dark
-					}
-					if swatch(c, pal, "accent-"+in.hex, in.name, col, cur == in.hex) {
-						// 石青 is the default, stored as "".
-						ap.Accent = in.hex
-						if i == 0 {
-							ap.Accent = ""
+		prefRow(c, pal, tx("主题色"), "", func() {
+			ui.Column(c).Gap(8).AlignItems(ui.End).Grow(1).MinWidth(0).Children(func() {
+				row := ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap()
+				row.Children(func() {
+					cur, namedTheme, themeAccent := accentSwatchSelection(ap, s.settings.CustomThemes, t.Dark)
+					for i, in := range institutions {
+						d := derive(in.hex)
+						col := d.light
+						if t.Dark {
+							col = d.dark
 						}
-						s.setAppearance(ap)
+						if swatch(c, pal, "accent-"+in.hex, tx(in.name), col, strings.EqualFold(cur, in.hex)) {
+							// 石青 is the default, stored as "". A named theme
+							// follows its own accent until the user picks one.
+							before := ap.Accent
+							ap.Accent = in.hex
+							if (i == 0 && !namedTheme) || (namedTheme && strings.EqualFold(in.hex, themeAccent) && !strings.EqualFold(before, in.hex)) {
+								ap.Accent = ""
+							}
+							s.setAppearance(ap)
+						}
 					}
+					ui.Box(c).Size(1, 18).Background(pal.hairline).Margin(0, 2)
+					s.customAccent(c, pal, ap)
+				})
+				if s.prefs.picking {
+					// As wide as the three mode cards over it (3 × 112 and
+					// their gaps), so the panel lines up with the group
+					// rather than floating at a width of its own.
+					ui.Column(c).Key("accent-picker").Width(3*112+2*12).MaxWidthPercent(100).Padding(8).Radius(radL).Border(1, pal.hairline).Transition(fade).Children(func() {
+						s.accentPicker(c, pal)
+					})
 				}
-				ui.Box(c).Size(1, 18).Background(pal.hairline).Margin(0, 2)
-				s.customAccent(c, pal, ap, row)
 			})
 		})
+		s.appearanceThemeRows(c, pal)
 	})
 
-	settingsGroup(c, pal, "显示", func() {
-		prefRow(c, pal, "界面大小", "", func() {
+	settingsGroup(c, pal, tx("显示"), func() {
+		s.languageRow(c, pal)
+		prefRow(c, pal, tx("界面大小"), "", func() {
 			cur := 1
 			for i, z := range zooms {
 				if ap.Zoom == z.z || ap.Zoom == 0 && z.z == 1 {
@@ -328,9 +371,9 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 			}
 			labels := make([]string, len(zooms))
 			for i, z := range zooms {
-				labels[i] = z.label
+				labels[i] = tx(z.label)
 			}
-			if ui.Segmented(c, &cur, labels...).Label("界面大小").Changed() {
+			if segmentPick(c, pal, "zoom", tx("界面大小"), &cur, labels...) {
 				ap.Zoom = zooms[cur].z
 				if ap.Zoom == 1 {
 					ap.Zoom = 0
@@ -338,51 +381,37 @@ func (s *Shell) appearanceSettings(c *ui.Context, pal *palette) {
 				s.setAppearance(ap)
 			}
 		})
+		s.appearanceDisplayRows(c, pal)
 	})
 
-	effortLabel := effortStyles[0].name
-	for _, st := range effortStyles {
-		if st.id == effortStyleOf(ap) {
-			effortLabel = st.name
-		}
-	}
-	lookSummary := orDefault(ap.CodeFont, sysMono) + " · 思考强度：" + effortLabel
-	s.collapsibleGroup(c, pal, "look:more", "字体与动效", lookSummary, false, func() {
-		prefRow(c, pal, "代码字体", "", func() {
+	settingsGroup(c, pal, tx("实时预览"), func() {
+		s.appearancePreview(c, pal)
+	})
+
+	lookSummary := orDefault(ap.CodeFont, tx(sysMono))
+	s.collapsibleGroup(c, pal, "look:more", tx("字体与动效"), lookSummary, false, func() {
+		prefRow(c, pal, tx("代码字体"), "", func() {
 			if ap.CodeFont != s.prefs.codeSet || s.prefs.codePick == "" {
-				s.prefs.codeSet, s.prefs.codePick = ap.CodeFont, orDefault(ap.CodeFont, sysMono)
+				s.prefs.codeSet, s.prefs.codePick = ap.CodeFont, orDefault(ap.CodeFont, tx(sysMono))
 			}
-			if fontField(c, &s.prefs.codePick, s.prefs.monos, "代码字体") {
-				ap.CodeFont = fromDefault(s.prefs.codePick, sysMono)
+			if len(s.prefs.monos) > 0 {
+				s.prefs.monos[0] = tx(sysMono)
+			}
+			if fontField(c, &s.prefs.codePick, s.prefs.monos, tx("代码字体")) {
+				ap.CodeFont = fromDefault(s.prefs.codePick, tx(sysMono))
 				s.prefs.codeSet = ap.CodeFont
 				s.setAppearance(ap)
 			}
 		})
-		prefRow(c, pal, "预览", "", func() {
-			well(c, pal).Gap(4).Padding(12, 12).Grow(1).Children(func() {
-				ui.Text(c, "汇总好了：第三季度收入 41.2 万，比上季度多 8%。")
-				ui.Text(c, "pandoc report/Q3.md -o ~/Desktop/Q3.docx").FontSize(12).Font(pal.mono).TextColor(t.TextMuted)
-			})
-		})
-		ui.Column(c).Padding(12, 16).Gap(12).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-			ui.Text(c, "思考强度样式").FontSize(13)
-			ui.Row(c).Gap(12).Wrap().Children(func() {
-				cur := effortStyleOf(ap)
-				for _, st := range effortStyles {
-					if effortStyleCard(c, pal, st, cur == st.id) && cur != st.id {
-						ap.EffortStyle = st.id
-						s.setAppearance(ap)
-					}
-				}
-			})
-		})
+		s.appearanceFontRows(c, pal)
+		s.appearanceChatRows(c, pal)
+		s.appearanceEditorRows(c, pal)
 	})
 
-	if ap != (app.Appearance{}) {
+	if ap != (app.Appearance{}) || len(s.settings.CustomThemes) > 0 {
 		ui.Row(c).Children(func() {
-			if button(c, btnSecondary, "恢复默认外观").Clicked() {
-				s.prefs.custom = ui.Color{}
-				s.setAppearance(app.Appearance{})
+			if button(c, btnSecondary, tx("恢复默认外观")).Clicked() {
+				s.askResetAppearance()
 			}
 		})
 	}
@@ -407,46 +436,77 @@ func fontField(c *ui.Context, pick *string, options []string, label string) bool
 	if options == nil {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Spinner(c)
-			ui.Text(c, "正在读取系统字体…").FontSize(12.5).TextColor(c.Theme().TextMuted)
+			ui.Text(c, tx("正在读取系统字体…")).FontSize(12.5).TextColor(c.Theme().TextMuted)
 		})
 		return false
 	}
-	return ui.Select(c, pick, options).Label(label).Width(260).Changed()
+	return ui.Select(c, pick, options).Label(label).Width(260).MaxWidthPercent(100).Changed()
 }
 
-// settingsGroup is a titled box of setting rows, divided by hairlines.
+// settingsGroup is a group of setting rows under its name in the serif,
+// opened by a line and divided by hairlines: no box around them.
 func settingsGroup(c *ui.Context, pal *palette, title string, rows func()) {
-	ui.Column(c).Gap(8).Children(func() {
+	settingsGroupWith(c, pal, title, nil, rows)
+}
+
+// settingsGroupWith is settingsGroup with trail at the end of its name's
+// line: what acts on the whole group.
+func settingsGroupWith(c *ui.Context, pal *palette, title string, trail, rows func()) {
+	ui.Column(c).Gap(8).Padding(4, 0, 0).Children(func() {
 		if title != "" {
-			ui.Text(c, title).FontSize(13).Bold().Padding(0, 2)
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				revealSetting(c, pal, heading(c, title, headingCard), title)
+				if trail != nil {
+					ui.Spacer(c)
+					trail()
+				}
+			})
 		}
-		// The rows' bottom hairlines would double the box's own at the
-		// end: the last one is pushed under the clipped edge.
-		cardBox(c, pal, cardPlain).Clip().Children(func() {
-			ui.Column(c).Margin(0, 0, 0, 0).Children(rows)
-		})
+		ui.Column(c).BorderWidth(1, 0, 0, 0).BorderColor(c.Theme().Border).Children(rows)
 	})
 }
 
-// collapsibleGroup is a setting card that stays collapsed into a single
+// foldGroup is a titled run of collapsible groups (collapsibleGroup), one
+// row each: related low-frequency options share a title instead of piling up
+// as groups of their own.
+func (s *Shell) foldGroup(c *ui.Context, pal *palette, title string, folds func()) {
+	settingsGroup(c, pal, title, func() {
+		s.foldRows = true
+		folds()
+		s.foldRows = false
+	})
+}
+
+// collapsibleGroup is a group of settings that stays collapsed into a single
 // summary row until clicked, keeping low-frequency options out of the way.
 func (s *Shell) collapsibleGroup(c *ui.Context, pal *palette, key, title, summary string, defOpen bool, rows func()) {
 	open := s.isSectionOpen(key, defOpen)
-	cardBox(c, pal, cardPlain).Key("foldcard:" + key).Clip().Children(func() {
-		head := ui.Row(c).Key("fold:"+key).Padding(12, 16).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(title)
-		if head.Hovered() {
-			head.Background(pal.hover)
-		}
+	var box ui.Element
+	if s.foldRows {
+		box = ui.Column(c).Key("foldcard:"+key).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+	} else {
+		box = ui.Column(c).Key("foldcard:"+key).BorderWidth(1, 0, 1, 0).BorderColor(pal.hairline)
+	}
+	box.Children(func() {
+		traceSetting("group", key, title)
+		head := ui.Row(c).Key("fold:"+key).Padding(pal.rowPadV, 0).MinHeight(prefRowH + 2*pal.rowPadV).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(title)
+		revealSetting(c, pal, head, key)
 		if open {
 			head.BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 		}
 		head.Children(func() {
-			ui.Text(c, title).FontSize(13).FontWeight(600).Shrink(0)
+			// The row's words stand on the page's edges, as a setting's do,
+			// so the pointer tints them rather than filling behind them.
+			name, ink := ui.Text(c, title).FontSize(13).FontWeight(600).Shrink(0), pal.subtle
+			if head.Hovered() {
+				name.TextColor(pal.link)
+				ink = pal.link
+			}
 			ui.Spacer(c)
 			if !open && summary != "" {
 				ui.Text(c, summary).FontSize(12).TextColor(pal.subtle).SingleLine().Ellipsis("…").MinWidth(0)
 			}
-			arrow := ui.Icon(c, icChevron).Size(12, 12).TextColor(pal.subtle).Shrink(0)
+			arrow := ui.Icon(c, icChevron).Size(12, 12).TextColor(ink).Shrink(0)
 			target := float32(0)
 			if !open {
 				target = -90
@@ -457,24 +517,73 @@ func (s *Shell) collapsibleGroup(c *ui.Context, pal *palette, key, title, summar
 			s.setSectionOpen(key, !open)
 		}
 		if open {
-			ui.Column(c).Margin(0, 0, 0, 0).Children(rows)
+			ui.Column(c).Children(rows)
 		}
 	})
 }
 
-// prefRow is one setting: a label and a hint on the left, the control on
-// the right.
-func prefRow(c *ui.Context, pal *palette, label, hint string, control func()) {
-	t := c.Theme()
-	ui.Row(c).Padding(12, 16).Gap(24).AlignItems(ui.Start).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		ui.Column(c).Width(180).Shrink(0).Gap(2).Padding(4, 0, 0).Children(func() {
-			ui.Text(c, label).FontSize(13)
-			if hint != "" {
-				ui.Text(c, hint).FontSize(11.5).TextColor(t.TextMuted)
-			}
+// prefRowMin is the narrowest row that still has room for a control beside
+// the name, and prefRowH the height a one-line control takes in a row, so a
+// row with a switch and one with a list stand at the same pitch.
+const (
+	prefRowMin float32 = 520
+	prefRowH   float32 = 28
+)
+
+// prefFieldW is a text field's width in a row: one width, so fields under
+// each other end and begin together. A row's control is only as wide as it
+// asks to be, so a field that grows has nothing to grow into.
+const prefFieldW float32 = 320
+
+// prefRow is one setting: its name at the left and its control at the right
+// end of the row. A setting has no line explaining it: the name says what it
+// does. hint is for a state that changes (a permission not granted, a code's
+// expiry, what failed), never for what the setting means; a name that cannot
+// say it all has a tooltip on the row returned. Where the page is narrow the
+// name sits over the control.
+func prefRow(c *ui.Context, pal *palette, label, hint string, control func()) ui.Element {
+	return prefRowKey(c, pal, label, label, hint, control)
+}
+
+// plainRow is a prefRow the settings search does not list: one of many of a
+// kind (a device, a project, a server), found through their group.
+func plainRow(c *ui.Context, pal *palette, label, hint string, control func()) ui.Element {
+	row := ui.Column(c).Padding(pal.rowPadV, 0).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+	// The row's own width decides, not the window's: the directory and an
+	// open side pane take their share of the window.
+	w := row.LayoutBounds().W
+	row.Children(func() {
+		if w > 0 && w < prefRowMin {
+			formField(c, label, hint, true, func() { ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(control) })
+			return
+		}
+		ui.Row(c).Gap(24).AlignItems(ui.Center).MinHeight(prefRowH).Children(func() {
+			ui.Column(c).Grow(1).Basis(0).MinWidth(formLabelW).Gap(2).Children(func() {
+				nameAndHint(c, c.Theme(), label, hint)
+			})
+			ui.Row(c).Shrink(1).MinWidth(0).MaxWidthPercent(76).Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(control)
 		})
-		ui.Row(c).Grow(1).MinWidth(0).Children(control)
 	})
+	return row
+}
+
+// prefRowKey is prefRow with its own search target, for a label another row
+// on the same or another page also uses.
+func prefRowKey(c *ui.Context, pal *palette, key, label, hint string, control func()) ui.Element {
+	traceSetting("row", key, label)
+	row := plainRow(c, pal, label, hint, control)
+	revealSetting(c, pal, row, key)
+	return row
+}
+
+// prefBlock is a setting whose control needs the width of the page (a list,
+// a long field, an editor): its name over the control.
+func prefBlock(c *ui.Context, pal *palette, key, label, hint string, control func()) ui.Element {
+	traceSetting("row", key, label)
+	row := formField(c, label, hint, true, control).
+		Padding(pal.rowPadV, 0).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+	revealSetting(c, pal, row, key)
+	return row
 }
 
 // modeCard is a small picture of the window in a mode, to choose it.
@@ -578,7 +687,7 @@ func swatch(c *ui.Context, pal *palette, key, name string, col ui.Color, sel boo
 // customAccent is the swatch of the user's own accent: a click opens a
 // color picker under it. The window shows the color while it is picked
 // and saves it when the picker closes.
-func (s *Shell) customAccent(c *ui.Context, pal *palette, ap app.Appearance, under ui.Element) {
+func (s *Shell) customAccent(c *ui.Context, pal *palette, ap app.Appearance) {
 	t := c.Theme()
 	cur, custom := parseHex(ap.Accent)
 	if custom && isInstitution(ap.Accent) {
@@ -588,7 +697,7 @@ func (s *Shell) customAccent(c *ui.Context, pal *palette, ap app.Appearance, und
 		cur = s.prefs.custom
 	}
 	// design-value: 胶囊: 半径是高度的一半
-	ring := ui.Row(c).Key("accent-custom").Height(26).Padding(0, 8, 0, 4).Gap(4).AlignItems(ui.Center).Radius(13).Cursor(ui.CursorPointer).Focusable().Label("自定义主题色").BorderWidth(1)
+	ring := ui.Row(c).Key("accent-custom").Height(26).Padding(0, 8, 0, 4).Gap(4).AlignItems(ui.Center).Radius(13).Cursor(ui.CursorPointer).Focusable().Label(tx("自定义主题色")).BorderWidth(1)
 	switch {
 	case custom:
 		ring.BorderColor(cur).Background(pal.selected)
@@ -605,7 +714,7 @@ func (s *Shell) customAccent(c *ui.Context, pal *palette, ap app.Appearance, und
 		} else {
 			dotc.Background(cur).Children(func() {})
 		}
-		ui.Text(c, "自定义").FontSize(12.5)
+		ui.Text(c, tx("自定义")).FontSize(12.5)
 	})
 	if ring.Clicked() {
 		s.prefs.picking = !s.prefs.picking
@@ -615,25 +724,12 @@ func (s *Shell) customAccent(c *ui.Context, pal *palette, ap app.Appearance, und
 				s.prefs.custom = cur
 			}
 		}
+		// The bar starts where the color in hand is, and the field says it.
+		s.prefs.hue, s.prefs.hex = hueOf(s.prefs.custom), hexOf(s.prefs.custom)
 	}
-	// The panel hangs under the swatches, as far right as the window lets it
-	// and no further than t.Space(4) from the window's edge: a panel that
-	// reaches the edge reads as cut off, and one that stops short of it
-	// covers the 界面大小 control beside the swatches.
-	ui.PopoverBase(c, ring, &s.prefs.picking, func(panel ui.Element) {
-		t := c.Theme()
-		// The panel hangs under the swatches with the page's right edge for
-		// its own: it keeps its room from the window's edge, and stands as
-		// far right as the page lets it.
-		floatSurface(c, pal, panel.AttachTo(under, ui.AnchorBottomRight, ui.AnchorTopRight).
-			Margin(t.Space(1), t.Space(1), 0, 0).Width(288).Padding(12))
-		if ui.ColorPicker(c, &s.prefs.custom).Changed() {
-			col := s.prefs.custom
-			col.A = 255
-			s.settings.Appearance.Accent = hexOf(col)
-			s.prefs.picked = true
-		}
-	})
+	// The picker opens in the card, under the swatches (主题色's row),
+	// not over the page: as a popover it covered the card's edge or the
+	// next section's title wherever it stood.
 	if !s.prefs.picking && s.prefs.picked {
 		s.prefs.picked = false
 		s.saveSettings(s.settings)

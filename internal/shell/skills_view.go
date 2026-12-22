@@ -20,6 +20,9 @@ const pageSkills = "skills"
 
 // skillsState is the skills page's own state.
 type skillsState struct {
+	distribution *distribution
+	share        *skillShareUI // 分享, while its dialog is open
+
 	list    []app.Skill
 	loaded  bool
 	loading bool
@@ -75,7 +78,7 @@ func (s *Shell) loadSkills() {
 		s.post(func() {
 			s.skills.loading, s.skills.loaded = false, true
 			if err != nil {
-				s.skills.err = "技能没读出来：" + describe(err)
+				s.skills.err = tx("技能没读出来：") + describe(err)
 				return
 			}
 			s.skills.err = ""
@@ -163,7 +166,11 @@ func (s *Shell) setSkillEnabled(sk app.Skill, on bool) {
 		err := s.App.SetSkillEnabled(scope, plugin, dir, name, on)
 		s.post(func() {
 			if err != nil {
-				s.notice = "没能" + map[bool]string{true: "启用", false: "停用"}[on] + "这个技能：" + describe(err)
+				if on {
+					s.notice = tx("没能启用这个技能：") + describe(err)
+				} else {
+					s.notice = tx("没能停用这个技能：") + describe(err)
+				}
 				return
 			}
 			s.refreshSkills()
@@ -178,7 +185,7 @@ func (s *Shell) deleteSkill(sk app.Skill) {
 		err := s.App.DeleteSkill(scope, plugin, dir)
 		s.post(func() {
 			if err != nil {
-				s.notice = "没能删除这个技能：" + describe(err)
+				s.notice = tx("没能删除这个技能：") + describe(err)
 				return
 			}
 			if s.skills.selName == sk.Name && s.skills.selScope == scope && s.skills.selPlugin == plugin {
@@ -202,7 +209,7 @@ func (s *Shell) importSkillFrom(scope string, pick func() (string, error)) {
 		dir, err := s.App.ImportSkill(scope, s.curWS, path)
 		s.post(func() {
 			if err != nil {
-				s.notice = "没能导入这个技能：" + describe(err)
+				s.notice = tx("没能导入这个技能：") + describe(err)
 				return
 			}
 			s.refreshSkills()
@@ -220,7 +227,7 @@ func (s *Shell) createSkill() {
 	}
 	name, desc := strings.TrimSpace(st.newName), strings.TrimSpace(st.newDesc)
 	if name == "" {
-		st.newErr = "先给它起个名字，例如 quarter-report"
+		st.newErr = tx("先给它起个名字，例如 quarter-report")
 		return
 	}
 	st.newBusy = true
@@ -245,16 +252,36 @@ func (s *Shell) createSkill() {
 // files and text at the right.
 func (s *Shell) skillsView(c *ui.Context, pal *palette) {
 	s.ensureSkills()
+	st := &s.skills
+	pageHeader(c, pal, head{mark: func() { headIcon(c, icSparkle) }, title: tx("技能"), actions: func() {
+		scope := app.SkillWorkspace
+		if st.newScope == 1 {
+			scope = app.SkillPersonal
+		}
+		iconButton(c, pal, icMore, tx("更多操作"), false).PopoverMenuButton(func(m *ui.Menu) {
+			if m.Item(tx("分享技能")).Chosen() {
+				s.openSkillShare(shareTabSend, nil)
+			}
+			if m.Item(tx("分发与 Git")).Chosen() {
+				s.openSkillDistribution(nil)
+			}
+		})
+		s.importButton(c, pal, scope)
+		if button(c, btnPrimary, tx("新建")).Clicked() && !st.newBusy {
+			st.creating, st.newErr = true, ""
+		}
+	}})
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		s.skillsList(c, pal)
 		s.skillsDetail(c, pal)
 	})
 	s.skillCreateDialog(c, pal)
+	s.skillDistribution(c, pal)
+	s.skillShareDialog(c, pal)
 }
 
 // skillsList is the left column: the skills by scope, searched.
 func (s *Shell) skillsList(c *ui.Context, pal *palette) {
-	t := c.Theme()
 	st := &s.skills
 	shown := make([]app.Skill, 0, len(st.list))
 	q := strings.ToLower(strings.TrimSpace(st.query))
@@ -278,135 +305,96 @@ func (s *Shell) skillsList(c *ui.Context, pal *palette) {
 		}
 		shown = append(shown, sk)
 	}
-	ui.Column(c).Width(320).Shrink(0).BorderWidth(0, 1, 0, 0).BorderColor(pal.hairline).Children(func() {
-		ui.Row(c).Height(52).Padding(0, 12).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-			ui.Icon(c, icSparkle).Size(15, 15).TextColor(t.TextMuted)
-			ui.Text(c, "技能").Bold().FontSize(14).Grow(1)
-			scope := app.SkillWorkspace
-			if st.newScope == 1 {
-				scope = app.SkillPersonal
-			}
-			if s.PickFolder != nil || s.PickFiles != nil {
-				s.importButton(c, pal, scope)
-			}
-			if smallButton(c, btnPrimary, "新建").Clicked() && !st.newBusy {
-				st.creating, st.newErr = true, ""
-			}
-		})
-		ui.Row(c).Padding(8, 12, 4).Children(func() {
-			ui.SearchField(c, &st.query).Label("搜索技能").Placeholder("搜索技能").Grow(1)
-		})
-		ui.Row(c).Padding(4, 12).Gap(4).Wrap().Children(func() {
+	loading := ""
+	if st.loading && !st.loaded {
+		loading = tx("正在读技能…")
+	}
+	sideList{
+		query: &st.query, search: tx("搜索技能"), err: st.err, loading: loading, n: len(shown),
+		empty: tx("还没有技能"), hint: tx("技能是一个放着 SKILL.md 的文件夹，在对话里用 /名字 调用。"),
+		filters: func() {
 			for i, label := range []string{"全部", "个人", "当前工作区", "插件"} {
-				chip := chipButton(c, pal, fmt.Sprintf("skill-filter:%d", i), label, st.filter == i)
-				chip.Children(func() {
-					txt := ui.Text(c, label).FontSize(11.5)
-					if st.filter != i {
-						txt.TextColor(t.TextMuted)
-					}
-				})
-				if chip.Clicked() {
+				if filterPill(c, pal, fmt.Sprintf("skill-filter:%d", i), tx(label), st.filter == i) {
 					st.filter = i
 				}
 			}
-		})
-		if st.err != "" {
-			ui.Row(c).Padding(4, 12).Children(func() { errorNote(c, st.err) })
-			return
-		}
-		if st.loading && !st.loaded {
-			ui.Row(c).Padding(16, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Spinner(c)
-				ui.Text(c, "正在读技能…").FontSize(12.5).TextColor(t.TextMuted)
-			})
-			return
-		}
-		if len(shown) == 0 {
-			ui.Column(c).Padding(28, 20).Gap(4).Children(func() {
-				title := "还没有技能"
-				if q != "" {
-					title = "没有找到「" + strings.TrimSpace(st.query) + "」"
+		},
+		rows: func() {
+			lastScope, lastPlugin := "", ""
+			for _, sk := range shown {
+				if sk.Scope != lastScope || sk.Scope == app.SkillPlugin && sk.Plugin != lastPlugin {
+					sectionLabel(c, s.skillScope(sk))
+					lastScope, lastPlugin = sk.Scope, sk.Plugin
 				}
-				ui.Text(c, title).FontSize(13).TextColor(t.TextMuted)
-				ui.Text(c, "技能是一个放着 SKILL.md 的文件夹，在对话里用 /名字 调用。").FontSize(12).TextColor(pal.subtle).LineHeight(1.5)
-			})
-			return
-		}
-		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Padding(4, 8, 12).Gap(1).Children(func() {
-				lastScope, lastPlugin := "", ""
-				for _, sk := range shown {
-					switch {
-					case sk.Scope != lastScope || (sk.Scope == app.SkillPlugin && sk.Plugin != lastPlugin):
-						title := scopeTitleOf(sk.Scope)
-						if sk.Scope == app.SkillPlugin {
-							title = "插件 · " + displayName(sk.Plugin)
-						}
-						sectionLabel(c, title)
-						lastScope, lastPlugin = sk.Scope, sk.Plugin
-					}
-					if s.skillRow(c, pal, sk, st.sel == sk.Dir) {
-						s.selectSkill(sk)
-					}
+				if s.skillRow(c, pal, sk, st.sel == sk.Dir) {
+					s.selectSkill(sk)
 				}
-			})
-		})
-	})
+			}
+		},
+	}.view(c, pal)
+}
+
+// skillSwitchText is the label and the tip of a skill's switch, as it stands.
+func skillSwitchText(on bool, name string) (label, tip string) {
+	if on {
+		return fmt.Sprintf(tx("停用技能 %s"), name), tx("停用这个技能")
+	}
+	return fmt.Sprintf(tx("启用技能 %s"), name), tx("启用这个技能")
 }
 
 // scopeTitleOf is a skill scope's heading.
 func scopeTitleOf(scope string) string {
 	switch scope {
 	case app.SkillWorkspace:
-		return "当前工作区"
+		return tx("当前工作区")
 	case app.SkillPersonal:
-		return "个人"
+		return tx("个人")
 	}
-	return "插件"
+	return tx("插件")
+}
+
+// skillScope is where a skill comes from: its scope, and the plugin that
+// brings it.
+func (s *Shell) skillScope(sk app.Skill) string {
+	if sk.Scope == app.SkillPlugin {
+		return fmt.Sprintf(tx("插件 · %s"), s.packageTitle(sk.Plugin))
+	}
+	return scopeTitleOf(sk.Scope)
+}
+
+// skillSwitch turns a skill on or off, in its row and over its files.
+func (s *Shell) skillSwitch(c *ui.Context, sk app.Skill) {
+	on := sk.Enabled
+	label, tip := skillSwitchText(on, sk.Name)
+	toggle(c, &on).Label(label).Tooltip(tip)
+	if on != sk.Enabled {
+		s.setSkillEnabled(sk, on)
+	}
 }
 
 // skillRow is one skill in the list; it reports a click.
 func (s *Shell) skillRow(c *ui.Context, pal *palette, sk app.Skill, sel bool) bool {
-	t := c.Theme()
-	r := ui.Row(c).Key("skill:"+sk.Scope+":"+sk.Plugin+":"+sk.Dir).Height(40).Padding(4, 8).Gap(8).AlignItems(ui.Center).Radius(radL).Cursor(ui.CursorPointer).Focusable().Label(sk.Name).Transition(fade)
-	if sel {
-		r.Background(pal.selected)
-	} else if r.Hovered() {
-		r.Background(pal.hover)
+	line := sk.Description
+	if line != "" && !sk.Enabled {
+		line = fmt.Sprintf(tx("已停用 · %s"), line)
 	}
-	r.Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, sk.Name).FontSize(13).FontWeight(500).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-				if sk.Scope == app.SkillPlugin {
-					tag(c, pal, "只读")
-				}
-				if len(sk.Problems) > 0 && sk.Enabled {
-					ui.Icon(c, icAlert).Size(12, 12).TextColor(t.Danger).Shrink(0).Tooltip(strings.Join(sk.Problems, "\n"))
-				}
-			})
-			if sk.Description != "" {
-				line := sk.Description
-				if !sk.Enabled {
-					line = "已停用 · " + line
-				}
-				ui.Text(c, line).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…")
+	return sideItem{
+		key: "skill:" + sk.Scope + ":" + sk.Plugin + ":" + sk.Dir, name: sk.Name, line: line,
+		marks: func() {
+			if sk.Scope == app.SkillPlugin {
+				tag(c, pal, tx("只读"))
 			}
-		})
-		on := sk.Enabled
-		sw := toggle(c, &on).Label(map[bool]string{true: "停用", false: "启用"}[on] + "技能 " + sk.Name)
-		sw.Tooltip(map[bool]string{true: "停用这个技能", false: "启用这个技能"}[on])
-		if on != sk.Enabled {
-			s.setSkillEnabled(sk, on)
-		}
-	})
-	return r.Clicked()
+			if len(sk.Problems) > 0 && sk.Enabled {
+				ui.Icon(c, icAlert).Size(12, 12).TextColor(c.Theme().Danger).Shrink(0).Tooltip(strings.Join(sk.Problems, "\n"))
+			}
+		},
+		end: func() { s.skillSwitch(c, sk) },
+	}.view(c, pal, sel)
 }
 
 // skillsDetail is the right column: the skill's name, what is wrong with it,
 // its files at the left and the chosen file at the right.
 func (s *Shell) skillsDetail(c *ui.Context, pal *palette) {
-	t := c.Theme()
 	st := &s.skills
 	var sk *app.Skill
 	for i := range st.list {
@@ -416,12 +404,10 @@ func (s *Shell) skillsDetail(c *ui.Context, pal *palette) {
 		}
 	}
 	if sk == nil {
-		ui.Column(c).Grow(1).Basis(0).Children(func() {
-			emptyState(c, icSparkle, t.Accent, "选一个技能", "左边列出这个工作区能用的技能；点开一个可以看它的文件，停用它，或删掉它。", func() {
-				if button(c, btnSecondary, "新建技能").Clicked() {
-					st.creating, st.newErr = true, ""
-				}
-			})
+		emptyPage(c, tx("选一个技能"), tx("左边列出这个工作区能用的技能；点开一个可以看它的文件，停用它，或删掉它。"), func() {
+			if button(c, btnSecondary, tx("新建技能")).Clicked() {
+				st.creating, st.newErr = true, ""
+			}
 		})
 		return
 	}
@@ -434,59 +420,51 @@ func (s *Shell) skillsDetail(c *ui.Context, pal *palette) {
 	})
 }
 
-// skillHeader is the skill's name and what can be done with it.
+// skillHeader is the skill's name, what can be done with it, where it comes
+// from and what is wrong with it.
 func (s *Shell) skillHeader(c *ui.Context, pal *palette, sk app.Skill) {
 	t := c.Theme()
-	ui.Column(c).Shrink(0).Gap(8).Padding(20, 24, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-					display(c, pal, sk.Name, 22)
-					scope := scopeTitleOf(sk.Scope)
-					if sk.Scope == app.SkillPlugin {
-						scope = "插件 · " + displayName(sk.Plugin)
-					}
-					tag(c, pal, scope)
-					if !sk.Enabled {
-						tag(c, pal, "已停用")
-					}
-				})
-				if sk.Description != "" {
-					ui.Text(c, sk.Description).FontSize(12.5).TextColor(t.TextMuted).LineHeight(1.5).MaxLines(3).Ellipsis("…")
-				}
-			})
-			ui.Row(c).Gap(8).Shrink(0).AlignItems(ui.Center).Children(func() {
-				on := sk.Enabled
-				sw := toggle(c, &on).Label(map[bool]string{true: "停用", false: "启用"}[on] + "技能 " + sk.Name)
-				sw.Tooltip(map[bool]string{true: "停用这个技能", false: "启用这个技能"}[on])
-				if on != sk.Enabled {
-					s.setSkillEnabled(sk, on)
-				}
-				if s.Reveal != nil {
-					if iconButton(c, pal, icFolder, "在 Finder 中显示", false).Clicked() {
-						dir := sk.Dir
-						go s.Reveal(dir)
-					}
-				}
-				if sk.Scope != app.SkillPlugin {
-					s.skillMoreMenu(c, pal, sk)
-				}
-			})
-		})
-		if len(sk.Problems) > 0 {
-			ui.Column(c).Gap(4).Padding(8, 8).Radius(radL).Background(t.Danger.Alpha(0.07)).Children(func() {
-				ui.Text(c, "诊断").FontSize(11.5).FontWeight(600).TextColor(t.Danger)
-				for _, p := range sk.Problems {
-					ui.Text(c, "· "+p).FontSize(12).TextColor(t.Danger).Selectable().LineHeight(1.45)
-				}
-				if sk.Scope == app.SkillPlugin {
-					ui.Text(c, "插件带来的技能改不了内容，可以停用，或换掉那个插件。").FontSize(11.5).TextColor(t.TextMuted)
-				}
-			})
+	detailHead(c, pal, sk.Name, !sk.Enabled, func() {
+		if smallButton(c, btnSecondary, tx("安装或导出")).Clicked() {
+			s.openSkillDistribution(&sk)
 		}
-		// The path inside its scope, which is what names it; the whole one
-		// on hover (and 在 Finder 中显示 opens it).
-		ui.Text(c, s.skillRelPath(sk)).FontSize(11).Font(pal.mono).TextColor(pal.subtle).SingleLine().Ellipsis("…").Selectable().Tooltip(sk.Dir)
+		if sk.Scope != app.SkillPlugin && smallButton(c, btnSecondary, tx("分享")).Label(fmt.Sprintf(tx("分享技能 %s"), sk.Name)).Clicked() {
+			s.openSkillShare(shareTabSend, &sk)
+		}
+		s.skillSwitch(c, sk)
+		if s.Reveal != nil && iconButton(c, pal, icFolder, tx("在 Finder 中显示"), false).Clicked() {
+			dir := sk.Dir
+			go s.Reveal(dir)
+		}
+		if sk.Scope != app.SkillPlugin {
+			s.skillMoreMenu(c, pal, sk)
+		}
+	}, func() {
+		if sk.Description != "" {
+			ui.Text(c, sk.Description).FontSize(13).TextColor(t.TextMuted).LineHeight(1.5).MaxLines(3).Ellipsis("…")
+		}
+		ui.Column(c).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+			infoRow(c, pal, tx("来源"), func() { infoText(c, pal, s.skillScope(sk), false) })
+			// The path inside its scope, which is what names it; the whole
+			// one on hover (and 在 Finder 中显示 opens it).
+			last := infoRow(c, pal, tx("位置"), func() {
+				infoText(c, pal, s.skillRelPath(sk), true).SingleLine().Ellipsis("…").Tooltip(sk.Dir)
+			})
+			if len(sk.Problems) > 0 {
+				last = infoRow(c, pal, tx("诊断"), func() {
+					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(4).Children(func() {
+						for _, p := range sk.Problems {
+							ui.Text(c, p).FontSize(13).TextColor(dangerInk(t)).Selectable().LineHeight(1.45)
+						}
+						if sk.Scope == app.SkillPlugin {
+							ui.Text(c, tx("插件带来的技能改不了内容，可以停用，或换掉那个插件。")).FontSize(12).TextColor(t.TextMuted)
+						}
+					})
+				})
+			}
+			// The header's own edge closes the list.
+			last.BorderWidth(0, 0, 0, 0)
+		})
 	})
 }
 
@@ -511,17 +489,17 @@ func (s *Shell) skillRelPath(sk app.Skill) string {
 func (s *Shell) skillMoreMenu(c *ui.Context, pal *palette, sk app.Skill) {
 	st := &s.skills
 	if st.confirm == sk.Dir {
-		if smallButton(c, btnSecondary, "不删").Clicked() {
+		if smallButton(c, btnSecondary, tx("不删")).Clicked() {
 			st.confirm = ""
 		}
-		if smallButton(c, btnDanger, "确认删除").Label("确认删除技能 " + sk.Name).Clicked() {
+		if smallButton(c, btnDanger, tx("确认删除")).Label(fmt.Sprintf(tx("确认删除技能 %s"), sk.Name)).Clicked() {
 			st.confirm = ""
 			s.deleteSkill(sk)
 		}
 		return
 	}
-	iconButton(c, pal, icMore, "更多", false).PopoverMenuButton(func(m *ui.Menu) {
-		if m.Item("删除技能…").Chosen() {
+	iconButton(c, pal, icMore, tx("更多"), false).PopoverMenuButton(func(m *ui.Menu) {
+		if m.Item(tx("删除技能…")).Chosen() {
 			st.confirm = sk.Dir
 		}
 	})
@@ -531,9 +509,13 @@ func (s *Shell) skillMoreMenu(c *ui.Context, pal *palette, sk app.Skill) {
 func (s *Shell) skillFileTree(c *ui.Context, pal *palette, sk app.Skill) {
 	t := c.Theme()
 	st := &s.skills
-	ui.Column(c).Width(190).Shrink(0).BorderWidth(0, 1, 0, 0).BorderColor(pal.hairline).Children(func() {
+	w := float32(192)
+	if narrowForm(c) {
+		w = 152
+	}
+	ui.Column(c).Width(w).Shrink(0).BorderWidth(0, 1, 0, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Row(c).Height(32).Padding(0, 12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-			ui.Text(c, "文件").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted)
+			ui.Text(c, tx("文件")).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted)
 		})
 		ui.Scroll(c).Grow(1).Children(func() {
 			ui.Column(c).Padding(4, 4, 12).Gap(1).Children(func() {
@@ -578,24 +560,24 @@ func (s *Shell) skillReader(c *ui.Context, pal *palette, sk app.Skill) {
 	st := &s.skills
 	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
 		ui.Row(c).Height(32).Padding(0, 12).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-			ui.Text(c, st.file).FontSize(12).Font(pal.mono).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			if smallIconButton(c, pal, icReload, "重新读取").Clicked() {
+			ui.Text(c, st.file).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			if smallIconButton(c, pal, icReload, tx("重新读取")).Clicked() {
 				if st.file != "" {
 					s.readSkillFile(sk.Dir, st.file)
 				}
 			}
 		})
 		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Padding(20, 24, 40).MaxWidth(760).Gap(12).Children(func() {
+			ui.Column(c).Padding(20, 24, 40).MaxWidth(colW).Gap(12).Children(func() {
 				switch {
 				case st.fileErr != "":
 					errorNote(c, st.fileErr)
 				case st.file == "":
-					ui.Text(c, "在左边选一个文件").FontSize(12.5).TextColor(t.TextMuted)
+					ui.Text(c, tx("在左边选一个文件")).FontSize(12.5).TextColor(t.TextMuted)
 				case st.text == "":
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 						ui.Spinner(c)
-						ui.Text(c, "正在读取…").FontSize(12.5).TextColor(t.TextMuted)
+						ui.Text(c, tx("正在读取…")).FontSize(12.5).TextColor(t.TextMuted)
 					})
 				case strings.HasSuffix(strings.ToLower(st.file), ".md"):
 					s.skillMarkdown(c, pal, st.text)
@@ -614,7 +596,7 @@ func (s *Shell) skillMarkdown(c *ui.Context, pal *palette, text string) {
 	meta, body := splitFrontMatter(text)
 	if len(meta) > 0 {
 		ui.Column(c).Gap(4).Padding(0, 0, 8).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-			ui.Text(c, "元数据").FontSize(11.5).FontWeight(600).TextColor(t.TextMuted)
+			ui.Text(c, tx("元数据")).FontSize(11.5).FontWeight(600).TextColor(t.TextMuted)
 			for _, kv := range meta {
 				ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
 					ui.Text(c, kv[0]).FontSize(12).Font(pal.mono).TextColor(pal.subtle).Width(96).Shrink(0)
@@ -624,7 +606,7 @@ func (s *Shell) skillMarkdown(c *ui.Context, pal *palette, text string) {
 		})
 	}
 	if strings.TrimSpace(body) == "" {
-		ui.Text(c, "这个文件只有元数据。").FontSize(12.5).TextColor(t.TextMuted)
+		ui.Text(c, tx("这个文件只有元数据。")).FontSize(12.5).TextColor(t.TextMuted)
 		return
 	}
 	markdown.View(c, body, pal.md)
@@ -669,21 +651,21 @@ func (s *Shell) skillCreateDialog(c *ui.Context, pal *palette) {
 		backdrop.Background(black.Alpha(0.28)).AlignItems(ui.Center).Justify(ui.Center).Padding(24)
 		panel.Key("skill-create").Width(480).MaxWidthPercent(90).Radius(14).
 			Background(pal.content).Border(1, pal.hairline).
-			Shadow(0, 24, 60, -12, black.Alpha(0.3)).Clip().Label("新建技能")
+			Shadow(0, 24, 60, -12, black.Alpha(0.3)).Clip().Label(tx("新建技能"))
 		ui.Column(c).Padding(16, 20, 16).Gap(12).Children(func() {
-			ui.Text(c, "新建技能").Font(pal.display).FontSize(17).FontWeight(600)
-			ui.Text(c, "技能是一个放着 SKILL.md 的文件夹，在对话里用 /名字 调用它。").FontSize(12).TextColor(t.TextMuted).LineHeight(1.5)
+			heading(c, tx("新建技能"), headingCard)
+			ui.Text(c, tx("技能是一个放着 SKILL.md 的文件夹，在对话里用 /名字 调用它。")).FontSize(12).TextColor(t.TextMuted).LineHeight(1.5)
 			ui.Column(c).Gap(4).Children(func() {
-				ui.Text(c, "名字").FontSize(12).TextColor(t.TextMuted)
-				textField(c, pal, &st.newName, btnM, !st.newBusy).Label("技能名").Placeholder("quarter-report")
+				ui.Text(c, tx("名字")).FontSize(12).TextColor(t.TextMuted)
+				textField(c, pal, &st.newName, btnM, !st.newBusy).Label(tx("技能名")).Placeholder("quarter-report")
 			})
 			ui.Column(c).Gap(4).Children(func() {
-				ui.Text(c, "做什么").FontSize(12).TextColor(t.TextMuted)
-				areaField(c, pal, &st.newDesc, btnM, !st.newBusy).Label("技能描述").Lines(3, 10).Placeholder("把 data/ 下的报表汇总成一份季度报告")
+				ui.Text(c, tx("做什么")).FontSize(12).TextColor(t.TextMuted)
+				areaField(c, pal, &st.newDesc, btnM, !st.newBusy).Label(tx("技能描述")).Lines(3, 10).Placeholder(tx("把 data/ 下的报表汇总成一份季度报告"))
 			})
 			ui.Column(c).Gap(4).Children(func() {
-				ui.Text(c, "放在").FontSize(12).TextColor(t.TextMuted)
-				ui.Segmented(c, &st.newScope, "当前工作区", "个人").Label("放在哪里").Width(240)
+				ui.Text(c, tx("放在")).FontSize(12).TextColor(t.TextMuted)
+				segmentPick(c, pal, "skill-scope", tx("放在哪里"), &st.newScope, tx("当前工作区"), tx("个人"))
 			})
 			if st.newErr != "" {
 				errorNote(c, st.newErr)
@@ -693,10 +675,10 @@ func (s *Shell) skillCreateDialog(c *ui.Context, pal *palette) {
 			if st.newBusy {
 				ui.Spinner(c)
 			}
-			if usableButton(c, btnSecondary, "取消", !st.newBusy).Clicked() && !st.newBusy {
+			if usableButton(c, btnSecondary, tx("取消"), !st.newBusy).Clicked() && !st.newBusy {
 				st.creating = false
 			}
-			if usableButton(c, btnPrimary, "创建", !st.newBusy).Clicked() && !st.newBusy {
+			if usableButton(c, btnPrimary, tx("创建"), !st.newBusy).Clicked() && !st.newBusy {
 				s.createSkill()
 			}
 		})
@@ -706,27 +688,17 @@ func (s *Shell) skillCreateDialog(c *ui.Context, pal *palette) {
 	}
 }
 
-// importButton is 导入: a folder with a skill, or a .zip of one.
+// importButton is 导入: a folder with a skill, a .zip of one, or a link.
 func (s *Shell) importButton(c *ui.Context, pal *palette, scope string) {
-	t := c.Theme()
-	btn := ui.Row(c).Key("skill-import").Height(btnS.h).Padding(0, 8, 0, 8).Gap(4).AlignItems(ui.Center).Radius(radL).
-		Border(1, pal.hairline).Cursor(ui.CursorPointer).Focusable().Label("导入技能").Transition(fade)
-	if btn.Hovered() {
-		btn.Background(pal.hover)
-	}
-	btn.Children(func() {
-		ui.Text(c, "导入").FontSize(btnS.font)
-		ui.Icon(c, icChevron).Size(12, 12).TextColor(t.TextMuted)
-	})
-	btn.PopoverMenuButton(func(m *ui.Menu) { s.skillImportMenu(m, scope) })
+	menuButton(c, pal, "skill-import", tx("导入"), tx("导入技能"), func(m *ui.Menu) { s.skillImportMenu(m, scope) })
 }
 
 // skillImportMenu is the import choices of the page.
 func (s *Shell) skillImportMenu(m *ui.Menu, scope string) {
-	if s.PickFolder != nil && m.Item("从文件夹导入…").Chosen() {
+	if s.PickFolder != nil && m.Item(tx("从文件夹导入…")).Chosen() {
 		s.importSkillFrom(scope, s.PickFolder)
 	}
-	if s.PickFiles != nil && m.Item("从 .zip 导入…").Chosen() {
+	if s.PickFiles != nil && m.Item(tx("从 .zip 导入…")).Chosen() {
 		s.importSkillFrom(scope, func() (string, error) {
 			paths, err := s.PickFiles()
 			if err != nil || len(paths) == 0 {
@@ -734,5 +706,8 @@ func (s *Shell) skillImportMenu(m *ui.Menu, scope string) {
 			}
 			return paths[0], nil
 		})
+	}
+	if m.Item(tx("从分享链接安装…")).Chosen() {
+		s.openSkillShare(shareTabReceive, nil)
 	}
 }

@@ -101,6 +101,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -406,7 +407,7 @@ func TestOrgChain(t *testing.T) {
 	status := func() string {
 		text := pageText(page())
 		line := ""
-		for _, mark := range []string{"等待扫码登录", "等待管理员批准", "已批准", "未加入组织"} {
+		for _, mark := range []string{"等待扫码登录", "等待组织管理员批准", "已获组织管理员批准", "未加入组织"} {
 			if l := lineWith(text, mark); l != "" {
 				line = fmt.Sprintf("%.60s", l)
 			}
@@ -438,7 +439,7 @@ func TestOrgChain(t *testing.T) {
 			}
 		}
 	}
-	if err == nil && waitFor(func() bool { return strings.Contains(status(), "等待管理员批准") }, 30*time.Second) != nil {
+	if err == nil && waitFor(func() bool { return strings.Contains(status(), "等待组织管理员批准") }, 30*time.Second) != nil {
 		err = errors.New("after signing in, the device never showed as waiting for approval")
 	}
 	r.step("扫码加入：设置页发起，企微登录后设备登记为待批准", err, "")
@@ -460,9 +461,20 @@ func TestOrgChain(t *testing.T) {
 		_, err = adminCall(http.MethodPost, fmt.Sprintf("%s/v1/admin/devices/%v/approve", access, pending[0]["device_id"]), admin, nil, nil)
 	}
 	if err == nil {
-		err = waitFor(func() bool { return strings.Contains(pageText(page()), "已批准") }, 20*time.Second)
+		err = waitFor(func() bool { return strings.Contains(pageText(page()), "已获组织管理员批准") }, 20*time.Second)
 	}
-	r.step("管理员批准设备，插件收到并显示已加入", err, lineWith(pageText(page()), "已批准"))
+	r.step("管理员批准设备，插件收到并显示已加入", err, lineWith(pageText(page()), "已获组织管理员批准"))
+	if err != nil {
+		return
+	}
+
+	// An approved device can inspect its member catalog before it has
+	// any attached folder. The installed personal service must stay idle.
+	models, err := a.MemberModelCatalog(ctx)
+	if err == nil && (!slices.Contains(models, "auto") || !slices.Contains(models, "cloud/strong")) {
+		err = fmt.Errorf("unexpected member catalog: %v", models)
+	}
+	r.step("尚未关联工作区，获批成员能查看网关的默认路由和模型", err, strings.Join(models, ", "))
 	if err != nil {
 		return
 	}
@@ -476,7 +488,7 @@ func TestOrgChain(t *testing.T) {
 	if err != nil {
 		return
 	}
-	err = a.Sidecars.UIAction(ctx, cloisterPlugin, cloisterPage, "submit", values(map[string]any{"bot_primary": "cloud"}))
+	err = a.Sidecars.UIAction(ctx, cloisterPlugin, cloisterPage, "bot_primary", values(map[string]any{"bot_primary": "cloud"}))
 	if err == nil {
 		err = waitFor(func() bool { return strings.Contains(pageText(page()), "云端：主力") }, 60*time.Second)
 	}
@@ -523,7 +535,7 @@ func TestOrgChain(t *testing.T) {
 		err = waitFor(func() bool { return strings.Contains(pageText(page()), "mark:"+w.ID) }, 20*time.Second)
 	}
 	if err == nil {
-		err = a.Sidecars.UIAction(ctx, cloisterPlugin, cloisterPage, "submit", values(map[string]any{"mark:" + w.ID: "new:internal"}))
+		err = a.Sidecars.UIAction(ctx, cloisterPlugin, cloisterPage, "mark_apply:"+w.ID, values(map[string]any{"mark:" + w.ID: "new:internal"}))
 	}
 	if err == nil {
 		err = waitFor(func() bool { return owner(a, w.ID, cloisterPlugin) == nil }, 30*time.Second)
@@ -664,7 +676,7 @@ func TestOrgChain(t *testing.T) {
 	// member's WeCom messages are answered by the daily engine here, and its
 	// model calls are organisation data like a workspace turn's. They go out
 	// through the organisation's gateway, never on the member's own key.
-	err = a.Sidecars.UIAction(ctx, cloisterPlugin, cloisterPage, "submit", values(map[string]any{"bot_primary": "device"}))
+	err = a.Sidecars.UIAction(ctx, cloisterPlugin, cloisterPage, "bot_primary", values(map[string]any{"bot_primary": "device"}))
 	if err == nil {
 		err = waitFor(func() bool { return strings.Contains(pageText(page()), "（本机）：主力") }, 30*time.Second)
 	}
@@ -714,7 +726,7 @@ func TestOrgChain(t *testing.T) {
 		err = fmt.Errorf("the answer in WeCom does not carry the original values: %q", local.Text)
 	}
 	if err == nil {
-		bot := a.Runtimes.Get(alrt.Key{Kind: alrt.KindIndex, Profile: "daily", Cwd: filepath.Join(dataDir, "bot-org")})
+		bot := a.Runtimes.Get(alrt.Key{Kind: alrt.KindIndex, Profile: "daily", Cwd: filepath.Join(dataDir, app.OrgBotDir), BotMemory: true})
 		if bot == nil || bot.Spec.Owner != cloisterPlugin {
 			err = errors.New("no Cloister-owned Index runtime for the organization bot")
 		}
@@ -980,7 +992,7 @@ func TestOrgChain(t *testing.T) {
 	// says what was not taken.
 	caught := func() int { return strings.Count(logs(), "the org bot caught up with the cloud") }
 	caughtAt := caught()
-	err = a.Sidecars.UIAction(ctx, cloisterPlugin, cloisterPage, "submit", values(map[string]any{"bot_primary": "device"}))
+	err = a.Sidecars.UIAction(ctx, cloisterPlugin, cloisterPage, "bot_primary", values(map[string]any{"bot_primary": "device"}))
 	if err == nil {
 		err = waitFor(func() bool { return strings.Contains(pageText(page()), "（本机）：主力") && caught() > caughtAt }, time.Minute)
 	}
@@ -1172,7 +1184,7 @@ func TestOrgChain(t *testing.T) {
 		err = fmt.Errorf("no offline notice among what the device shows: %v", view.texts())
 	}
 	if err == nil {
-		err = a.Sidecars.UIAction(ctx, cloisterPlugin, cloisterPage, "submit", values(map[string]any{"bot_primary": "device"}))
+		err = a.Sidecars.UIAction(ctx, cloisterPlugin, cloisterPage, "bot_primary", values(map[string]any{"bot_primary": "device"}))
 	}
 	if err == nil {
 		err = waitFor(func() bool { return strings.Contains(pageText(page()), "（本机）：主力") && caught() > caughtAt }, time.Minute)
@@ -1224,7 +1236,7 @@ func TestOrgChain(t *testing.T) {
 		lease = fmt.Sprintf("%s/v1/leases/%s", syncURL, url.PathEscape(fmt.Sprintf("workspace:%v", spaces[0]["workspace_id"])))
 		_, err = adminCall(http.MethodPost, lease+"/reclaim", otherToken, map[string]any{"to": map[string]any{"kind": "device", "id": other}, "reason": "e2e：在另一台设备上接着做"}, &taken)
 	}
-	if err == nil && waitFor(func() bool { return strings.Contains(pageText(page()), "另一台设备在写，本机只读") }, 20*time.Second) != nil {
+	if err == nil && waitFor(func() bool { return strings.Contains(pageText(page()), "持有写入权，本机只读") }, 20*time.Second) != nil {
 		err = errors.New("the settings page never showed the workspace as held by another device")
 	}
 	r.step("另一台设备把组织工作区接过去：插件显示本机只读", err, "")
@@ -1246,7 +1258,7 @@ func TestOrgChain(t *testing.T) {
 
 	// It gives the workspace back; this device takes it again and can write.
 	_, err = adminCall(http.MethodPost, lease+"/release", otherToken, map[string]any{"lease_token": taken.LeaseToken}, nil)
-	if err == nil && waitFor(func() bool { return strings.Contains(pageText(page()), "本机可写") }, 30*time.Second) != nil {
+	if err == nil && waitFor(func() bool { return strings.Contains(pageText(page()), "本机持有写入权") }, 30*time.Second) != nil {
 		err = errors.New("the lease was released and this device never showed the workspace as writable again")
 	}
 	if err == nil {
@@ -1302,10 +1314,11 @@ func TestOrgChain(t *testing.T) {
 const (
 	remindIn   = 30 * time.Second
 	remindWhat = "交周报"
-	// Long enough for the next step (a whole device turn, then its 20 s
-	// reminder) to finish before it is due: a device turn takes about 90 s
-	// on CI.
-	handOverIn   = 180 * time.Second
+	// Long enough for the next steps (a device turn, its 20 s reminder, the
+	// switch back to the cloud) to finish before it is due: they take about
+	// 22 s on CI (a device turn about 0.5 s). Each second here is a second
+	// of CI waiting; the test says so when it is too short.
+	handOverIn   = 60 * time.Second
 	handOverWhat = "开周会"
 	// Set after that one and due before the switch, while the device's
 	// engine is not running (it exits PRECINCT_DAILY_IDLE_AFTER after

@@ -1,6 +1,6 @@
 {
   "id": "code",
-  "version": 4,
+  "version": 5,
   "name": "Mason",
   "signature": "写代码、改 bug、开 PR：仓库在哪台设备上就去哪台做",
   "source": "first-party",

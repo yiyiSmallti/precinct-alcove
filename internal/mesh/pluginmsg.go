@@ -82,7 +82,7 @@ func (m *Manager) SendPluginMessage(ctx context.Context, deviceID, plugin string
 	if !pluginPeerOK(*p) {
 		return nil, errors.New("device is not a full-trust paired desktop")
 	}
-	rc, err := m.Connect(ctx, deviceID)
+	rc, err := m.connect(ctx, deviceID, true)
 	if err != nil {
 		return nil, fmt.Errorf("device is offline: %w", err)
 	}

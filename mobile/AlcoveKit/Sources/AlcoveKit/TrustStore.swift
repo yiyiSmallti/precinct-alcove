@@ -34,7 +34,7 @@ public enum TrustStore {
         guard status == errSecItemNotFound else {
             // Never replace a key we failed to read: that would silently
             // break every pairing.
-            throw AlcoveError.protocolError("无法读取钥匙串中的设备密钥（\(status)）")
+            throw AlcoveError.protocolError(String(localized: "无法读取钥匙串中的设备密钥（\(status)）"))
         }
         let key = Curve25519.Signing.PrivateKey()
         let add: [String: Any] = [
@@ -45,7 +45,7 @@ public enum TrustStore {
             kSecValueData as String: key.rawRepresentation,
         ]
         let st = SecItemAdd(add as CFDictionary, nil)
-        guard st == errSecSuccess else { throw AlcoveError.protocolError("无法把设备密钥存入钥匙串（\(st)）") }
+        guard st == errSecSuccess else { throw AlcoveError.protocolError(String(localized: "无法把设备密钥存入钥匙串（\(st)）")) }
         return key
     }
 

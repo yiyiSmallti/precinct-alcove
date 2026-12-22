@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
@@ -78,7 +79,7 @@ func (d *codeDelivery) record(plugin, ws, name string, p publishedBranch) error 
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(d.file(), b)
+	return fsutil.WriteFile(d.file(), b, 0o600)
 }
 
 // forget drops the worktree's published branch, for a checkout created anew.
@@ -98,18 +99,7 @@ func (d *codeDelivery) forget(plugin, ws, name string) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(d.file(), b)
-}
-
-func writeFileAtomic(path string, b []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return fsutil.WriteFile(d.file(), b, 0o600)
 }
 
 // decide appends one delivery decision to logs/decisions.jsonl.
@@ -145,7 +135,7 @@ func (d *codeDelivery) target(plugin, wsID, name string) (*workspace.Workspace, 
 		return nil, "", nil, fmt.Errorf("%w: no worktree %s of this plugin in workspace %s", sidecar.ErrNotPermitted, name, wsID)
 	}
 	if st, err := os.Stat(info.Path); err != nil || !st.IsDir() {
-		return nil, "", nil, fmt.Errorf("任务的 worktree 文件夹已不存在：%s", info.Path)
+		return nil, "", nil, fmt.Errorf("任务的分支文件夹已不存在：%s", info.Path)
 	}
 	root, err := worktree.Available(w.Dir)
 	if err != nil {
@@ -161,11 +151,38 @@ func (d *codeDelivery) Commit(_ context.Context, plugin string, req sidecar.Comm
 	}
 	d.a.wtMu.Lock()
 	defer d.a.wtMu.Unlock()
-	committed, sha, err := worktree.Commit(info, root, req.Message)
+	if err := d.takeBack(plugin, req.WorkspaceID, req.Worktree, info); err != nil {
+		var off *worktree.OffBranchError
+		if errors.As(err, &off) {
+			return sidecar.CommitResult{}, sidecar.Refused(err.Error())
+		}
+		return sidecar.CommitResult{}, err
+	}
+	committed, sha, err := worktree.Commit(info, root, req.Message, d.a.projectOptions(req.WorkspaceID).GitConfig()...)
 	if err != nil {
 		return sidecar.CommitResult{}, err
 	}
 	return sidecar.CommitResult{Committed: committed, SHA: sha}, nil
+}
+
+// takeBack puts the worktree's HEAD back on its task branch before the
+// host commits or pushes it (worktree.TakeBack); what it took over or could
+// not is a line of logs/decisions.jsonl, as the push is.
+func (d *codeDelivery) takeBack(plugin, ws, name string, info *worktree.Info) error {
+	a, err := worktree.TakeBack(info)
+	rec := map[string]any{"kind": "code.branch", "plugin": plugin, "workspace": ws, "worktree": name, "branch": info.Branch}
+	var off *worktree.OffBranchError
+	switch {
+	case errors.As(err, &off):
+		rec["outcome"], rec["head"], rec["detail"] = "refused:off_branch", off.Head, err.Error()
+	case err != nil || a.From == "":
+		return err
+	default:
+		rec["outcome"], rec["from"], rec["old"], rec["head"], rec["deleted"] = "taken", a.From, a.Old, a.Head, a.Deleted
+		d.a.pluginLog("host", "info", fmt.Sprintf("worktree %s: took %s back onto %s at %.8s", name, a.From, info.Branch, a.Head))
+	}
+	d.decide(rec)
+	return err
 }
 
 func (d *codeDelivery) Restore(_ context.Context, plugin string, req sidecar.RestoreRequest) (bool, error) {
@@ -197,7 +214,7 @@ func (d *codeDelivery) Publish(ctx context.Context, plugin string, req sidecar.P
 		if c, ok := d.a.orgCardOf(plugin, req.WorkspaceID, req.Worktree); ok {
 			return d.orgPublish(ctx, plugin, c, req)
 		}
-		return refuse("org", "组织工作区的代码只交付到组织 Issue：这个 worktree 不属于哪个 Issue 的编码任务")
+		return refuse("org", "组织工作区的代码只交付到组织 Issue：这个任务不属于哪个 Issue 的编码任务")
 	}
 	if req.Force {
 		return refuse("force", "宿主不强推")
@@ -216,7 +233,7 @@ func (d *codeDelivery) Publish(ctx context.Context, plugin string, req sidecar.P
 	switch {
 	case req.Update:
 		if !published {
-			return refuse("not_published", "这个 worktree 还没推过，先交付再跟进")
+			return refuse("not_published", "这个任务的分支还没推过，先交付再跟进")
 		}
 		remote = prev.RemoteBranch
 	case remote == "":
@@ -230,7 +247,14 @@ func (d *codeDelivery) Publish(ctx context.Context, plugin string, req sidecar.P
 		return refuse("default_branch", "不推默认分支 "+def)
 	}
 	if published && !req.Update && prev.RemoteBranch != remote {
-		return refuse("already_published", "这个 worktree 已推到 "+prev.RemoteBranch)
+		return refuse("already_published", "这个任务的分支已推到 "+prev.RemoteBranch)
+	}
+	if err := d.takeBack(plugin, req.WorkspaceID, req.Worktree, info); err != nil {
+		var off *worktree.OffBranchError
+		if errors.As(err, &off) {
+			return refuse("off_branch", err.Error())
+		}
+		return sidecar.PublishResult{}, err
 	}
 	head, err := worktree.Head(info)
 	if err != nil {

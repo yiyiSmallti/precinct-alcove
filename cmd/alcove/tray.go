@@ -8,11 +8,14 @@ import (
 	"image/png"
 	"log"
 	"math"
+	"runtime"
 	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/appicon"
 	"github.com/yiyiSmallti/precinct-alcove/internal/awake"
 )
 
@@ -35,28 +38,38 @@ type background struct {
 	keepAwake func() bool
 	awake     awake.Keeper
 	shown     string // the menu's status line as last set
+	// presence is what the user chose for closing, the menu bar icon and the
+	// app icon (apply).
+	presence app.WindowPresence
+	setIcon  func(png []byte) error
 }
 
 func newBackground(win *mygo.Window, activity func() (int, int), update func() string, relaunch func(), keepAwake func() bool) *background {
-	b := &background{win: win, activity: activity, update: update, relaunch: relaunch, keepAwake: keepAwake}
+	b := &background{win: win, activity: activity, update: update, relaunch: relaunch, keepAwake: keepAwake, setIcon: mygo.App.Dock.SetIcon}
 	win.OnClose(func(e *mygo.CloseEvent) {
-		if b.on.Load() && !b.quitting.Load() {
-			e.PreventDefault()
-			win.Hide()
+		if !b.on.Load() || b.quitting.Load() {
+			return
 		}
+		e.PreventDefault()
+		if b.presence.CloseQuits {
+			// Quitting asks first when tasks run or files are unsaved, and
+			// the window stays when the user then says no.
+			go mygo.App.Quit()
+			return
+		}
+		win.Hide()
 	})
 	return b
 }
 
-// start puts Alcove in the menu bar for good, and keeps the menu's status
-// line current (UI thread).
+// start keeps Alcove running behind its window for good, with its icon in
+// the menu bar, and keeps the menu's status line current (UI thread).
 func (b *background) start() {
-	t, err := mygo.NewTray(mygo.TrayOptions{ID: "alcove", Icon: trayIcon(), IconIsTemplate: true, ToolTip: "Alcove", Menu: b.menu("", "")})
-	if err != nil {
-		log.Printf("tray: %v", err) // without a tray, closing must still quit
+	// Without an icon the Dock still brings the window back; elsewhere
+	// nothing would, and closing must quit.
+	if !b.syncTray() && runtime.GOOS != "darwin" {
 		return
 	}
-	b.tray = t
 	b.on.Store(true)
 	go func() {
 		for range time.Tick(3 * time.Second) {
@@ -65,11 +78,54 @@ func (b *background) start() {
 	}()
 }
 
+// trayWanted reports whether the menu bar or the tray shows Alcove's icon:
+// only the Mac, with its Dock, can do without.
+func trayWanted(goos string, p app.WindowPresence) bool {
+	return goos != "darwin" || !p.HideMenuBarIcon
+}
+
+// syncTray shows or removes the icon as the user chose, and reports whether
+// it is as wanted.
+func (b *background) syncTray() bool {
+	want := trayWanted(runtime.GOOS, b.presence)
+	switch {
+	case want && b.tray == nil:
+		t, err := mygo.NewTray(mygo.TrayOptions{ID: "alcove", Icon: trayIcon(), IconIsTemplate: true, ToolTip: "Alcove", Menu: b.menu("", "")})
+		if err != nil {
+			log.Printf("tray: %v", err)
+			return false
+		}
+		b.tray, b.shown = t, ""
+	case !want && b.tray != nil:
+		b.tray.Destroy()
+		b.tray = nil
+	}
+	return true
+}
+
+// apply is the shell's ApplyPresence hook (UI thread).
+func (b *background) apply(p app.WindowPresence) {
+	was := b.presence
+	b.presence = p
+	if p.HideMenuBarIcon != was.HideMenuBarIcon && b.on.Load() {
+		b.syncTray()
+	}
+	if p.AppIcon != was.AppIcon {
+		icon := appicon.PNG(p.AppIcon)
+		if runtime.GOOS == "darwin" && (p.AppIcon == appicon.Default || !appicon.Known(p.AppIcon)) {
+			icon = nil // the Dock's own, as the system draws it
+		}
+		if err := b.setIcon(icon); err != nil {
+			log.Printf("app icon: %v", err)
+		}
+	}
+}
+
 // set is the shell's OnBackground hook (UI thread): a plugin that runs in
 // the background used to be what kept Alcove in the menu bar; now it always
 // stays there, so this only makes sure it does.
 func (b *background) set(on bool) {
-	if on && b.tray == nil {
+	if on && !b.on.Load() {
 		b.start()
 	}
 }
@@ -88,11 +144,11 @@ func status(running, waiting int) string {
 }
 
 func (b *background) refresh() {
+	running, waiting := b.activity()
+	b.awake.Set(running > 0 && b.keepAwake())
 	if b.tray == nil {
 		return
 	}
-	running, waiting := b.activity()
-	b.awake.Set(running > 0 && b.keepAwake())
 	line, v := status(running, waiting), b.update()
 	if line+"\x00"+v == b.shown {
 		return

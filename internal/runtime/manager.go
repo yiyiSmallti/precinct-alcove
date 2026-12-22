@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"sort"
 	"strings"
@@ -60,6 +61,17 @@ type Key struct {
 	// is permission.Workspace, the default. A task at another tier gets a
 	// process of its own.
 	Permission string `json:",omitempty"`
+	BotMemory  bool   `json:",omitempty"`
+	// Pick is the model a task was started with (LaunchSpec.Pick); such a
+	// task's process is its own, as one at another tier is.
+	Pick string `json:",omitempty"`
+	// Session names the one task a process of its own was started for; ""
+	// is a process the workspace's tasks share.
+	Session string `json:",omitempty"`
+}
+
+func (spec LaunchSpec) Key() Key {
+	return Key{Profile: spec.Profile, Cwd: spec.Cwd, Kind: spec.Kind, Worktree: spec.Worktree, Permission: spec.Permission, BotMemory: spec.BotMemory.Enabled(), Pick: spec.Pick, Session: spec.Session}.norm()
 }
 
 func (k Key) norm() Key {
@@ -107,9 +119,17 @@ type ProviderInfo struct {
 
 // Manager starts runtimes on demand and keeps at most one per Key.
 type Manager struct {
+	// Background reaches the owner of tasks that outlive the window.
+	Background TaskDial
+	// Adopt checks a process found in Background before its events and
+	// requests reach the window; nil accepts every one (see RestoreTasks).
+	Adopt     func(context.Context, *Process) error
+	restoreMu sync.Mutex
 	// Ledger records the runtime processes running, for the next start to
 	// end the ones a crash left behind; nil keeps none.
-	Ledger         *Ledger
+	Ledger *Ledger
+	// ending counts the processes whose end the ledger has yet to record.
+	ending         sync.WaitGroup
 	Node           string
 	DataDir        string
 	IndexBin       string
@@ -127,10 +147,14 @@ type Manager struct {
 	OnProvidersChanged func()
 
 	mu        sync.Mutex
+	crashes   map[Key][]time.Time
 	procs     map[Key]*Process
 	starting  map[Key]*startState
 	pinned    map[Key]bool
 	providers map[string]ProviderSpec
+	// watching holds, for each process watched, what closes when its
+	// watcher returned: OnExit ran (it saves the process's transcripts).
+	watching map[*Process]chan struct{}
 }
 
 // Info describes a running runtime for the runtime panel.
@@ -147,6 +171,8 @@ type Info struct {
 	// Running lists the sessions (subagents' included) that are running,
 	// so a client that missed their status can tell which have stopped.
 	Running []string `json:",omitempty"`
+	// Worked lists those that ran a turn in it, running or not.
+	Worked []string `json:"-"`
 	// IdleExit is when the runtime exits if left idle; zero while it is
 	// pinned, held or busy.
 	IdleExit time.Time
@@ -307,7 +333,8 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 		return nil, ErrLocalDisabled
 	}
 	spec.Kind = NormalizeKind(spec.Kind)
-	k := Key{Profile: spec.Profile, Cwd: spec.Cwd, Kind: spec.Kind, Worktree: spec.Worktree, Permission: spec.Permission}.norm()
+	k := spec.Key()
+	rejoins := 0
 	for {
 		m.mu.Lock()
 		if m.procs == nil {
@@ -326,6 +353,11 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 				routeChanged := p.Spec.RouteGeneration != spec.RouteGeneration
 				packagesChanged := p.Spec.Mode != "native" && hostPluginPackages(p.Spec.HostEnv) != hostPluginPackages(spec.HostEnv)
 				capChanged := p.Spec.PermissionMax != spec.PermissionMax
+				if !p.Spec.BotMemory.equal(spec.BotMemory) {
+					m.mu.Unlock()
+					_ = p.Stop(0)
+					continue
+				}
 				if (routeChanged || packagesChanged || capChanged || p.Spec.ReadOnly != spec.ReadOnly) && p.alive() {
 					p.mu.Lock()
 					if len(p.busy) != 0 || p.held || p.prompting != 0 {
@@ -356,12 +388,15 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 					}
 					continue
 				}
+				relinked := p.relinked()
 				if !p.reuse() {
 					// Stopping, about to exit idle, or its connection
-					// ended: wait for it to go, then start a new one.
+					// ended: wait for it to go, then start a new one. A
+					// background process may come back instead.
 					m.mu.Unlock()
 					select {
 					case <-p.Exited():
+					case <-relinked:
 					case <-ctx.Done():
 						if spec.OnCleanup != nil {
 							spec.OnCleanup()
@@ -389,6 +424,7 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 					}
 					return nil, fmt.Errorf("运行时 %q 未安装或尚未就绪，请在插件设置中安装或检查后再试", spec.Kind)
 				}
+				spec.Plugin = sp.Plugin
 				spec.Command = sp.Command
 				spec.Args = append([]string(nil), sp.Args...)
 				spec.Mode = sp.Mode
@@ -404,7 +440,11 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 			spec.RuntimeModules = m.RuntimeModules
 			startedPid := 0
 			spec.OnStarted = func(pid int) { startedPid = pid; m.Ledger.Started(pid, spec.Command) }
-			p, err := Launch(ctx, spec)
+			launch := Launch
+			if spec.Workspace != "" && m.Background != nil {
+				launch = m.launchTask
+			}
+			p, err := launch(ctx, spec)
 			if err != nil && startedPid > 0 {
 				m.Ledger.Ended(startedPid)
 			}
@@ -417,8 +457,9 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 						revoked = true
 					}
 				}
-				if pid := p.Pid(); pid > 0 {
-					go func() { <-p.Exited(); m.Ledger.Ended(pid) }()
+				if pid := p.Pid(); pid > 0 && p.remote == nil {
+					m.ending.Add(1)
+					go func() { defer m.ending.Done(); <-p.Exited(); m.Ledger.Ended(pid) }()
 				}
 				if !revoked && !stopped {
 					m.procs[k] = p
@@ -449,10 +490,24 @@ func (m *Manager) Ensure(ctx context.Context, spec LaunchSpec) (*Process, error)
 				return nil, ErrRestarted
 			}
 			close(st.done)
+			if rpcCode(err) == codeTaskRunning {
+				// It went on without a window and has not been taken back
+				// yet: take it back now rather than refuse the message.
+				if rejoins++; rejoins <= 3 {
+					rerr := m.RestoreTasks(ctx)
+					if rerr == nil || m.Get(k) != nil {
+						continue
+					}
+					err = fmt.Errorf("任务仍在后台运行，暂时接不回来：%w", rerr)
+				}
+				if spec.OnCleanup != nil {
+					spec.OnCleanup()
+				}
+			}
 			if err != nil {
 				return nil, err
 			}
-			go m.watch(k, p)
+			m.goWatch(k, p)
 			return p, nil
 		}
 		m.mu.Unlock()
@@ -478,6 +533,26 @@ func hostPluginPackages(env []string) string {
 	return ""
 }
 
+// goWatch watches p until it exited and OnExit ran, for StopAll to wait on.
+func (m *Manager) goWatch(k Key, p *Process) {
+	done := make(chan struct{})
+	m.mu.Lock()
+	if m.watching == nil {
+		m.watching = map[*Process]chan struct{}{}
+	}
+	m.watching[p] = done
+	m.mu.Unlock()
+	go func() {
+		defer func() {
+			m.mu.Lock()
+			delete(m.watching, p)
+			m.mu.Unlock()
+			close(done)
+		}()
+		m.watch(k, p)
+	}()
+}
+
 func (m *Manager) watch(k Key, p *Process) {
 	for e := range p.Events() {
 		if m.OnEvent != nil {
@@ -487,12 +562,30 @@ func (m *Manager) watch(k Key, p *Process) {
 	}
 	<-p.Exited()
 	m.mu.Lock()
-	if m.procs[k] == p {
+	current := m.procs[k] == p
+	if current {
 		delete(m.procs, k)
 	}
+	if p.remote != nil && p.remote.isDetached() {
+		m.mu.Unlock()
+		return
+	}
+	p.mu.Lock()
+	cut, asked := len(p.busy), p.stopping
+	p.mu.Unlock()
+	err := p.ExitErr()
+	if current && !asked && p.Spec.Mode != "native" && m.OnExit != nil {
+		crash := m.crashLocked(k, time.Now(), err)
+		crash.Detail = exitDetail(err, p.Stderr(20))
+		err = crash
+	}
 	m.mu.Unlock()
+	if cut > 0 || p.ExitErr() != nil && !asked {
+		// Whatever cut a turn off must be found afterwards.
+		log.Printf("runtime %s (%s) exited: %v; asked to: %t; turns cut off: %d; stderr: %s", k.Kind, k.Cwd, p.ExitErr(), asked, cut, p.Stderr(10))
+	}
 	if m.OnExit != nil {
-		m.OnExit(k, p.ID, p.ExitErr())
+		m.OnExit(k, p.ID, err)
 	}
 }
 
@@ -510,7 +603,7 @@ func (m *Manager) List() []Info {
 	defer m.mu.Unlock()
 	out := make([]Info, 0, len(m.procs))
 	for k, p := range m.procs {
-		out = append(out, Info{Key: k, ID: p.ID, Started: p.Started, Pinned: p.Pinned(), Held: p.Held(), Busy: p.Busy(), Running: p.Running(), IdleExit: p.IdleExit()})
+		out = append(out, Info{Key: k, ID: p.ID, Started: p.Started, Pinned: p.Pinned(), Held: p.Held(), Busy: p.Busy(), Running: p.Running(), Worked: p.Worked(), IdleExit: p.IdleExit()})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Profile != out[j].Profile {
@@ -522,7 +615,10 @@ func (m *Manager) List() []Info {
 		if out[i].Cwd != out[j].Cwd {
 			return out[i].Cwd < out[j].Cwd
 		}
-		return out[i].Worktree < out[j].Worktree
+		if out[i].Worktree != out[j].Worktree {
+			return out[i].Worktree < out[j].Worktree
+		}
+		return !out[i].BotMemory && out[j].BotMemory
 	})
 	return out
 }
@@ -610,6 +706,28 @@ func (m *Manager) StopAll() {
 		go func(k Key) { defer wg.Done(); m.Stop(k) }(k)
 	}
 	wg.Wait()
+	// The ledger is written after a process exits, and OnExit (which saves
+	// the transcripts of its turns) runs after that: quitting before them
+	// leaves the ended one in the ledger and a transcript half written.
+	// Bounded, as a process may refuse to end.
+	m.mu.Lock()
+	watched := make([]chan struct{}, 0, len(m.watching))
+	for _, c := range m.watching {
+		watched = append(watched, c)
+	}
+	m.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		m.ending.Wait()
+		for _, c := range watched {
+			<-c
+		}
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+	}
 }
 
 // String is for logs and UI keys.
@@ -617,6 +735,9 @@ func (k Key) String() string {
 	base := fmt.Sprintf("%s[%s]@%s", k.Profile, NormalizeKind(k.Kind), k.Cwd)
 	if k.Worktree != "" {
 		base += "#" + k.Worktree
+	}
+	if k.BotMemory {
+		base += " (bot)"
 	}
 	return base
 }

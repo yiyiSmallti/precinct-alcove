@@ -63,7 +63,7 @@ func TestPluginInboxConversation(t *testing.T) {
 	f := withPlugin(s, "inbox", "settings_page")
 	tt.Frame()
 	// A plugin holding inbox gets a conversation view on the rail.
-	if err := tt.Click("daily"); err != nil {
+	if err := tt.Click("日常助手"); err != nil {
 		t.Fatalf("no sidebar entry: %v (%v)", err, tt.Texts())
 	}
 	tt.Frame()
@@ -121,7 +121,7 @@ func TestInboxRejectsBadItems(t *testing.T) {
 func TestPluginSettingsPage(t *testing.T) {
 	s, tt := newShell(t)
 	f := withPlugin(s, "settings_page", "sidebar_item")
-	page := `{"id":"main","type":"settings_page","title":"日常助手","sections":[{"title":"通用","fields":[
+	page := `{"id":"main","type":"settings_page","title":"偏好","sections":[{"title":"通用","fields":[
 		{"id":"name","type":"text","label":"称呼","value":"小李"},
 		{"id":"quiet","type":"toggle","label":"夜间免打扰","value":true},
 		{"id":"tone","type":"select","label":"语气","value":"brief","options":[{"value":"brief","label":"简洁"},{"value":"warm","label":"亲切"}]},
@@ -134,16 +134,20 @@ func TestPluginSettingsPage(t *testing.T) {
 		t.Fatalf("sidebar item: %v (%v)", err, tt.Texts())
 	}
 	tt.Frame()
-	if !tt.HasText("日常助手") || !tt.HasText("2 项权限") || tt.HasText("添加设置页") {
-		t.Fatalf("plugin page (permissions should start collapsed): %v", tt.Texts())
+	// What it does, the pages it brings and what it may do read on the first
+	// screen: the permissions are not behind a drawer.
+	if !tt.HasText("日常助手") || !tt.HasText("它的功能") || !tt.HasText("权限") || !tt.HasText("在设置里加自己的页面") || !tt.HasText("在左边栏加一个入口") {
+		t.Fatalf("plugin page (what it is for, its pages and its permissions): %v", tt.Texts())
 	}
-	if err := tt.Click("2 项权限"); err != nil {
-		t.Fatalf("expand permissions: %v", err)
+	// The page that takes typing is the page's own: 页面 opens it, and the
+	// overview does not hold a second copy of its form.
+	if tt.HasText("称呼") {
+		t.Fatalf("the overview embeds the page's form: %v", tt.Texts())
 	}
+	s.mu.Lock()
+	s.page = pageView + "@precinct/daily#main"
+	s.mu.Unlock()
 	tt.Frame()
-	if !tt.HasText("添加设置页") {
-		t.Fatalf("permissions drawer did not open: %v", tt.Texts())
-	}
 	s.mu.Lock()
 	form := s.forms["@precinct/daily#main"]
 	form.values["tone"].text = "亲切"
@@ -208,7 +212,7 @@ func TestPluginCollapsibleSection(t *testing.T) {
 	]}`
 	s.Register("@precinct/daily", sidecar.Contribution{ID: "org", Type: "settings_page", Raw: json.RawMessage(page)})
 	s.mu.Lock()
-	s.page = pagePlugin + "@precinct/daily"
+	s.page = pageView + "@precinct/daily#org"
 	s.mu.Unlock()
 	tt.Frame()
 	if !tt.HasText("加入组织") || !tt.HasText("使用邀请码或修改设备名") {
@@ -240,7 +244,7 @@ func TestPluginsPagePlan(t *testing.T) {
 	s.plan = &host.Plan{Package: p, SignedBy: 0, Problems: []pkg.Problem{{Code: "host-range", Message: "需要 Alcove 0.2 以上"}}}
 	s.mu.Unlock()
 	tt.Frame()
-	for _, want := range []string{"安装 dovetail 0.1.0？", "签名有效", "在后台运行，并按需启动自己的运行时", "需要 Alcove 0.2 以上",
+	for _, want := range []string{"安装 插件市场？", "签名有效", "在你不用它的时候也在后台跑", "需要 Alcove 0.2 以上",
 		"崩溃次数过多，已停止", "exit status 2", "重新启动"} {
 		if !tt.HasText(want) {
 			t.Errorf("missing %q: %v", want, tt.Texts())
@@ -290,7 +294,7 @@ func TestSelectWithRepeatedLabels(t *testing.T) {
 	s.Register("@precinct/daily", sidecar.Contribution{ID: "p", Type: "settings_page", Raw: json.RawMessage(`{"sections":[{"fields":[
 		{"id":"m","type":"select","label":"模型","value":"a","options":[{"value":"a","label":"快速"},{"value":"b","label":"快速"}]}]}]}`)})
 	s.mu.Lock()
-	s.page = pagePlugin + "@precinct/daily"
+	s.page = pageView + "@precinct/daily#p"
 	s.mu.Unlock()
 	tt.Frame()
 	if err := tt.Click("保存"); err != nil {
@@ -439,5 +443,26 @@ func TestUnifiedPluginsPage(t *testing.T) {
 	tt.Frame()
 	if s.page != PagePlugins {
 		t.Fatalf("back crumb returned to %q, want %q", s.page, PagePlugins)
+	}
+
+	// A button in the row does its own work and leaves the page in front; the
+	// rest of the row opens the plugin.
+	if err := tt.Click("卸载"); err != nil {
+		t.Fatalf("click 卸载: %v", err)
+	}
+	tt.Frame()
+	if s.page != PagePlugins || !tt.HasText("确认卸载") {
+		t.Fatalf("卸载 in the row: page %q, texts: %v", s.page, tt.Texts())
+	}
+	if err := tt.Click("不卸载"); err != nil {
+		t.Fatalf("click 不卸载: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("· @precinct/daily · 0.1.0"); err != nil {
+		t.Fatalf("click the row: %v", err)
+	}
+	tt.Frame()
+	if s.page != pagePlugin+"@precinct/daily" {
+		t.Fatalf("the row opened %q", s.page)
 	}
 }

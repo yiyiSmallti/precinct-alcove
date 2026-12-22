@@ -28,7 +28,7 @@ func TestRelayProofVector(t *testing.T) {
 func failPunch(t *testing.T) {
 	t.Helper()
 	old := punchDialer
-	punchDialer = func(*Manager, context.Context, string, ed25519.PublicKey) (net.Conn, error) {
+	punchDialer = func(*Manager, context.Context, string, ed25519.PublicKey, func()) (net.Conn, error) {
 		return nil, &PunchError{Kind: PunchSymmetric, Err: errors.New("test")}
 	}
 	t.Cleanup(func() { punchDialer = old })
@@ -174,36 +174,53 @@ func TestRelayErrors(t *testing.T) {
 	}
 }
 
-// The relay waits relayAfter for a punch still under way; an offline
-// desktop is not worth a relay.
+// The relay waits relayAfter from the desktop's answer for a punch still
+// under way, and relayLimit in all; an offline desktop is not worth a relay.
 func TestOutsideDialTiming(t *testing.T) {
 	p := newPunchPair(t)
 	pub := invPub(p.host.PrivateKey)
-	old, oldAfter := punchDialer, relayAfter
-	t.Cleanup(func() { punchDialer, relayAfter = old, oldAfter })
-	relayAfter = 300 * time.Millisecond
+	old, oldAfter, oldLimit := punchDialer, relayAfter, relayLimit
+	t.Cleanup(func() { punchDialer, relayAfter, relayLimit = old, oldAfter, oldLimit })
 
-	// A punch that never finishes: the relay starts after relayAfter.
-	punchDialer = func(_ *Manager, ctx context.Context, _ string, _ ed25519.PublicKey) (net.Conn, error) {
-		<-ctx.Done()
-		return nil, ctx.Err()
+	// A punch that never finishes, its answer in after answerIn (never when
+	// 0). Returns how long the dial took to end up on the relay.
+	dial := func(answerIn time.Duration) time.Duration {
+		t.Helper()
+		punchDialer = func(_ *Manager, ctx context.Context, _ string, _ ed25519.PublicKey, onAnswer func()) (net.Conn, error) {
+			if answerIn > 0 {
+				time.Sleep(answerIn)
+				onAnswer()
+			}
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		start := time.Now()
+		r := p.dialer.outsideDial(context.Background(), p.sig.URL, pub)
+		if r.err != nil || r.transport != TransportAlcoveRelay {
+			t.Fatalf("slow punch: %+v", r)
+		}
+		r.conn.Close()
+		return time.Since(start)
 	}
-	start := time.Now()
-	r := p.dialer.outsideDial(context.Background(), p.sig.URL, pub)
-	if r.err != nil || r.transport != TransportAlcoveRelay {
-		t.Fatalf("slow punch: %+v", r)
+	// A slow answer does not eat into the punch's own time.
+	relayAfter, relayLimit = 300*time.Millisecond, time.Minute
+	if d := dial(400 * time.Millisecond); d < 700*time.Millisecond {
+		t.Fatalf("relay after %v, less than relayAfter past the answer", d)
 	}
-	if d := time.Since(start); d < relayAfter {
-		t.Fatalf("relay after %v, before relayAfter", d)
+	// No answer, or one just before the limit: the limit holds.
+	relayAfter, relayLimit = time.Minute, 300*time.Millisecond
+	for _, in := range []time.Duration{0, 200 * time.Millisecond} {
+		if d := dial(in); d < relayLimit {
+			t.Fatalf("relay after %v, before relayLimit", d)
+		}
 	}
-	r.conn.Close()
 
 	// The punch finds the desktop offline: no relay request at all.
-	punchDialer = func(*Manager, context.Context, string, ed25519.PublicKey) (net.Conn, error) {
+	punchDialer = func(*Manager, context.Context, string, ed25519.PublicKey, func()) (net.Conn, error) {
 		return nil, &PunchError{Kind: PunchOffline}
 	}
 	sessions, _, _ := p.sig.RelayCounts()
-	r = p.dialer.outsideDial(context.Background(), p.sig.URL, pub)
+	r := p.dialer.outsideDial(context.Background(), p.sig.URL, pub)
 	var pe *PunchError
 	if !errors.As(r.err, &pe) || pe.Kind != PunchOffline {
 		t.Fatalf("offline: %+v", r)

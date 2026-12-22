@@ -2,7 +2,7 @@
   "name": "Alcove",
   "slug": "alcove",
   "identifier": "com.precinct.alcove",
-  "version": "0.1.85",
+  "version": "0.1.249",
   "copyright": "© 2026 Precinct",
   "main": "./cmd/alcove",
   "out": "build",
@@ -14,8 +14,13 @@
   },
   "macos": {
     "minimumSystemVersion": "13.0",
+    "entitlements": "installer/browser-media.entitlements.plist",
     "helperEntitlements": { "runtime/node": "installer/node.entitlements.plist" },
-    "infoPlist": { "LSApplicationCategoryType": "public.app-category.productivity" }
+    "infoPlist": {
+      "LSApplicationCategoryType": "public.app-category.productivity",
+      "NSCameraUsageDescription": "允许内置浏览器中经你授权的网站使用相机。",
+      "NSMicrophoneUsageDescription": "Alcove 只在你按下语音输入时录音，用来把你说的话转成文字；内置浏览器中经你授权的网站也会使用麦克风。"
+    }
   },
   "windows": {
     "installDirName": "Alcove"

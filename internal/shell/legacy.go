@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
@@ -43,36 +44,91 @@ func (s *Shell) legacyDSHState() legacyRuntimeState {
 // words a user can act on: the environment is gone, or it is coming back.
 func (s *Shell) legacyDSHMessage() string {
 	if s.legacyDSHState() == legacyPreparing {
-		return "这个任务用的执行环境正在准备，之前的记录可以先看，就绪后就能接着做。"
+		return s.legacyEnvName() + " " + tx(legacyDSHPreparingTitle) + "，" + tx(legacyDSHPreparingNote)
 	}
-	return "这个任务用的执行环境已经不在了。重新装回来就能接着做这个任务。"
+	return s.legacyEnvName() + " " + tx(s.legacyDSHGone()) + "。" + tx(legacyDSHGoneNote)
+}
+
+// What a task with no executor says, in the two parts the one card shows:
+// what happened, and one sentence about it. The runtime is named, so the
+// button says what it reinstalls.
+const (
+	legacyDSHPreparingTitle = "正在准备"
+	legacyDSHPreparingNote  = "之前的记录可以先看，就绪后就能接着做。"
+	legacyDSHGoneNote       = "重新安装后，这个任务就能接着做；其他任务不受影响。"
+)
+
+// legacyDSHGone is which of the two ways the older executor is gone, as the
+// card's title says it: its plugin is not here or never finished installing
+// (没装好), or it is here and its process stopped (已停止). One cause, the one
+// the records show, never both in one title.
+func (s *Shell) legacyDSHGone() string {
+	for _, rec := range s.plugins {
+		if rec.Name != legacyDSHPlugin || rec.Incomplete || rec.Sidecar == "" {
+			continue
+		}
+		if st := s.sidecars[rec.Name]; st.State == sidecar.Stopped || st.State == sidecar.Crashed {
+			return "已停止"
+		}
+	}
+	return tx("没装好")
+}
+
+// legacyEnvName is the runtime a legacy task runs on, as the card names it:
+// the older Index, a plugin of its own, so that a card saying it is gone is
+// not read as Index herself being gone while the sidebar says she is fine.
+func (s *Shell) legacyEnvName() string {
+	return tx("旧版 ") + s.runtimeTitle("dsh")
 }
 
 // legacyTaskNotice is the one card a task with no executor shows: what
-// happened, and the one thing to do about it. The box below it is disabled
-// and says nothing more.
-func (s *Shell) legacyTaskNotice(c *ui.Context, pal *palette, v *wsView) {
-	cardBox(c, pal, cardPlain).Gap(8).Padding(12, 12).Children(func() {
-		ui.Text(c, s.legacyDSHMessage()).FontSize(12.5).Selectable()
-		if err := s.legacyInstallErr; err != "" {
-			errorNote(c, err)
+// happened, why, and the one thing to do about it. A turn that also failed
+// is folded in here rather than repeated as a second error above, so a screen
+// shows one blocking reason and one way out. The box below it is disabled and
+// says why.
+func (s *Shell) legacyTaskNotice(c *ui.Context, pal *palette, v *wsView, last *failure) {
+	t := c.Theme()
+	name := s.legacyEnvName()
+	// Nothing failed: the task waits for its executor to be updated. The
+	// card, its mark and the header's chip (wordNeedsUpdate) all say it in
+	// the one neutral ink, so no part of it reads as 出错.
+	sp := statusCardSpec{Icon: icReload}
+	switch s.legacyDSHState() {
+	case legacyPreparing:
+		// On its way back: nothing is wrong, so no warning ink and nothing
+		// to do but wait.
+		sp = statusCardSpec{Icon: icClock, Ink: t.TextMuted, Title: name + " " + tx(legacyDSHPreparingTitle), Note: tx(legacyDSHPreparingNote)}
+	case legacyUnavailable:
+		// The title names what is to be updated, in the header's word;
+		// the note says how, so the button stays one verb.
+		sp.Title = fmt.Sprintf(tx("需要更新%s 才能继续"), name)
+		if s.legacyDSHGone() == "已停止" {
+			sp.Title = tx("这个任务用的") + name + tx(" 已停止")
 		}
-		ui.Row(c).Gap(8).Wrap().Children(func() {
-			if s.legacyDSHState() == legacyUnavailable {
-				if s.isRemote() {
-					ui.Text(c, "请在这台设备上重新安装。").FontSize(12)
-				} else {
-					label := "重新安装"
-					if s.legacyInstalling {
-						label = "正在重新安装…"
-					}
-					if usableButton(c, btnPrimary, label, !s.legacyInstalling).Clicked() && !s.legacyInstalling {
-						s.reinstallLegacyDSH()
-					}
-				}
+		sp.Note = tx(legacyDSHGoneNote)
+		if last != nil {
+			// The card speaks for the one thing that blocks: the executor.
+			// The turn that did not finish first keeps its own words behind
+			// 详情, so the title and the note never name two reasons.
+			sp.Raw = last.Reason
+			if last.Raw != "" {
+				sp.Raw += "\n" + last.Raw
 			}
-		})
-	})
+		}
+		switch {
+		case s.isRemote():
+			sp.Note = tx("请在这台设备上重新安装 ") + name + "。"
+		case s.legacyInstalling:
+			sp.Main, sp.MainUsable = tx("正在重新安装…"), false
+		default:
+			sp.Main, sp.MainUsable = tx("重新安装"), true
+			sp.MainOn = s.reinstallLegacyDSH
+		}
+	}
+	if err := s.legacyInstallErr; err != "" {
+		sp.Raw = err
+	}
+	s.statusCard(c, pal, "env:"+v.ws.ID, sp)
 }
 
 func (s *Shell) reinstallLegacyDSH() {
@@ -83,7 +139,7 @@ func (s *Shell) reinstallLegacyDSH() {
 		s.post(func() {
 			s.legacyInstalling = false
 			if err != nil {
-				s.legacyInstallErr = "重新安装失败：" + describeInstall(err)
+				s.legacyInstallErr = tx("重新安装失败：") + describeInstall(err)
 			}
 		})
 	}()

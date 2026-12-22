@@ -20,26 +20,26 @@ public struct PairingInvite: Codable, Sendable, Equatable {
     public static func decode(_ code: String, now: Date = Date()) throws -> PairingInvite {
         let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let start = trimmed.range(of: prefix) else {
-            throw AlcoveError.invalidInvite("配对码格式无效（应以 alcove-pair:v1: 开头）")
+            throw AlcoveError.invalidInvite(String(localized: "配对码格式无效（应以 alcove-pair:v1: 开头）"))
         }
         var b64 = String(trimmed[start.upperBound...]).filter { !$0.isWhitespace }
         b64 = b64.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
         while b64.count % 4 != 0 { b64.append("=") }
         guard let raw = Data(base64Encoded: b64) else {
-            throw AlcoveError.invalidInvite("配对码解码失败，请完整复制")
+            throw AlcoveError.invalidInvite(String(localized: "配对码解码失败，请完整复制"))
         }
         let inv: PairingInvite
         do { inv = try GoJSON.decoder.decode(PairingInvite.self, from: raw) } catch {
-            throw AlcoveError.invalidInvite("配对码内容无效")
+            throw AlcoveError.invalidInvite(String(localized: "配对码内容无效"))
         }
         guard inv.v == 1, !inv.id.isEmpty, !inv.pub.isEmpty, !inv.tok.isEmpty else {
-            throw AlcoveError.invalidInvite("配对码缺少必要字段")
+            throw AlcoveError.invalidInvite(String(localized: "配对码缺少必要字段"))
         }
         if let exp = inv.exp, !exp.isGoZero, now > exp {
-            throw AlcoveError.invalidInvite("配对码已过期，请在电脑上重新生成")
+            throw AlcoveError.invalidInvite(String(localized: "配对码已过期，请在电脑上重新生成"))
         }
         guard let key = Data(base64Encoded: inv.pub), key.count == 32 else {
-            throw AlcoveError.invalidInvite("配对码中的设备公钥无效")
+            throw AlcoveError.invalidInvite(String(localized: "配对码中的设备公钥无效"))
         }
         return inv
     }
@@ -66,7 +66,7 @@ public struct TrustedDesktop: Codable, Sendable, Identifiable, Equatable {
 
     /// Why a desktop paired for the local network only did not answer, and
     /// how to reach it from outside (the pairing gate of 2026-12-10).
-    public static let lanOnlyHint = "电脑的地址都没有回应：电脑没开着，或者手机不在电脑所在的局域网里。要在外面（比如 4G/5G）也能连，在电脑上打开 设置 › 设备 ›「通过 Alcove 服务从外网连接」，或者设置中继。"
+    public static let lanOnlyHint = String(localized: "电脑的地址都没有回应：电脑没开着，或者手机不在电脑所在的局域网里。要在外面（比如 4G/5G）也能连，在电脑上打开 设置 › 设备 ›「通过 Alcove 服务从外网连接」，或者设置中继。")
 
     /// How this phone reaches the desktop from outside its network.
     public var reachNote: String {
@@ -128,6 +128,20 @@ public enum TransportKind: Sendable, Equatable {
         }
     }
 
+    /// True for a session through a relay, worth replacing by a direct one.
+    public var isRelayed: Bool {
+        switch self {
+        case .relay, .alcoveRelay: return true
+        case .direct, .punched, .demo: return false
+        }
+    }
+
+    /// True for the bandwidth-limited Alcove service relay.
+    public var isAlcoveRelay: Bool {
+        if case .alcoveRelay = self { return true }
+        return false
+    }
+
     public var endpoint: String {
         switch self {
         case .direct(let a), .relay(let a), .punched(let a), .alcoveRelay(let a): return a
@@ -145,10 +159,17 @@ public final class RemoteSession: @unchecked Sendable {
     private var handlers: [UUID: @Sendable (RemoteNotification) -> Void] = [:]
     private var closeHandlers: [UUID: @Sendable (Error?) -> Void] = [:]
     private var ended: Error??
+    private var heartbeatTask: Task<Void, Never>?
     /// Settings writes run one at a time: each reads the desktop's settings
     /// and saves them whole, so two at once would undo one another.
     private var settingsBusy = false
     private var settingsWaiting: [CheckedContinuation<Void, Never>] = []
+
+    /// Interval between application-level keepalive pings. Keeps cellular NAT
+    /// bindings warm, refreshes CF Relay data-activity timers, and detects
+    /// half-open connections quickly.
+    nonisolated(unsafe) public static var heartbeatInterval: TimeInterval = 15
+    nonisolated(unsafe) public static var heartbeatTimeout: TimeInterval = 10
 
     init(peer: RemotePeer, transport: TransportKind, rpc: RPCConnection) {
         self.peer = peer
@@ -165,11 +186,57 @@ public final class RemoteSession: @unchecked Sendable {
             guard let self else { return }
             self.lock.lock()
             self.ended = .some(err)
+            let hb = self.heartbeatTask
+            self.heartbeatTask = nil
             let hs = Array(self.closeHandlers.values)
             self.lock.unlock()
+            hb?.cancel()
             for h in hs { h(err) }
         }
         rpc.start()
+        startHeartbeat()
+    }
+
+    private func startHeartbeat() {
+        let interval = Self.heartbeatInterval
+        let timeout = Self.heartbeatTimeout
+        guard interval > 0 else { return }
+        let task = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: UInt64(interval * 1e9))
+                guard !Task.isCancelled, let self, self.isOpen else { return }
+                let alive = await self.ping(timeout: timeout)
+                if !alive && !Task.isCancelled {
+                    self.close()
+                    return
+                }
+            }
+        }
+        lock.lock()
+        if ended == nil {
+            heartbeatTask = task
+        } else {
+            task.cancel()
+        }
+        lock.unlock()
+    }
+
+    /// Sends a lightweight application-level keepalive ping. Any JSON-RPC
+    /// response (including MethodNotFound from older desktops) proves the
+    /// encrypted end-to-end tunnel is alive.
+    public func ping(timeout: TimeInterval = 8) async -> Bool {
+        guard isOpen else { return false }
+        let start = Date()
+        do {
+            _ = try await rpc.call("remote.ping", Optional<RPCConnection.Empty>.none, as: RPCConnection.Empty.self, timeout: timeout)
+            return true
+        } catch AlcoveError.rpc(let code, _) where code == -32601 || code == -32041 {
+            // Older desktops without remote.ping reply with MethodNotFound;
+            // the round-trip still proves the connection is healthy.
+            return true
+        } catch {
+            return rpc.isBusy(since: start)
+        }
     }
 
     /// Registers a notification handler; keep the token to remove it.
@@ -210,7 +277,37 @@ public final class RemoteSession: @unchecked Sendable {
 
     public func close() { rpc.close() }
 
+    /// Nothing sent to the desktop still waits for its answer.
+    public var isIdle: Bool {
+        lock.lock()
+        let busy = settingsBusy
+        lock.unlock()
+        return !busy && rpc.isIdle
+    }
+
+    /// Closes a session another one took over from: not before grace passed
+    /// and nothing sent over it waits for an answer, since a caller may have
+    /// picked it up just before the switch. Every request times out, so this
+    /// ends.
+    public func retire(grace: TimeInterval = 5) {
+        Task {
+            try? await Task.sleep(nanoseconds: UInt64(grace * 1e9))
+            while isOpen, !isIdle { try? await Task.sleep(nanoseconds: 200_000_000) }
+            close()
+        }
+    }
+
     // MARK: alcove-remote/1 calls
+
+    /// Returns whether the desktop leaves out the muted categories; an
+    /// older one pushes everything.
+    @discardableResult
+    public func registerPush(token: String, muted: Set<AlertCategory> = []) async throws -> Bool {
+        struct Registration: Encodable { var token: String; var mute: [String] }
+        struct Reply: Decodable { var filters: Bool? }
+        let mute = AlertCategory.allCases.filter(muted.contains).map(\.rawValue)
+        return try await rpc.call("remote.push.register", Registration(token: token, mute: mute), as: Reply.self).filters == true
+    }
 
     public func snapshot() async throws -> RemoteSnapshot {
         try await rpc.call(RemoteMethod.snapshot, Optional<RPCConnection.Empty>.none, as: RemoteSnapshot.self)
@@ -440,7 +537,7 @@ public enum Connector {
 
     /// Connects to a desktop paired earlier. The returned record carries the
     /// addresses the desktop advertised this time.
-    public static func connect(_ desk: TrustedDesktop, local: DeviceIdentity) async throws -> (TrustedDesktop, RemoteSession) {
+    public static func connect(_ desk: TrustedDesktop, local: DeviceIdentity, onFailure: ((ConnectionIssue) -> Void)? = nil) async throws -> (TrustedDesktop, RemoteSession) {
         if desk.isDemo {
             var updated = desk
             updated.lastSeen = Date()
@@ -448,7 +545,7 @@ public enum Connector {
         }
         let session = try await open(
             local: local, deviceID: desk.deviceID, deviceName: desk.deviceName, publicKey: desk.publicKey,
-            directAddrs: desk.directAddrs, relayAddr: desk.relayAddr, signalURL: desk.signalURL, pairToken: nil)
+            directAddrs: desk.directAddrs, relayAddr: desk.relayAddr, signalURL: desk.signalURL, pairToken: nil, onFailure: onFailure)
         var updated = desk
         if !session.peer.directAddrs.isEmpty { updated.directAddrs = session.peer.directAddrs }
         if !session.peer.deviceName.isEmpty { updated.deviceName = session.peer.deviceName }
@@ -464,6 +561,11 @@ public enum Connector {
     /// is waited for before the relay.
     static let punchRelayWait: TimeInterval = 6
 
+    /// When a relayed session looks for a direct way, in seconds each after
+    /// the last try. Then it stays on the relay until the network changes:
+    /// what did not open by then rarely does, and every try costs battery.
+    public static let directRetries: [TimeInterval] = [3, 15, 60, 180]
+
     /// Connects to a paired desktop strictly over direct TCP (LAN/UPnP) or
     /// P2P-punched QUIC, never falling back to any relay.
     public static func connectDirectOnly(local: DeviceIdentity, to desktop: TrustedDesktop, account: PhoneAccount? = nil) async throws -> RemoteSession {
@@ -474,8 +576,11 @@ public enum Connector {
 
     static func open(local: DeviceIdentity, deviceID: String, deviceName: String? = nil, publicKey: Data,
                      directAddrs: [String], relayAddr: String?, signalURL: String? = nil,
-                     pairToken: String?, account: PhoneAccount? = nil, allowRelay: Bool = true) async throws -> RemoteSession {
-        var lastErr: Error = AlcoveError.refused("没有可用的直连地址")
+                     pairToken: String?, account: PhoneAccount? = nil, allowRelay: Bool = true,
+                     onFailure: ((ConnectionIssue) -> Void)? = nil) async throws -> RemoteSession {
+        var lastIssue: ConnectionIssue?
+        var punchIssue: ConnectionIssue?
+        var lastErr: Error = AlcoveError.refused(String(localized: "没有可用的直连地址"))
         let addrs = orderedAddrs(directAddrs)
         let signal = signalURL?.trimmingCharacters(in: .whitespaces) ?? ""
         let relay = allowRelay ? (relayAddr?.trimmingCharacters(in: .whitespaces) ?? "") : ""
@@ -501,7 +606,12 @@ public enum Connector {
             switch result {
             case .failure(let e):
                 lastErr = e
-                if e is PunchFailure || e is RelayClosed { punchError = e }
+                if e is PunchFailure || e is RelayClosed {
+                    punchError = e
+                    punchIssue = ConnectionIssue(e, phase: .dial)
+                } else {
+                    lastIssue = ConnectionIssue(e, phase: .dial, transport: .direct(""))
+                }
             case .success(let (kind, stream)):
                 do {
                     let timeout: TimeInterval
@@ -513,20 +623,20 @@ public enum Connector {
                     let ch = try await handshake(stream, StreamReader(stream), local, pairToken, deviceID, publicKey, account: account, timeout: timeout)
                     return RemoteSession(peer: ch.peer, transport: kind, rpc: RPCConnection(channel: ch))
                 } catch let e as AlcoveError {
+                    lastIssue = ConnectionIssue(e, phase: .handshake, transport: kind)
                     lastErr = e
-                    // Network.framework can report a punched QUIC path as
-                    // ready before the path can carry the E2EE hello. A relay
-                    // can also disappear between joining and the first
-                    // client frame. Start one fresh outside race after either
-                    // transport fails, so a transient path is not the end of
-                    // the connection attempt.
+                    // A punched or relayed stream can disappear after it
+                    // wins transport setup but before the E2EE hello. Start
+                    // one fresh outside race so a transient path does not
+                    // end the entire connection attempt.
                     if isOutsideTransport(kind), allowRelay,
                        !signal.isEmpty, !isRejection(e) {
                         retryOutsideAfterHandshake = true
                     }
                     // A desktop that answered and said no will say no again.
-                    if case .rejected = e { throw e }
+                    if case .rejected = e { onFailure?(ConnectionIssue(e, phase: .handshake, transport: kind)); throw e }
                 } catch {
+                    lastIssue = ConnectionIssue(error, phase: .handshake, transport: kind)
                     lastErr = error
                     if isOutsideTransport(kind), allowRelay, !signal.isEmpty {
                         retryOutsideAfterHandshake = true
@@ -547,15 +657,24 @@ public enum Connector {
                                              account: account, timeout: timeout)
                 return RemoteSession(peer: ch.peer, transport: kind, rpc: RPCConnection(channel: ch))
             } catch {
+                lastIssue = ConnectionIssue(error, phase: .handshake, transport: .punched("retry"))
                 lastErr = error
             }
         }
         if !relay.isEmpty {
-            let (stream, reader) = try await dialRelay(relay, from: local, target: deviceID)
-            let ch = try await handshake(stream, reader, local, pairToken, deviceID, publicKey, account: account, timeout: 15)
-            return RemoteSession(peer: ch.peer, transport: .relay(relay), rpc: RPCConnection(channel: ch))
+            var phase = ConnectionIssue.Phase.dial
+            do {
+                let (stream, reader) = try await dialRelay(relay, from: local, target: deviceID)
+                phase = .handshake
+                let ch = try await handshake(stream, reader, local, pairToken, deviceID, publicKey, account: account, timeout: 15)
+                return RemoteSession(peer: ch.peer, transport: .relay(relay), rpc: RPCConnection(channel: ch))
+            } catch {
+                onFailure?(ConnectionIssue(error, phase: phase, transport: .relay(relay)))
+                throw error
+            }
         }
         // Without a relay, why the punch failed says the most.
+        if let issue = punchIssue ?? lastIssue { onFailure?(issue) }
         throw punchError ?? lastErr
     }
 
@@ -620,12 +739,12 @@ public enum Connector {
                                               pairToken: pairToken, expectID: deviceID, expectKey: key, account: account)
             var won = false
             gate.run { won = true }
-            if !won { throw AlcoveError.timeout("加密握手") }
+            if !won { throw AlcoveError.timeout(String(localized: "加密握手")) }
             return ch
         } catch {
             gate.run {}
             stream.close()
-            if timedOut, !(error is AlcoveError && isRejection(error)) { throw AlcoveError.timeout("加密握手") }
+            if timedOut, !(error is AlcoveError && isRejection(error)) { throw AlcoveError.timeout(String(localized: "加密握手")) }
             throw error
         }
     }
@@ -665,15 +784,15 @@ public enum Connector {
         let line: Data
         do { line = try await reader.readLine(max: 64 * 1024) } catch {
             stream.close()
-            throw AlcoveError.refused("中继没有回应")
+            throw AlcoveError.refused(String(localized: "中继没有回应"))
         }
         guard let ack = try? JSONDecoder().decode(RelayMsg.self, from: line), ack.ok == true else {
             stream.close()
             let why = (try? JSONDecoder().decode(RelayMsg.self, from: line))?.error ?? ""
             switch why {
-            case "target device offline": throw AlcoveError.refused("电脑不在线（中继上找不到它）")
-            case "target did not accept in time": throw AlcoveError.refused("电脑没有及时接受中继连接")
-            default: throw AlcoveError.refused("中继拒绝：\(why)")
+            case "target device offline": throw AlcoveError.refused(String(localized: "电脑不在线（中继上找不到它）"))
+            case "target did not accept in time": throw AlcoveError.refused(String(localized: "电脑没有及时接受中继连接"))
+            default: throw AlcoveError.refused(String(localized: "中继拒绝：\(why)"))
             }
         }
         return (stream, reader)

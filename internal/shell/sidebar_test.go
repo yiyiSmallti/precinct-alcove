@@ -9,7 +9,7 @@ import (
 )
 
 // TestSidebarListsTasks: the sidebar lists a workspace's tasks under its
-// name (无文件夹 for those outside a project), a click opens one, and a
+// name (默认文件夹 for those outside a project), a click opens one, and a
 // click on the name folds them away.
 func TestSidebarListsTasks(t *testing.T) {
 	s, tt := newShell(t)
@@ -22,10 +22,25 @@ func TestSidebarListsTasks(t *testing.T) {
 	s.addTask(v, tasks.Task{ID: "chat-side", Title: "整理侧边栏", Runtime: "index"})
 	s.page = PageTasks
 	s.mu.Unlock()
+	// The contacts load in the background after the window opens; wait for
+	// its layout to settle before taking the sidebar's row positions.
+	until(t, tt, s, func() bool { return !s.bots.loading })
 	tt.Frame()
-	if !tt.HasText("无文件夹") || !tt.HasText("precinct-alcove") {
-		t.Fatalf("no 无文件夹 group; texts: %v", tt.Texts())
+	if !tt.HasText("默认文件夹") || !tt.HasText("precinct-alcove") {
+		t.Fatalf("no 默认文件夹 group; texts: %v", tt.Texts())
 	}
+	revealSide := func(name string) {
+		t.Helper()
+		for range 30 {
+			if r, ok := tt.Find(name); ok && r.H > 0 && r.Y >= 0 && r.Y+r.H <= 620 {
+				return
+			}
+			tt.Scroll(180, 400, 0, 80)
+			tt.Frame()
+		}
+		t.Fatalf("sidebar %q does not come into view", name)
+	}
+	revealSide("整理侧边栏")
 	if err := tt.Click("整理侧边栏"); err != nil {
 		t.Fatalf("the task is not in the sidebar: %v", err)
 	}
@@ -45,7 +60,8 @@ func TestSidebarListsTasks(t *testing.T) {
 	s.mu.Unlock()
 	tt.Frame()
 	open := count()
-	if err := tt.Click("无文件夹"); err != nil {
+	revealSide("默认文件夹")
+	if err := tt.Click("默认文件夹"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

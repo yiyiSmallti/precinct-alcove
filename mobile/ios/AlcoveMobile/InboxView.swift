@@ -4,26 +4,26 @@ import SwiftUI
 /// 待办: what waits on you, what runs, and what ended, across the desktop.
 struct InboxTab: View {
     enum Filter: Hashable, CaseIterable {
-        case waiting, running, ended
+        case waiting, running, ended, alerts
         var title: String {
             switch self {
             case .waiting: "待处理"
             case .running: "进行中"
             case .ended: "已结束"
+            case .alerts: "通知"
             }
         }
     }
 
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
-    @State private var filter: Filter = .waiting
 
     var body: some View {
         @Bindable var nav = nav
         NavigationStack(path: $nav.inbox) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    Picker("显示", selection: $filter) {
+                    Picker("显示", selection: $nav.inboxFilter) {
                         ForEach(Filter.allCases, id: \.self) { f in
                             Text(label(f)).tag(f)
                         }
@@ -31,15 +31,26 @@ struct InboxTab: View {
                     .pickerStyle(.segmented)
                     .padding(.top, 4)
                     .accessibilityIdentifier("inbox-filter")
-                    switch filter {
+                    switch nav.inboxFilter {
                     case .waiting: waiting
                     case .running: running
                     case .ended: ended
+                    case .alerts:
+                        let alerts = model.snapshot?.taskAlerts ?? []
+                        if alerts.isEmpty { Text("还没有通知").foregroundStyle(.secondary).padding(.vertical) }
+                        ForEach(alerts) { item in
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(item.message)
+                                Text(Date(timeIntervalSince1970: Double(item.at) / 1000), format: .dateTime.month().day().hour().minute())
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }.padding(.vertical, 12)
+                            Divider()
+                        }
                     }
                 }
                 .padding(.horizontal, 18)
                 .padding(.bottom, 24)
-                .animation(.snappy(duration: 0.22), value: filter)
+                .animation(.snappy(duration: 0.22), value: nav.inboxFilter)
             }
             .background(Pc.paper.ignoresSafeArea())
             .navigationTitle("待办")
@@ -54,9 +65,10 @@ struct InboxTab: View {
         switch f {
         case .waiting: n = model.waitingCount
         case .running: n = model.runningConversations.count + activePanel.count
-        case .ended: n = 0
+        case .ended, .alerts: n = 0
         }
-        return n > 0 ? "\(f.title) \(n)" : f.title
+        let title = NSLocalizedString(f.title, comment: "")
+        return n > 0 ? "\(title) \(n)" : title
     }
 
     // MARK: 待处理
@@ -169,7 +181,7 @@ struct InboxTab: View {
                     VStack(alignment: .leading, spacing: 0) {
                         ChatRow(workspace: c.workspace, task: c.task)
                         if let t = c.task.terminal, t.exited == true {
-                            Text(t.exitCode.map { "已退出（\($0)）" } ?? "已退出")
+                            Text(t.exitCode.map { String(localized: "已退出（\($0)）") } ?? String(localized: "已退出"))
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(t.exitCode == 0 || t.exitCode == nil ? Pc.ink3 : Pc.danger)
                                 .padding(.leading, 62)
@@ -200,7 +212,7 @@ private struct TerminalWaitRow: View {
                 .background(Pc.term, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
             VStack(alignment: .leading, spacing: 3) {
                 Text(title.isEmpty ? info.programTitle : title).font(.body.weight(.medium)).foregroundStyle(Pc.ink).lineLimit(1)
-                Text([info.programTitle, model.place(info.workspaceId), info.why ?? "等你按键"].filter { !$0.isEmpty }.joined(separator: " · "))
+                Text([info.programTitle, model.place(info.workspaceId), info.why ?? String(localized: "等你按键")].filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.subheadline).foregroundStyle(Pc.ink3).lineLimit(2)
             }
             Spacer(minLength: 4)
@@ -239,9 +251,9 @@ private struct EndedPanelRow: View {
 
     private var state: String {
         switch task.state {
-        case "done": "已完成"
-        case "failed": "失败"
-        default: "已取消"
+        case "done": String(localized: "已完成")
+        case "failed": String(localized: "失败")
+        default: String(localized: "已取消")
         }
     }
 }

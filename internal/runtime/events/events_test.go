@@ -138,6 +138,31 @@ func TestSnapshotRestore(t *testing.T) {
 	}
 }
 
+func TestProcessScopedEvents(t *testing.T) {
+	s := NewSession("x")
+	s.BindProcess("old")
+	s.Apply(ev("x", "assistant/message", 301, `{"turn":1,"step":1,"message":{"content":[{"type":"text","text":"before"}]}}`))
+	saved := s.Snapshot()
+	restored := NewSession("x")
+	restored.Restore(saved)
+	restored.BindProcess("old")
+	if restored.Apply(ev("x", "user/message", 1, `{"source":{"kind":"user"}}`)) {
+		t.Fatal("reopening the same process lost its cursor")
+	}
+	for _, sess := range []*Session{s, restored} {
+		sess.BindProcess("new")
+		sess.Apply(ev("x", "user/message", 1, `{"source":{"kind":"user"}}`))
+		sess.BindProcess("new")
+		if !sess.Apply(ev("x", "assistant/live-chunk", 1.5, `{"turn":1,"step":1,"chunk":{"type":"text-delta","text":"after"}}`)) {
+			t.Fatal("the previous process's completed step suppressed new output")
+		}
+		sess.Apply(ev("x", "assistant/message", 2, `{"turn":1,"step":1,"message":{"content":[{"type":"text","text":"after"}}}`))
+		if kinds(sess) != "assistant,user,assistant" || sess.Entries[0].Text != "before" || sess.Entries[2].Text != "after" || sess.Entries[2].Key == sess.Entries[0].Key {
+			t.Fatalf("resumed entries: %+v", sess.Snapshot())
+		}
+	}
+}
+
 // A turn that ends other than completed says, in the user's words, what
 // happened, as Index and dsh each report it; the service's text stays as
 // the why.
@@ -147,6 +172,10 @@ func TestTurnEndNotice(t *testing.T) {
 		{`{"kind":"error","error":{"message":"529 overloaded: the model provider is busy, retried 3 times","code":"OVERLOADED"}}`, "模型服务繁忙，稍后再试（529 overloaded: the model provider is busy, retried 3 times）"},
 		{`{"kind":"error","message":"429 Too Many Requests"}`, "模型服务限流了，稍后再试（429 Too Many Requests）"},
 		{`{"kind":"error","message":"401 invalid_api_key"}`, "模型服务不认这个 key，请到设置里检查（401 invalid_api_key）"},
+		{`{"kind":"error","message":"403 Forbidden"}`, "模型服务拒绝访问，请检查权限或换模型（403 Forbidden）"},
+		{`{"kind":"error","error":{"status":403,"message":"Access forbidden"}}`, "模型服务拒绝访问，请检查权限或换模型（403 Access forbidden）"},
+		{`{"kind":"error","message":"403 invalid_api_key"}`, "模型服务不认这个 key，请到设置里检查（403 invalid_api_key）"},
+		{`{"kind":"error","message":"403: model opencode-go/deepseek-v4.1-flash is not one of the models ticked for OpenCode Go in magpie"}`, "请在 Magpie 中勾选 opencode-go/deepseek-v4.1-flash，或换用已启用的模型（403: model opencode-go/deepseek-v4.1-flash is not one of the models ticked for OpenCode Go in magpie）"},
 		{`{"kind":"error","message":"prompt is too long: 210000 tokens > 200000 maximum"}`, "对话超出了模型的上下文上限（prompt is too long: 210000 tokens > 200000 maximum）"},
 		{`{"kind":"error","message":"fetch failed"}`, "连不上模型服务，检查网络或接口地址（fetch failed）"},
 		{`{"kind":"error","message":"model unavailable"}`, "这一轮出错了（model unavailable）"},
@@ -159,5 +188,28 @@ func TestTurnEndNotice(t *testing.T) {
 		if n := len(s.Entries); n == 0 || s.Entries[n-1].Text != c.want {
 			t.Errorf("%s: got %+v, want %q", c.reason, s.Entries, c.want)
 		}
+	}
+}
+
+func TestCommandExitCodeSnapshot(t *testing.T) {
+	s := NewSession("x")
+	s.Apply(ev("x", "tool/call", 1, `{"callId":"a","name":"bash","arguments":"{}"}`))
+	s.Apply(ev("x", "tool/result", 2, `{"message":{"toolCallId":"a","isError":true,"exitCode":128,"content":[{"type":"text","text":"fatal: Needed a single revision"}]}}`))
+	data, err := json.Marshal(s.Snapshot())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap Snapshot
+	if err = json.Unmarshal(data, &snap); err != nil {
+		t.Fatal(err)
+	}
+	restored := NewSession("x")
+	restored.Restore(snap)
+	if len(restored.Entries) != 1 {
+		t.Fatal(kinds(restored))
+	}
+	e := restored.Entries[0]
+	if !e.IsError || e.ExitCode == nil || *e.ExitCode != 128 || e.Result != "fatal: Needed a single revision" {
+		t.Fatalf("lost result: %+v", e)
 	}
 }

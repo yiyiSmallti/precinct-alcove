@@ -62,7 +62,7 @@
     {
      "id": "user_id",
      "type": "text",
-     "label": "组织成员 ID",
+     "label": "成员账号",
      "placeholder": "比如：zhangsan"
     },
     {
@@ -98,7 +98,7 @@
    ]
   },
   {
-   "title": "绑定 Gitea 仓库",
+   "title": "绑定代码仓库",
    "description": "已绑定：web/site（评审人 wanglei）。再绑定一个仓库也可以。",
    "place": "aside",
    "fields": [
@@ -116,7 +116,7 @@
      "id": "repo_reviewer",
      "type": "text",
      "label": "评审人（可选）",
-     "placeholder": "Gitea 用户名"
+     "placeholder": "代码仓库的用户名"
     },
     {
      "id": "project.repo:p1",
@@ -133,7 +133,7 @@
      "id": "auto_merge",
      "type": "toggle",
      "label": "评审通过后自动合并",
-     "help": "受组织策略与 Gitea 分支保护限制。",
+     "help": "受组织策略与代码仓库的分支保护限制。",
      "value": true
     },
     {

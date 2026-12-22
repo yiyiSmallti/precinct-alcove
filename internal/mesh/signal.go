@@ -34,7 +34,7 @@ const DefaultSTUNServer = "stun.cloudflare.com:3478"
 const (
 	signalVersion      = 1
 	signalMaxAddrs     = 8
-	signalMaxSealed    = 1024
+	signalMaxSealed    = 8 * 1024
 	signalClockSkew    = 120 * time.Second
 	signalSIDSize      = 16
 	signalPhoneTimeout = 15 * time.Second
@@ -104,6 +104,9 @@ type candidateList struct {
 	TS    int64    `json:"ts"`
 	Addrs []string `json:"addrs"`
 	NAT   string   `json:"nat,omitempty"`
+	// SDP carries a full WebRTC offer/answer SDP (with gathered ICE candidates)
+	// when the peers use WebRTC ICE + DataChannel instead of raw QUIC punching.
+	SDP string `json:"sdp,omitempty"`
 }
 
 // NAT kinds as a STUN probe from one socket to two servers sees them.

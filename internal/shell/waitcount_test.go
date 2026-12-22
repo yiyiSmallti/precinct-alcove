@@ -1,13 +1,16 @@
 package shell
 
-// 计数同源 (queue-r5-states 4)：Index 副标题、看板徽标、待处理标题、筛选
-// 标签都从 waitingTotal 算；一次失败在四处都是同一个数。
+// 待处理的数量是一个数（waitingWhere）：看板的徽标和看板的「待处理」读同一个数，
+// 同一个颜色（status.go 的「待处理」）；Index 的副标题只数没有 bot 认领的那部分
+// （indexWaiting），这里只有 Index 自己的任务，所以和徽标一样；待处理的筛选标签不带数。
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 )
 
-// TestWaitingCountsAgree: one failed run shows up as one on every surface.
+// TestWaitingCountsAgree: one failed run counts once, on 看板's badge.
 func TestWaitingCountsAgree(t *testing.T) {
 	s, tt := newShell(t)
 	tt.SetSize(1280, 900)
@@ -23,21 +26,49 @@ func TestWaitingCountsAgree(t *testing.T) {
 	tt.Frame()
 
 	s.mu.Lock()
-	total := s.waitingTotal()
+	total := s.waitingSummary("").n
 	s.mu.Unlock()
 	if total != 1 {
 		t.Fatalf("waitingTotal = %d, want the one failed run", total)
 	}
-	// Index's line says the same number as the page.
-	if !tt.HasText("有 1 件事等你") {
-		t.Fatalf("Index does not say 有 1 件事等你; texts: %v", tt.Texts())
+	// The badge over 看板 says it, and it is drawn from that one number.
+	if !tt.HasText("1") {
+		t.Fatalf("看板's badge does not count the failed run; texts: %v", tt.Texts())
 	}
-	// 待处理's title and its 失败 filter: the same one thing.
-	if !tt.HasText("失败 1") {
-		t.Fatalf("the 失败 filter does not count it; texts: %v", tt.Texts())
+	// Index's line says her share of 待处理 in the words 看板 says it; the
+	// failed run is her own task's, so it is the badge's number too.
+	line := false
+	for _, x := range tt.Texts() {
+		line = line || strings.HasPrefix(x, wordPending+" · 1")
 	}
-	// The badge over 看板 is drawn from the same number (countTag skips 0).
-	if got := indexState(0, total); got != "有 1 件事等你" {
-		t.Fatalf("indexState = %q", got)
+	if !line {
+		t.Fatalf("Index does not say 待处理's count; texts: %v", tt.Texts())
+	}
+	if got := indexState(indexReady, waitSum{n: 1, failed: true}, indexLoad{}); got != wordPending+" · 1" {
+		t.Fatalf("indexState for a failed run = %q", got)
+	}
+	key := failureOf("401 invalid api key")
+	if got := indexState(indexReady, waitSum{n: 3}, indexLoad{running: 2, fail: &key}); got != wordPending+" · 3" {
+		t.Fatalf("indexState with three pending = %q", got)
+	}
+	// A failure says why when it is all that waits and nothing of hers
+	// runs: a key another task is running on is no longer the reason.
+	if got := indexState(indexReady, waitSum{n: 1, failed: true}, indexLoad{fail: &key}); got != wordPending+" · 1 · API 密钥无效" {
+		t.Fatalf("indexState for a bad key = %q", got)
+	}
+	if got := indexState(indexReady, waitSum{n: 1, failed: true}, indexLoad{running: 1, fail: &key}); got != wordPending+" · 1" {
+		t.Fatalf("indexState for a bad key while one runs = %q", got)
+	}
+	if got := indexState(indexReady, waitSum{}, indexLoad{running: 2}); got != wordRunning+" · 2" {
+		t.Fatalf("indexState with two running = %q", got)
+	}
+	// The filters name their kinds and carry no count of their own.
+	for _, label := range []string{"全部", "审批", "提问", "失败"} {
+		if !tt.HasText(label) {
+			t.Fatalf("the %s filter is not there; texts: %v", label, tt.Texts())
+		}
+		if tt.HasText(fmt.Sprintf("%s 1", label)) {
+			t.Fatalf("the %s filter counts again; texts: %v", label, tt.Texts())
+		}
 	}
 }

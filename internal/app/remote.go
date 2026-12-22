@@ -22,6 +22,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/termimage"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
@@ -39,10 +40,10 @@ type RemoteSettings struct {
 	ListenAddr string `json:"listenAddr,omitempty"`
 	// RelayAddr is an optional blind-forwarding relay address (e.g. "relay.example.com:9443").
 	RelayAddr string `json:"relayAddr,omitempty"`
-	// Punch turns on hole punching through the signaling service
-	// (「通过 Alcove 服务从外网连接」: hole punching, then the service's relay). Off by default: while it is off Alcove
-	// talks to no service of the project's (docs/mesh-nat-traversal.md §8).
-	Punch bool `json:"punch,omitempty"`
+	// Punch is an explicit opt-in even without signing in. Signed-in
+	// devices discover each other outside the LAN unless opted out.
+	Punch            bool `json:"punch,omitempty"`
+	AccountLocalOnly bool `json:"accountLocalOnly,omitempty"`
 	// SignalURL is the signaling service; "" is mesh.DefaultSignalURL.
 	SignalURL string `json:"signalUrl,omitempty"`
 }
@@ -85,6 +86,21 @@ type pendingQuestionEntry struct {
 	questionVal     []alrt.Answer
 	answered        bool
 	requireNonEmpty bool
+}
+
+// hasPendingApproval reports whether session waits on an approval card.
+func (b *remoteBroker) hasPendingApproval(session string) bool {
+	if b == nil || session == "" {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, e := range b.approvals {
+		if e != nil && !e.answered && e.info.Request.SessionID == session {
+			return true
+		}
+	}
+	return false
 }
 
 // claimApproval marks entry as resolved by the local side (local window or
@@ -156,6 +172,7 @@ func (b *remoteBroker) approve(ctx context.Context, runtimeID string, req alrt.A
 	if b.a.Mesh != nil {
 		b.a.Mesh.BroadcastNotification(mesh.NotifyApprovalNew, entry.info)
 	}
+	b.a.alertAbout(mesh.AlertApproval, req.SessionID, "有操作等你审批")
 
 	if b.local == nil {
 		select {
@@ -222,6 +239,7 @@ func (b *remoteBroker) AnswerQuestions(ctx context.Context, runtimeID string, re
 	if b.a.Mesh != nil {
 		b.a.Mesh.BroadcastNotification(mesh.NotifyQuestionNew, entry.info)
 	}
+	b.a.alertAbout(mesh.AlertQuestion, req.SessionID, "有问题等你回复")
 
 	if b.local == nil {
 		select {
@@ -341,6 +359,7 @@ func (a *App) TrackExternalApproval(wsID, runtimeID string, req alrt.ApprovalReq
 	if b.a.Mesh != nil {
 		b.a.Mesh.BroadcastNotification(mesh.NotifyApprovalNew, entry.info)
 	}
+	b.a.alertAbout(mesh.AlertApproval, req.SessionID, "有操作等你审批")
 	var once sync.Once
 	var won RemoteApprovalAnswer
 	var remoteWon bool
@@ -384,6 +403,7 @@ func (a *App) TrackExternalQuestion(wsID, runtimeID string, req alrt.QuestionReq
 	if b.a.Mesh != nil {
 		b.a.Mesh.BroadcastNotification(mesh.NotifyQuestionNew, entry.info)
 	}
+	b.a.alertAbout(mesh.AlertQuestion, req.SessionID, "有问题等你回复")
 	var once sync.Once
 	var won []alrt.Answer
 	var remoteWon bool
@@ -424,15 +444,24 @@ func (b *remoteBroker) pending() ([]mesh.PendingApproval, []mesh.PendingQuestion
 // BuildSnapshot returns the full mirrored state of this local Alcove instance.
 // Secrets (API keys, device private keys) are never included.
 func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
-	wss, _ := a.Workspaces.All()
+	wss, wsErr := a.Workspaces.All()
 	scratchID := ""
 	if sw, err := a.ScratchWorkspace(); err == nil && sw != nil {
 		scratchID = sw.ID
 	}
 	taskMap := map[string][]tasks.Task{}
-	for _, w := range wss {
-		if list, err := a.Tasks.List(w.ID); err == nil {
-			taskMap[w.ID] = list
+	unreadableTasks := make([]string, 0)
+	if wsErr == nil {
+		for _, w := range wss {
+			if a.Tasks == nil {
+				unreadableTasks = append(unreadableTasks, w.ID)
+				continue
+			}
+			if list, err := a.Tasks.List(w.ID); err == nil {
+				taskMap[w.ID] = list
+			} else {
+				unreadableTasks = append(unreadableTasks, w.ID)
+			}
 		}
 	}
 	creds, _ := a.Creds.List()
@@ -479,6 +508,7 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 		termSessions = a.Terminals.RemoteTerminalInfos()
 	}
 	return &mesh.Snapshot{
+		DesktopEpoch: a.desktop.generation(),
 		Device: mesh.DeviceInfo{
 			DeviceID:      a.Identity.ID,
 			DeviceName:    a.Identity.Device,
@@ -488,36 +518,58 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 			Fingerprint:   fp,
 			Placement:     a.placementFacts(),
 		},
-		Role:              role,
-		ScratchID:         scratchID,
-		Workspaces:        wss,
-		Tasks:             taskMap,
-		PendingApprovals:  apps,
-		PendingQuestions:  qs,
-		RunningRuntimes:   a.RunningRuntimes(),
-		AvailableRuntimes: a.AvailableRuntimes(),
-		Credentials:       creds,
-		Settings:          settingsJSON,
-		Plugins:           plugins,
-		Soul:              soul,
-		Models:            models,
-		Bots:              a.localSummaries(),
-		Cards:             a.localCards(),
-		PanelTasks:        a.remotePanelTasks(),
-		TerminalSessions:  termSessions,
-		CapturedAt:        time.Now().UTC(),
+		Role:                 role,
+		Trees:                true,
+		ScratchID:            scratchID,
+		Workspaces:           wss,
+		Tasks:                taskMap,
+		WorkspacesUnreadable: wsErr != nil,
+		UnreadableTasks:      unreadableTasks,
+		PendingApprovals:     apps,
+		PendingQuestions:     qs,
+		RunningRuntimes:      a.RunningRuntimes(),
+		AvailableRuntimes:    a.AvailableRuntimes(),
+		Credentials:          creds,
+		Settings:             settingsJSON,
+		Plugins:              plugins,
+		Soul:                 soul,
+		Models:               models,
+		Bots:                 a.localSummaries(),
+		Cards:                a.localCards(),
+		PanelTasks:           a.remotePanelTasks(),
+		TerminalSessions:     termSessions,
+		PushAvailable:        role != mesh.RoleReadOnly && a.pushProvider().URL != "",
+		TaskAlerts:           a.RecentAlerts(),
+		CapturedAt:           time.Now().UTC(),
 	}, nil
 }
 
 // HandleRemoteRequest serves full-mirror remote control RPCs over E2EE.
 func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, method string, params json.RawMessage) (any, error) {
+	if out, ok, err := a.handleMobileRequest(ctx, peer, method, params); ok {
+		return out, err
+	}
+	if peer.Role != mesh.RoleFull && !mesh.IsReadOnlyMethod(method) {
+		return nil, errors.New("当前设备只有只读权限")
+	}
+	if out, ok, err := a.desktopRequest(ctx, peer, method, params); ok {
+		return out, err
+	}
 	if out, ok, err := a.handleADERequest(ctx, peer, method, params); ok {
+		return out, err
+	}
+	if out, ok, err := a.handleTree(ctx, peer, method, params); ok {
 		return out, err
 	}
 	if out, ok, err := a.handleDispatch(ctx, peer, method, params); ok {
 		return out, err
 	}
+	if out, ok, err := a.handleMail(peer, method, params); ok {
+		return out, err
+	}
 	switch method {
+	case mesh.MethodPushRegister:
+		return a.registerPush(peer, params)
 	case mesh.MethodSnapshot:
 		snap, err := a.BuildSnapshot(peer.Role)
 		if err == nil && snap != nil {
@@ -540,6 +592,12 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 				return mesh.TranscriptResponse{Snapshot: snap, Found: true}, nil
 			}
 			return mesh.TranscriptResponse{Found: false}, nil
+		}
+		if req.Live {
+			return a.liveTranscript(req.WorkspaceID, req.TaskID), nil
+		}
+		if live, ok := a.hostHistory.transcript(req.WorkspaceID, req.TaskID); ok {
+			return live, nil
 		}
 		var snap events.Snapshot
 		if err := a.Tasks.LoadTranscript(req.WorkspaceID, req.TaskID, &snap); err != nil {
@@ -609,10 +667,9 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if err := json.Unmarshal(params, &req); err != nil {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
 		}
-		if err := a.Workspaces.Rename(req.ID, req.Name); err != nil {
+		if err := a.RenameWorkspace(req.ID, req.Name); err != nil {
 			return nil, err
 		}
-		a.broadcastStateChanged("workspace.renamed")
 		return map[string]bool{"ok": true}, nil
 
 	case mesh.MethodTaskSend:
@@ -620,7 +677,7 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if err := json.Unmarshal(params, &req); err != nil {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
 		}
-		if strings.TrimSpace(req.Text) == "" {
+		if len(req.Attachments) == 0 && strings.TrimSpace(req.Text) == "" {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "message text is required"}
 		}
 		ws, err := a.Workspaces.Find(req.WorkspaceID)
@@ -632,20 +689,33 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if sid == "" {
 			sid = "chat-" + shortRandHex(6)
 			isNew = true
-		} else if err := a.heldError(ws.ID, sid); err != nil {
-			// In the user's hands in a terminal on this device: nothing
-			// goes in from another either (ADR 0011).
-			return nil, err
-		} else if err := a.handedError(ws.ID, sid); err != nil {
-			// Another agent goes on with it in the same folder.
-			return nil, err
+		}
+		taskDir := ws.Dir
+		if saved, ok := a.Tasks.Get(ws.ID, sid); ok && saved.Worktree != nil && saved.Worktree.Dir() != "" {
+			taskDir = saved.Worktree.Dir()
+		}
+		if a.RestoringFiles(taskDir) {
+			return nil, ErrRestoring
+		}
+		if sid != "" {
+			if err := a.heldError(ws.ID, sid); err != nil {
+				// In the user's hands in a terminal on this device: nothing
+				// goes in from another either (ADR 0011).
+				return nil, err
+			} else if err := a.handedError(ws.ID, sid); err != nil {
+				// Another agent goes on with it in the same folder.
+				return nil, err
+			}
 		}
 		if sid != "" {
 			if saved, ok := a.Tasks.Get(ws.ID, sid); ok && saved.IsTerminal() {
+				if len(req.Attachments) > 0 {
+					return nil, errors.New("终端不接受聊天附件")
+				}
 				if a.Terminals == nil {
 					return nil, errors.New("桌面端终端会话服务不可用")
 				}
-				if err := a.Terminals.RemoteTerminalSend(ctx, ws.ID, sid, req.Text); err != nil {
+				if err := a.sendTerminal(ctx, ws, saved, req); err != nil {
 					return nil, err
 				}
 				return mesh.TaskSendResponse{
@@ -655,14 +725,23 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 				}, nil
 			}
 		}
+		if len(req.Attachments) > 0 {
+			if peer.Role != mesh.RoleFull {
+				return nil, errMobileRole
+			}
+			req.Text, err = a.mobileAttachments(req.Text, req.Attachments)
+			if err != nil {
+				return nil, err
+			}
+		}
 		rtKind := req.RuntimeKind
 		if rtKind == "" {
-			rtKind = a.DefaultRuntimeFor("")
+			rtKind = a.DefaultRuntimeIn(ws.ID)
 		}
 		// A new task gets the mode the phone picked, else this device's
 		// default, as one started in the window does (ADR 0018 决定 1); an
 		// executor other than Index takes it at launch.
-		perm := a.DefaultPermission()
+		perm := a.DefaultPermissionIn(ws.ID)
 		if req.Permission != "" {
 			if req.Permission != permission.Norm(req.Permission) {
 				return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "permission 只能是 " + strings.Join(permission.Tiers, "、") + " 之一"}
@@ -698,19 +777,35 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			_ = proc.Resume(ctx, sid)
 		}
 		// An Index session takes the task's mode with the prompt.
-		promptOpts := alrt.PromptOptions{PermissionMode: a.taskMode(proc, ws.ID, sid)}
+		promptOpts := alrt.PromptOptions{PermissionMode: a.taskMode(proc, ws.ID, sid), MessageID: req.MessageID}
 		if req.Mode == "steer" || req.Mode == "queue" {
 			promptOpts.Mode = req.Mode
 		}
-		if _, err := proc.PromptWith(ctx, sid, []any{map[string]string{"type": "text", "text": req.Text}}, promptOpts); err != nil {
+		prompt, rebuiltSent := a.RebuiltPrompt(ws.ID, sid, req.Text)
+		if _, err := proc.PromptWith(ctx, sid, []any{map[string]string{"type": "text", "text": prompt}}, promptOpts); err != nil {
 			return nil, err
 		}
+		rebuiltSent()
 		return mesh.TaskSendResponse{
 			WorkspaceID: ws.ID,
 			SessionID:   sid,
 			RuntimeID:   proc.ID,
 		}, nil
 
+	case mesh.MethodTaskGTD:
+		if peer.Role != mesh.RoleFull {
+			return nil, errors.New("需要设备控制权限")
+		}
+		var req mesh.TaskGTDRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		if err := a.Tasks.SetGTD(req.WorkspaceID, req.TaskID, req.Status); err != nil {
+			return nil, err
+		}
+		return map[string]bool{"ok": true}, nil
+	case mesh.MethodTaskChat:
+		return a.serveChat(ctx, peer.Role, params)
 	case mesh.MethodTaskCancel:
 		var req mesh.TaskCancelRequest
 		if err := json.Unmarshal(params, &req); err != nil {
@@ -843,7 +938,9 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			return ht.Unwatch(peer.DeviceID, req.WorkspaceID, req.SessionID, req.Gen), nil
 		}
 		if a.Terminals != nil {
-			return a.Terminals.RemoteTerminalWatch(ctx, peer.DeviceID, req.WorkspaceID, req.SessionID, req.Watch)
+			resp, err := a.Terminals.RemoteTerminalWatch(ctx, peer.DeviceID, req.WorkspaceID, req.SessionID, req.Watch)
+			resp.Data = termimage.StripKitty(resp.Data) // as NotifyTerminalFrame
+			return resp, err
 		}
 		if !req.Watch {
 			return mesh.TerminalWatchResponse{WorkspaceID: req.WorkspaceID, SessionID: req.SessionID}, nil
@@ -903,8 +1000,28 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			s = restoreSettingsSecrets(s, cur)
 			// 「允许 bot 在这台设备上运行」 is set on the device itself only.
 			s.Bots = cur.Bots
-			// So is hole punching: turning it on takes the user's consent
-			// to what the signaling service sees, given on this computer.
+			// A device from before projects had settings sends none.
+			if s.Projects == nil {
+				s.Projects = cur.Projects
+			}
+			// So is where this device's microphone recordings go.
+			s.Voice = cur.Voice
+			// What conversations send to a model service, and the shell's
+			// variables, are the device's own choice; only the idle limit is
+			// set from afar.
+			idle := s.Chat.IdleStopMinutes
+			s.Chat = cur.Chat
+			s.Chat.IdleStopMinutes = idle
+			// What the device's own window shows and asks is its user's.
+			s.Interface = cur.Interface
+			// And this device's browser, which its own window sets.
+			s.Browser = cur.Browser
+			// Who may approve for the user, what may be published and where
+			// pairing codes point are set on the device itself only.
+			s.More = cur.More
+			s.Orchestration = cur.Orchestration
+			// Only the local user changes outside discovery.
+			s.Remote.AccountLocalOnly = cur.Remote.AccountLocalOnly
 			s.Remote.Punch, s.Remote.SignalURL = cur.Remote.Punch, cur.Remote.SignalURL
 		}
 		if err := a.SaveSettings(s); err != nil {
@@ -1228,29 +1345,33 @@ func dirCrumbs(dir, home string) []mesh.DirEntry {
 }
 
 func (a *App) broadcastEvent(runtimeID string, e alrt.Event) {
+	wsID := a.RuntimeWorkspace(runtimeID)
+	n := a.live.fold(a, wsID, runtimeID, e)
 	if a.Mesh == nil {
 		return
 	}
-	wsID := a.RuntimeWorkspace(runtimeID)
 	a.Mesh.BroadcastNotification(mesh.NotifyEvent, mesh.EventPush{
 		WorkspaceID: wsID,
 		RuntimeID:   runtimeID,
 		Event:       e,
+		N:           n,
 	})
 }
 
 func (a *App) broadcastRuntimeExit(k alrt.Key, runtimeID string, err error) {
-	if a.Mesh == nil {
-		return
-	}
 	errStr := ""
 	if err != nil {
 		errStr = err.Error()
+	}
+	n := a.live.exited(a, runtimeID, errStr)
+	if a.Mesh == nil {
+		return
 	}
 	a.Mesh.BroadcastNotification(mesh.NotifyRuntimeExit, mesh.RuntimeExitPush{
 		Key:       k,
 		RuntimeID: runtimeID,
 		Error:     errStr,
+		N:         n,
 	})
 }
 
@@ -1308,6 +1429,7 @@ func restoreURLSecret(incoming, current string) string {
 }
 
 func redactSettingsSecrets(s Settings) Settings {
+	s.Notifications = NotificationSettings{} // Desktop preferences and file paths stay local.
 	s.NetworkProxy.URL = redactURLSecret(s.NetworkProxy.URL)
 	s.UpdateSource = redactURLSecret(s.UpdateSource)
 	s.WebSearch.BaseURL = redactURLSecret(s.WebSearch.BaseURL)
@@ -1323,6 +1445,7 @@ func redactSettingsSecrets(s Settings) Settings {
 }
 
 func restoreSettingsSecrets(s, cur Settings) Settings {
+	s.Notifications = cur.Notifications
 	s.NetworkProxy.URL = restoreURLSecret(s.NetworkProxy.URL, cur.NetworkProxy.URL)
 	s.UpdateSource = restoreURLSecret(s.UpdateSource, cur.UpdateSource)
 	s.WebSearch.BaseURL = restoreURLSecret(s.WebSearch.BaseURL, cur.WebSearch.BaseURL)

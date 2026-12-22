@@ -1,12 +1,12 @@
 package shell
 
-// The line counts a task's steps and its title bar show: a step that edited
-// or wrote a file says what it did in lines (+N −M), and the title bar sums
+// The line counts a task's steps and its overview show: a step that edited
+// or wrote a file says what it did in lines (+N −M), and the overview sums
 // them up for the task, in its files list and beside 查看全部改动.
 //
 // The failure modes, written before the code:
 //   - a step's line names the file and nothing of what changed in it;
-//   - the title bar counts files alone, so a task that rewrote one file and
+//   - the overview counts files alone, so a task that rewrote one file and
 //     one that touched three read the same;
 //   - the popover lists files without a count, so a file changed twice in
 //     the task does not add up.
@@ -45,8 +45,9 @@ func TestStepAndTaskLineCounts(t *testing.T) {
 	r.tool(s, "w1", "write", `{"file_path":"notes.md","content":"one\ntwo\nthree\n"}`, "ok", true)
 	tt.Frame()
 
-	// The turn is over: its calls are one line, and each step in it says the
-	// lines it changed once the line is open.
+	// The turn is over: its work stays open under one line over its answer
+	// until the next turn starts, its calls one line in it, and each step
+	// in it says the lines it changed once the line is open.
 	r.status(s, "idle")
 	tt.Frame()
 	clickLine(t, tt, "改了 2 个文件")
@@ -74,8 +75,19 @@ func TestStepAndTaskLineCounts(t *testing.T) {
 	s.sideOf(v).folded = true
 	s.mu.Unlock()
 	tt.Frame()
-	if !tt.HasText("改动的文件") || !tt.HasText("2 个文件 +6 −1") {
-		t.Errorf("the folded column's chip does not sum the task up; texts: %v", tt.Texts())
+	if err := tt.Click("显示任务概览"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("本任务改动") || !tt.HasText("2 个文件 +6 −1") {
+		t.Errorf("the floating card does not sum the task up; texts: %v", tt.Texts())
+	}
+	if err := tt.Click("查看任务改动"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("浏览全部文件") || tt.HasText("Git 状态") {
+		t.Fatalf("card did not yield to the changes panel: %v", tt.Texts())
 	}
 }
 

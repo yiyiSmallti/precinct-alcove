@@ -96,56 +96,49 @@ func TestTurnTimeline(t *testing.T) {
 	first := timelineY(t, tt, "先看看这两个文件怎么同步的。")
 	reads := timelineY(t, tt, "读了 3 个文件")
 	second := timelineY(t, tt, "两处泄漏都在无头窗口里。")
-	runs := timelineY(t, tt, "运行了 2 条命令 · 1 条失败")
+	runs := timelineY(t, tt, "运行了 2 条命令")
 	third := timelineY(t, tt, "现在修第 1 个问题：给每个盒子自己的编辑器。")
 	if !(first < reads && reads < second && second < runs && runs < third) {
 		t.Fatalf("the turn is not in the order it happened: %v, %v, %v, %v, %v; texts: %v",
 			first, reads, second, runs, third, tt.Texts())
 	}
-	if !strings.Contains(fmt.Sprint(tt.Texts()), "1 条失败") {
-		t.Fatalf("the failed call is not marked in its group; texts: %v", tt.Texts())
+	// The failed call is marked on its group's line and stays folded.
+	if !strings.Contains(fmt.Sprint(tt.Texts()), "1 条失败") || strings.Contains(fmt.Sprint(tt.Texts()), "这条命令失败了") {
+		t.Fatalf("the failed call is not marked folded in its group; texts: %v", tt.Texts())
 	}
 
 	// The group at work is open on its last three steps: the two before
 	// them wait behind it.
-	for _, want := range []string{"echo step-3", "echo step-4", "echo step-5"} {
+	for _, want := range []string{"运行 echo step-3", "运行 echo step-4", "运行 echo step-5"} {
 		if !hasExact(tt, want) {
 			t.Fatalf("the group at work does not show %q; texts: %v", want, tt.Texts())
 		}
 	}
-	for _, gone := range []string{"echo step-1", "echo step-2"} {
+	for _, gone := range []string{"运行 echo step-1", "运行 echo step-2"} {
 		if hasExact(tt, gone) {
 			t.Fatalf("the group at work shows more than its last three steps (%q); texts: %v", gone, tt.Texts())
 		}
 	}
-	if !strings.Contains(fmt.Sprint(tt.Texts()), "已运行 5 步") {
-		t.Fatalf("the group at work does not count the turn: %v", tt.Texts())
+	if !hasExact(tt, "最近 3 条 · 展开全部 5 条") || strings.Contains(fmt.Sprint(tt.Texts()), "本段已运行") {
+		t.Fatalf("the group at work does not offer the rest of its steps: %v", tt.Texts())
 	}
 	timelineShot(t, tt, "turn")
 
-	// A click folds the group at work, a click opens it again.
-	live := ""
-	for _, x := range tt.Texts() {
-		if strings.Contains(x, "已运行 5 步") {
-			live = x
-		}
-	}
-	if live == "" {
-		t.Fatalf("no line of what is going on; texts: %v", tt.Texts())
-	}
-	if err := tt.Click(live); err != nil {
+	// A click opens every step of the group at work, a click goes back to
+	// its last three.
+	if err := tt.Click("最近 3 条 · 展开全部 5 条"); err != nil {
 		t.Fatalf("click the group at work: %v", err)
 	}
 	tt.Frame()
-	if hasExact(tt, "echo step-5") {
-		t.Fatalf("the group at work did not fold; texts: %v", tt.Texts())
+	if !hasExact(tt, "运行 echo step-1") {
+		t.Fatalf("the group at work did not open all its steps; texts: %v", tt.Texts())
 	}
-	if err := tt.Click(live); err != nil {
+	if err := tt.Click("只看最近 3 条"); err != nil {
 		t.Fatalf("click the group at work again: %v", err)
 	}
 	tt.Frame()
-	if !hasExact(tt, "echo step-5") {
-		t.Fatalf("the group at work did not open; texts: %v", tt.Texts())
+	if hasExact(tt, "运行 echo step-1") || !hasExact(tt, "运行 echo step-5") {
+		t.Fatalf("the group at work did not go back to its last steps; texts: %v", tt.Texts())
 	}
 
 	// The turn ends: the group at work folds and the footer counts the turn.
@@ -157,7 +150,7 @@ func TestTurnTimeline(t *testing.T) {
 	tt.Frame()
 	foot := ""
 	for _, x := range tt.Texts() {
-		if strings.Contains(x, "全部展开") {
+		if strings.Contains(x, "共 10 步") {
 			foot = x
 		}
 	}
@@ -167,17 +160,26 @@ func TestTurnTimeline(t *testing.T) {
 	if !strings.Contains(foot, "共 10 步") {
 		t.Fatalf("the footer does not count the turn's steps: %q", foot)
 	}
-	if hasExact(tt, "echo step-1") {
+	if hasExact(tt, "运行 echo step-1") {
 		t.Fatalf("the finished turn shows its last group open; texts: %v", tt.Texts())
 	}
+	// A turn with a failure it never got past keeps its work open under
+	// its line; the group that was at work, folded now, opens on a click.
+	clickLine(t, tt, "运行了 5 条命令")
+	tt.Frame()
+	if !hasExact(tt, "运行 echo step-1") {
+		t.Fatalf("the folded group does not open; texts: %v", tt.Texts())
+	}
+	timelineShot(t, tt, "turn-done")
+	// The turn's line folds its work away, as it goes.
 	if err := tt.Click(foot); err != nil {
 		t.Fatalf("click the footer: %v", err)
 	}
+	tt.Advance(foldTime)
 	tt.Frame()
-	if !hasExact(tt, "echo step-1") {
-		t.Fatalf("the footer did not open every group; texts: %v", tt.Texts())
+	if hasExact(tt, "运行 echo step-1") || tt.HasText("两处泄漏都在无头窗口里。") {
+		t.Fatalf("the turn's line did not fold its work; texts: %v", tt.Texts())
 	}
-	timelineShot(t, tt, "turn-done")
 }
 
 // TestTurnTimelineLong: a turn of 300 steps keeps its first blocks behind
@@ -193,6 +195,11 @@ func TestTurnTimelineLong(t *testing.T) {
 	}
 	r.status(s, "idle")
 	tt.Frame()
+	// The turn completed: it stays open under its line until the next turn
+	// starts, its first blocks behind a fold of their own.
+	if !tt.HasText("共 300 步") {
+		t.Fatalf("the finished turn has no line; texts: %v", tt.Texts())
+	}
 	old := ""
 	for _, x := range tt.Texts() {
 		if strings.Contains(x, "前面还有") {

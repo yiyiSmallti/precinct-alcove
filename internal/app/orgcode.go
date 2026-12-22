@@ -20,13 +20,14 @@ import (
 // organisation workspace that holds a clone of the Issue's repository. The
 // host still commits; the push goes to the workspace's owner plugin
 // (cloister, code_delivery), which pushes the Issue's generation branch
-// (issue-<id>[-gN]) with the member's own git credentials and answers with
-// the compare page: the member opens the pull request there, and Cloister
-// claims it by the branch name. Its state is the Issue's delivery, read
-// through the same plugin. Each push is a line of decisions.jsonl and, as
-// the conversation is the organisation's, an approval event of the lead's
-// session; the pushed branch and the pull request are artifact events
-// (ADR 0013 S5).
+// (issue-<id>[-gN]) with the member's own git credentials, then opens the
+// pull request with the member's own Gitea account (or keeps the one open
+// on the branch) and answers with it; when it cannot, with the compare page
+// and why. Cloister claims the pull request by the branch name. Its state
+// is the Issue's delivery, read through the same plugin. Each push is a
+// line of decisions.jsonl and, as the conversation is the organisation's,
+// an approval event of the lead's session; the pushed branch and the pull
+// request are artifact events (ADR 0013 S5).
 
 const codeDeliveryCap = "code_delivery"
 
@@ -81,10 +82,11 @@ func remotesInclude(remotes, repo string) bool {
 }
 
 // orgCardOf is the organisation Issue card whose hand runs worktree name of
-// plugin (a hand plugin) in workspace ws.
+// plugin (a hand plugin) in workspace ws: an organisation bot's, or a
+// member's own bot's while the card lasts (orgissues.go).
 func (a *App) orgCardOf(plugin, ws, name string) (board.Card, bool) {
 	home, bot, ok := splitHandPlugin(plugin)
-	if !ok || !isOrgBot(bot) {
+	if !ok || !isOrgBot(bot) && !a.orgIssueHand(plugin, ws) {
 		return board.Card{}, false
 	}
 	a.hands.mu.Lock()
@@ -106,7 +108,7 @@ func (a *App) orgCardOf(plugin, ws, name string) (board.Card, bool) {
 	}
 	a.hands.mu.Unlock()
 	for _, id := range cards {
-		if c, err := a.homeCardGet(id); err == nil && c.Project != nil {
+		if c, err := a.homeCardGet(id); err == nil && c.Project != nil && (isOrgBot(bot) || a.memberIssueCard(c) && c.WorkspaceID == ws) {
 			return c, true
 		}
 	}
@@ -129,7 +131,7 @@ func (a *App) leadSession(plugin, ws, name string) string {
 
 // orgDeliveryParams is onCodeDelivery's request.
 type orgDeliveryParams struct {
-	Op          string         `json:"op"` // publish | status
+	Op          string         `json:"op"` // fetch | publish | status | review
 	WorkspaceID string         `json:"workspaceId"`
 	Worktree    string         `json:"worktree"` // the worktree's folder
 	Branch      string         `json:"branch"`   // its local branch
@@ -137,6 +139,8 @@ type orgDeliveryParams struct {
 	Update      bool           `json:"update,omitempty"`
 	Title       string         `json:"title,omitempty"`
 	Body        string         `json:"body,omitempty"`
+	Action      string         `json:"action,omitempty"` // review: diff | merge | changes
+	Text        string         `json:"text,omitempty"`   // review changes: what to change
 	Project     *board.Project `json:"project"`
 }
 
@@ -173,12 +177,19 @@ func (d *codeDelivery) orgPublish(ctx context.Context, plugin string, c board.Ca
 	}
 	prev, published := d.published(plugin, req.WorkspaceID, req.Worktree)
 	if req.Update && !published {
-		return finish(sidecar.PublishResult{Reason: "not_published", Detail: "这个 worktree 还没推过，先交付再跟进"})
+		return finish(sidecar.PublishResult{Reason: "not_published", Detail: "这个任务的分支还没推过，先交付再跟进"})
 	}
 	// Held across the push, as the personal path does: a commit landing
 	// meanwhile would move the head the record names.
 	d.a.wtMu.Lock()
 	defer d.a.wtMu.Unlock()
+	if err := d.takeBack(plugin, req.WorkspaceID, req.Worktree, info); err != nil {
+		var off *worktree.OffBranchError
+		if errors.As(err, &off) {
+			return finish(sidecar.PublishResult{Reason: "off_branch", Detail: err.Error()})
+		}
+		return sidecar.PublishResult{}, err
+	}
 	head, err := worktree.Head(info)
 	if err != nil {
 		return sidecar.PublishResult{}, err
@@ -205,9 +216,8 @@ func (d *codeDelivery) orgPublish(ctx context.Context, plugin string, c board.Ca
 	}
 	res, _ := finish(out)
 	if out.OK {
-		// Nothing polls an organisation Issue's pull request: a push after
-		// the member opened it (a rework) is when the conversation learns of
-		// it, once (orgStatus).
+		// Nothing polls an organisation Issue's pull request: a push is when
+		// the conversation learns that Cloister claimed it, once (orgStatus).
 		if _, err := d.orgStatus(ctx, plugin, c, sidecar.CommitRequest{WorkspaceID: req.WorkspaceID, Worktree: req.Worktree}); err != nil {
 			d.a.pluginLog("host", "warn", "reading the Issue's delivery: "+err.Error())
 		}

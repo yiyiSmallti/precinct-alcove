@@ -33,6 +33,7 @@ import (
 // and the sessions and workspaces of the old sidebar are gone.
 func TestSidebarShowsIndexAndTheBots(t *testing.T) {
 	s, tt := newShell(t)
+	offSettings(s)
 	tt.SetSize(1280, 900)
 	botCard(t, s, "card-loom", "整理 12 月的周报素材", "maker", board.Running)
 	s.mu.Lock()
@@ -72,6 +73,7 @@ func TestSidebarShowsIndexAndTheBots(t *testing.T) {
 // SyncLocalAgentBots show up in the sidebar bot strip and open their page.
 func TestLocalAgentBotsInSidebar(t *testing.T) {
 	s, tt := newShell(t)
+	offSettings(s)
 	tt.SetSize(1280, 900)
 	gemini, ok := agents.Get("gemini")
 	if !ok {
@@ -114,6 +116,7 @@ func TestLocalAgentBotsInSidebar(t *testing.T) {
 // into its bot.json.
 func TestBotPageSetsTheBotUp(t *testing.T) {
 	s, tt := newShell(t)
+	offSettings(s)
 	tt.SetSize(1280, 900)
 	botCard(t, s, "card-loom", "整理 12 月的周报素材", "maker", board.Running)
 	s.mu.Lock()
@@ -128,7 +131,7 @@ func TestBotPageSetsTheBotUp(t *testing.T) {
 	if !tt.HasText("Loom 的设定") {
 		t.Fatalf("no settings beside the conversation; texts: %v", tt.Texts())
 	}
-	if !tt.HasText("住处") || !tt.HasText("手上的任务") || !tt.HasText("整理 12 月的周报素材") {
+	if !tt.HasText("设备") || !tt.HasText("手上的任务") || !tt.HasText("整理 12 月的周报素材") {
 		t.Fatalf("the page does not list the bot's work and where it lives; texts: %v", tt.Texts())
 	}
 
@@ -166,6 +169,7 @@ func TestBotPageSetsTheBotUp(t *testing.T) {
 // without the page being left.
 func TestInboxAnswersInPlace(t *testing.T) {
 	s, tt := newShell(t)
+	offSettings(s)
 	tt.SetSize(1280, 900)
 	v := taskPage(t, s, t.TempDir())
 	openPage(s, v, "chat-appr")
@@ -231,5 +235,43 @@ func TestInboxAnswersInPlace(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("没有要你处理的事") {
 		t.Fatalf("the answered approval is still listed; texts: %v", tt.Texts())
+	}
+}
+
+func TestBotStripWheel(t *testing.T) {
+	s, tt := newShell(t)
+	offSettings(s)
+	tt.SetSize(1280, 900)
+	s.mu.Lock()
+	s.loadContacts()
+	s.mu.Unlock()
+	until(t, tt, s, func() bool { return len(s.bots.contacts) > 1 && !s.bots.loading })
+	s.mu.Lock()
+	ct := s.otherContacts()[0]
+	for _, id := range "ABCDEFGHIJKLM" {
+		ct.ID, ct.Name = "fixture"+string(id), "AAA"+string(id)
+		s.bots.contacts = append(s.bots.contacts, ct)
+	}
+	s.mu.Unlock()
+	tt.Frame()
+	r, ok := tt.Find("AAAB")
+	if !ok {
+		t.Fatal("missing second bot")
+	}
+	x, y := r.X+15, r.Y+15
+	tt.Move(x, y)
+	tt.Frame()
+	if got, _ := tt.Find("AAAB"); got != r {
+		t.Fatalf("hover changed bounds %v -> %v", r, got)
+	}
+	tt.Wheel(x, y, 0, 20)
+	tt.Frame()
+	if got, _ := tt.Find("AAAB"); got.X != r.X-20 {
+		t.Fatalf("wheel %v -> %v, scroll %+v", r, got, s.bots.strip)
+	}
+	tt.Scroll(x, y, -20, 0)
+	tt.Frame()
+	if got, _ := tt.Find("AAAB"); got.X != r.X {
+		t.Fatalf("horizontal scroll %v -> %v", r, got)
 	}
 }

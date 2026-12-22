@@ -6,6 +6,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
@@ -87,3 +88,38 @@ func (a *App) commandDir(w *workspace.Workspace, sid string, wt *worktree.Info) 
 	}
 	return w.Dir
 }
+
+// BotCommands are the 「/」 commands of the conversation with bot id whose
+// home is home: the skills a `/name` in the owner's message loads into its
+// brain's turn, found where its launch points Index (ensureForPlugin, in
+// the daily profile its plugin starts it in): the .agents/skills of the
+// bot's folder, then the skill folders of the plugins enabled there,
+// pstack's when it gives out coding work. Index's own commands are none of
+// them: its brain gets the owner's words under a header line, never as a
+// message that starts with one. A bot whose brain runs on another device
+// has none here.
+//
+// While cloister runs, /issue comes first: the brain's plugin files what
+// follows it as a 连廊 Issue in the person's name instead of handing it to
+// the bot (dovetail's daily chatissue.go).
+func (a *App) BotCommands(home, id string) []termsess.Command {
+	if home != a.Identity.ID {
+		return nil
+	}
+	b, ok := a.localBot(id)
+	if !ok || b.Dir == "" {
+		return nil
+	}
+	var out []termsess.Command
+	if a.Sidecars != nil {
+		if st, ok := a.Sidecars.Status(CloisterOwner); ok && st.State == sidecar.Running {
+			out = append(out, chatIssueCommand)
+		}
+	}
+	roots := []string{filepath.Join(b.Dir, ".agents", "skills")}
+	plugins, _ := a.pluginSkillDirList("daily", false, a.givesOutCode(b.Dir))
+	return append(out, termsess.RuntimeSkills(append(roots, plugins...)...)...)
+}
+
+// chatIssueCommand is /issue in a bot's box.
+var chatIssueCommand = termsess.Command{Name: "issue", Description: "在连廊新建 Issue：/issue 标题，换行后写说明"}

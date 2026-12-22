@@ -5,7 +5,16 @@ package shell
 
 import (
 	"testing"
+
+	"github.com/egoist/mygo/ui"
 )
+
+// sidebarDrawn reports whether the sidebar's list is there, by 新任务 at its
+// head: the pages' names are on the rail, which never folds.
+func sidebarDrawn(tt *ui.Tester) bool {
+	_, ok := tt.Find("侧栏新任务")
+	return ok
+}
 
 // TestSidebarFoldsAwayAndBack: the rail folds the sidebar away and brings it
 // back, the page taking the width it leaves.
@@ -15,9 +24,9 @@ func TestSidebarFoldsAwayAndBack(t *testing.T) {
 	taskPage(t, s, t.TempDir())
 	tt.Frame()
 	page := func() float32 {
-		r, ok := tt.Find("看板")
+		r, ok := tt.Find("侧栏新任务")
 		if !ok {
-			t.Fatalf("no 看板 in the sidebar; texts: %v", tt.Texts())
+			t.Fatalf("no 新任务 in the sidebar; texts: %v", tt.Texts())
 		}
 		return r.X
 	}
@@ -26,7 +35,7 @@ func TestSidebarFoldsAwayAndBack(t *testing.T) {
 		t.Fatalf("no way to fold the sidebar: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
-	if tt.HasText("看板") {
+	if sidebarDrawn(tt) {
 		t.Fatalf("the sidebar did not fold away; texts: %v", tt.Texts())
 	}
 	s.mu.Lock()
@@ -39,7 +48,7 @@ func TestSidebarFoldsAwayAndBack(t *testing.T) {
 		t.Fatalf("no way back to the sidebar: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
-	if !tt.HasText("看板") {
+	if !sidebarDrawn(tt) {
 		t.Fatalf("the sidebar did not come back; texts: %v", tt.Texts())
 	}
 	if got := page(); got != before {
@@ -69,5 +78,32 @@ func TestNarrowWindowKeepsTheConversationWide(t *testing.T) {
 	}
 	if tt.HasText("写更新说明") {
 		t.Fatalf("the column is beside the page in a narrow window; texts: %v", tt.Texts())
+	}
+}
+
+// TestNarrowWindowKeepsTheWayBack: a window too narrow for the list still
+// has the rail's switch, so a sidebar folded by the width can be asked for
+// and put back. (queue-r8-layout 3)
+func TestNarrowWindowKeepsTheWayBack(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1000, 760)
+	taskPage(t, s, t.TempDir())
+	tt.Frame()
+	if sidebarDrawn(tt) {
+		t.Fatalf("a 1000-wide window shows the sidebar; texts: %v", tt.Texts())
+	}
+	if err := tt.Click("展开侧栏"); err != nil {
+		t.Fatalf("the rail has no way back to the sidebar in a narrow window: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
+	if !sidebarDrawn(tt) {
+		t.Fatalf("the sidebar was asked for and did not show; texts: %v", tt.Texts())
+	}
+	if err := tt.Click("收起侧栏"); err != nil {
+		t.Fatalf("the sidebar it asked for has no way to fold again: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
+	if sidebarDrawn(tt) {
+		t.Fatalf("the sidebar did not fold away again; texts: %v", tt.Texts())
 	}
 }

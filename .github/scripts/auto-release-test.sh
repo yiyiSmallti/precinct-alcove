@@ -99,6 +99,9 @@ docs/zz-case.md	x
 internal/zz_case_test.go	package internal
 changes/zz-case.md	- 一条
 README.dev.md	x
+mobile/ios/zz-case.swift	x
+mobile/android/test/zz-case.java	x
+mobile/android/README.md	x
 
 EOF
 )

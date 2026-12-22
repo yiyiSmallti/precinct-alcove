@@ -16,14 +16,23 @@ func (a *App) orgStartCheck(ctx context.Context, w *workspace.Workspace, rtKind 
 	owner := w.OwnerName()
 	hooks := a.Sidecars.LaunchHooks(ctx, sidecar.LaunchContext{WorkspaceID: w.ID, Profile: w.Profile, Cwd: w.Dir})
 	if err := hooks.Failed[owner]; err != nil {
-		return fmt.Sprintf("启动钩子失败：%v", err)
+		a.pluginLog("host", "warn", fmt.Sprintf("workspace %s: %s launch hook failed: %v", w.ID, owner, err))
+		return msgOrgHookFailed
 	}
 	if !hooks.Answered[owner] {
-		return "组织插件的启动钩子未应答"
+		return msgOrgHookSilent
 	}
 	ownerEnv := hooks.EnvBy[owner]
 	if why := envValue(ownerEnv, "PRECINCT_ORG_BLOCKED"); why != "" {
-		return why
+		return orgBlockedWhy(why)
+	}
+	// The launch refuses a native executor in the organization's own
+	// workspaces (its calls skip the gateway): say so at start, so the
+	// caller picks another rather than finding out at the first prompt.
+	if owner == CloisterOwner {
+		if prov, ok := a.Runtimes.Provider(alrt.NormalizeKind(rtKind)); ok && prov.Mode == "native" {
+			return a.orgNativeRefusal()
+		}
 	}
 	if envValue(ownerEnv, "PRECINCT_READ_ONLY") != "1" {
 		return ""
@@ -43,7 +52,20 @@ func (a *App) orgStartCheck(ctx context.Context, w *workspace.Workspace, rtKind 
 		return "" // unregistered is refused elsewhere
 	}
 	if !prov.ReadOnly {
-		return fmt.Sprintf("执行者 %s 做不到只读，工作区只读期间不在组织工作区里拉起", prov.Title)
+		return readOnlyRefusal(executorTitle(prov.Kind, prov.Title, prov.Mode))
 	}
 	return ""
+}
+
+// OrgReadOnlyPeriod reports whether executors started in org workspace id
+// now must keep to read-only: another place holds its write permission
+// and its sessions do not write layers of their own. The runtime picker
+// greys out the executors that cannot, ahead of the launch refusing them.
+func (a *App) OrgReadOnlyPeriod(ctx context.Context, id string) bool {
+	w, err := a.Workspaces.Find(id)
+	if err != nil || w.OwnerName() == workspace.Personal {
+		return false
+	}
+	env, why := a.orgHook(ctx, w)
+	return why == "" && envValue(env, "PRECINCT_READ_ONLY") == "1" && a.layerEligible(w) != ""
 }

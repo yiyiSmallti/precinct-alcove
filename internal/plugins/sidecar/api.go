@@ -20,7 +20,14 @@ import (
 const (
 	CodeNotGranted  = -32030 // the capability or namespace was not granted
 	CodeUnavailable = -32031 // the host does not offer this service (yet)
+	CodeRefused     = -32032 // refused for a state only a person can change: retrying the same call does not help
 )
+
+// Refused is a Services function's answer for a refusal no retry can
+// change (CodeRefused), with message as the person should read it.
+func Refused(message string) error {
+	return &jsonrpc.Error{Code: CodeRefused, Message: message}
+}
 
 // Services are the parts of Alcove the sidecar API reaches. A nil field makes
 // the matching methods answer CodeUnavailable.
@@ -145,8 +152,17 @@ type BotInfo struct {
 	// Coding marks the coding bot (编码 and its organisation instance):
 	// its cards are coding tasks (ADR 0011), the worktree on the device
 	// the card's workspace is on.
-	Coding bool     `json:"coding,omitempty"`
-	Assign []string `json:"-"`
+	Coding bool `json:"coding,omitempty"`
+	// Executors is bot.json's hands.executors: the runtimes its owner let it
+	// hand work to (the panel's 可交给). Empty leaves the choice to the
+	// brain among every ready runtime, as before.
+	Executors []string `json:"executors,omitempty"`
+	// OrgIssueRepos are the repository patterns of the organisation's code
+	// Issues this member's own bot may take on this device (bot.json
+	// orgIssues.repos, while the policy's
+	// alcove_bots.member_bots_take_code_issues is on); empty otherwise.
+	OrgIssueRepos []string `json:"orgIssueRepos,omitempty"`
+	Assign        []string `json:"-"`
 	// Permissions carries what the brain needs of them (assign).
 	Permissions struct {
 		Assign []string `json:"assign"`
@@ -169,11 +185,20 @@ type CardInput struct {
 // CardUpdate is a brain's change of a card: the state its Ticket is in, an
 // open question (nil leaves it, "" clears it) and what it delivered.
 type CardUpdate struct {
+	// Lease echoes onCardAssigned for workers supporting fenced updates.
+	Lease string `json:"lease,omitempty"`
+	// TokenDelta is charged once per UsageID. It is for model calls Alcove
+	// does not see; executors' own, here or on the card's device, are counted.
+	TokenDelta  int             `json:"tokenDelta,omitempty"`
+	UsageID     string          `json:"usageId,omitempty"`
 	ID          string          `json:"id"`
 	State       string          `json:"state,omitempty"`
 	Question    *string         `json:"question,omitempty"`
 	Deliverable json.RawMessage `json:"deliverable,omitempty"`
 	Note        string          `json:"note,omitempty"`
+	// Review, with the waiting state, is an organisation's Issue card
+	// waiting on the organisation's review, not on its owner (board.Card).
+	Review *bool `json:"review,omitempty"`
 }
 
 type RuntimeHandle struct {
@@ -326,7 +351,8 @@ type TaskRequest struct {
 	// Device is a paired device of the user's that runs the task instead
 	// of this one (ADR 0019 决定 3); "" is this device. It runs in that
 	// device's workspace of the same git repository.
-	Device string `json:"device,omitempty"`
+	Device     string `json:"device,omitempty"`
+	ReviewCard string `json:"reviewCard,omitempty"` // review routing only, never a workspace grant
 	// CardID and Bot name a board card the task works on, held by that bot
 	// of the bots' brain (ADR 0012 B6): the card's workspace is where it
 	// runs, without asking (the owner bound it), on the device the
@@ -466,7 +492,25 @@ type PanelTask struct {
 	// (ADR 0016); the panel shows them in Detail, other devices read them.
 	Attempts []PanelAttempt `json:"attempts,omitempty"`
 	Gates    []PanelGate    `json:"gates,omitempty"`
+	// Issue is the organisation's Issue the task is, if it is one.
+	Issue *IssueRef `json:"issue,omitempty"`
 }
+
+// IssueRef names the organisation's Issue a message (inbox.post, bots.post)
+// or a panel task is about: several of them come at one step of it, and the
+// person is notified once.
+type IssueRef struct {
+	ID    string `json:"id"`
+	Title string `json:"title,omitempty"`
+	// Step is the step a message tells, when the plugin knows it.
+	Step string `json:"step,omitempty"`
+}
+
+// Steps of an IssueRef.
+const (
+	IssueReceived = "received" // handed to the member: the receipt
+	IssueAccepted = "accepted" // taken on, after the receipt said it came
+)
 
 // PanelAttempt is one run of a panel task.
 type PanelAttempt struct {
@@ -1307,6 +1351,7 @@ func (p *plugin) register(raw json.RawMessage) error {
 // a workspace's (WorkspaceID), or one a plugin starts for one of its own
 // profiles with runtime.ensure (Plugin, and no WorkspaceID).
 type LaunchContext struct {
+	ModelLookup bool   `json:"modelLookup,omitempty"`
 	WorkspaceID string `json:"workspaceId"`
 	Plugin      string `json:"plugin,omitempty"`
 	Profile     string `json:"profile"`

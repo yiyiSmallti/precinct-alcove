@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/redact"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
@@ -76,7 +77,10 @@ type Decision struct {
 // Records writes a session directory's records. Writes are serialized.
 type Records struct {
 	Dir string
-	mu  sync.Mutex
+	// Redact masks project secret values in every record before it is
+	// written.
+	Redact func(string) string
+	mu     sync.Mutex
 }
 
 // Decide appends a decision.
@@ -86,9 +90,18 @@ func (r *Records) Decide(d Decision) error {
 	if d.Time.IsZero() {
 		d.Time = time.Now().UTC()
 	}
+	if r.Redact != nil && len(d.Input) > 0 {
+		// Input is the tool's own arguments, not this record's schema:
+		// every field in it (including key, type, mode, tool, ...) may
+		// hold a project secret and must be masked.
+		d.Input = redact.BytesAll(d.Input, r.Redact)
+	}
 	b, err := json.Marshal(d)
 	if err != nil {
 		return err
+	}
+	if r.Redact != nil {
+		b = redact.Bytes(b, r.Redact)
 	}
 	if err := os.MkdirAll(r.Dir, 0o700); err != nil {
 		return err
@@ -128,7 +141,14 @@ func (r *Records) SaveManifest(m Manifest) error {
 	if m.Executor == "" {
 		m.Executor, m.Mode = "local", "native"
 	}
-	return fsutil.WriteJSON(filepath.Join(r.Dir, ManifestName), m, 0o600)
+	b, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	if r.Redact != nil {
+		b = redact.Bytes(b, r.Redact)
+	}
+	return fsutil.WriteFile(filepath.Join(r.Dir, ManifestName), append(b, '\n'), 0o600)
 }
 
 // SaveConversation writes conversation.json: the entries and seq, the
@@ -136,13 +156,26 @@ func (r *Records) SaveManifest(m Manifest) error {
 func (r *Records) SaveConversation(snap events.Snapshot) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return fsutil.WriteJSON(filepath.Join(r.Dir, ConversationName), snap, 0o600)
+	b, err := json.Marshal(snap)
+	if err != nil {
+		return err
+	}
+	if r.Redact != nil {
+		b = redact.Bytes(b, r.Redact)
+	}
+	return fsutil.WriteFile(filepath.Join(r.Dir, ConversationName), append(b, '\n'), 0o600)
 }
 
 // SaveHistory writes the terminal's scrollback.
 func (r *Records) SaveHistory(vt []byte) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if len(vt) == 0 {
+		return nil
+	}
+	if r.Redact != nil {
+		vt = []byte(r.Redact(string(vt)))
+	}
 	if len(vt) == 0 {
 		return nil
 	}

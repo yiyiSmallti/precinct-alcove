@@ -13,16 +13,16 @@ public struct RelayClosed: Error, LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch code {
-        case "rate_limited", "too_large": return "经 Alcove 中继的连接传得太快，被服务断开了（中继只适合终端这类小流量）"
-        case "quota": return "经 Alcove 中继的连接已经传了 256 MB，到了单次上限，被服务断开了；重新连接即可"
-        case "idle": return "经 Alcove 中继的连接 15 分钟没有动静，被服务断开了"
-        case "expired": return "经 Alcove 中继的连接已经连了 12 小时，到了上限；重新连接即可"
-        case "stale": return "经 Alcove 中继的连接有一边失联了"
-        case "peer_closed": return "电脑断开了经 Alcove 中继的连接"
-        case "timeout": return "电脑没有及时加入 Alcove 中继"
-        case "busy": return "这台电脑同时经 Alcove 中继的连接已经满了（最多 2 个）"
-        case "no_relay": return "电脑上的 Alcove 还不支持中继，请把它更新到最新版"
-        default: return "经 Alcove 中继的连接断了（\(code)）"
+        case "rate_limited", "too_large": return String(localized: "经 Alcove 中继的连接传得太快，被服务断开了（中继只适合终端这类小流量）")
+        case "quota": return String(localized: "经 Alcove 中继的连接已经传了 256 MB，到了单次上限，被服务断开了；重新连接即可")
+        case "idle": return String(localized: "经 Alcove 中继的连接 15 分钟没有动静，被服务断开了")
+        case "expired": return String(localized: "经 Alcove 中继的连接已经连了 12 小时，到了上限；重新连接即可")
+        case "stale": return String(localized: "经 Alcove 中继的连接有一边失联了")
+        case "peer_closed": return String(localized: "电脑断开了经 Alcove 中继的连接")
+        case "timeout": return String(localized: "电脑没有及时加入 Alcove 中继")
+        case "busy": return String(localized: "这台电脑同时经 Alcove 中继的连接已经满了（最多 2 个）")
+        case "no_relay": return String(localized: "电脑上的 Alcove 还不支持中继，请把它更新到最新版")
+        default: return String(localized: "经 Alcove 中继的连接断了（\(code)）")
         }
     }
 }
@@ -35,9 +35,12 @@ extension Signal.Keys {
 }
 
 extension Signal {
-    /// How long a dial lets the punch try alone before it asks for a relay
-    /// too (PROTOCOL.md §7.2).
-    nonisolated(unsafe) public static var relayAfter: TimeInterval = 5
+    /// How long a dial lets the punch try alone, once the desktop answered
+    /// with its addresses, before it asks for a relay too (PROTOCOL.md §7.2).
+    nonisolated(unsafe) public static var relayAfter: TimeInterval = 2.5
+    /// The longest a dial goes without asking for a relay, however slow the
+    /// signaling and STUN before that answer are.
+    nonisolated(unsafe) public static var relayLimit: TimeInterval = 7
     /// Skips the punch, as if it failed (tests of the relay).
     nonisolated(unsafe) public static var punchDisabled = false
 
@@ -329,8 +332,16 @@ enum RelayDialer {
     static func receiveObject(_ ws: URLSessionWebSocketTask, until deadline: Date) async throws -> [String: Any] {
         while true {
             let left = deadline.timeIntervalSinceNow
-            guard left > 0 else { throw AlcoveError.timeout("协调服务") }
-            let msg = try await withTimeout(left) { try await ws.receive() }
+            guard left > 0 else { throw AlcoveError.timeout(String(localized: "协调服务")) }
+            let msg = try await withTimeout(left, onTimeout: {
+                ws.cancel(with: .goingAway, reason: nil)
+            }) {
+                try await withTaskCancellationHandler {
+                    try await ws.receive()
+                } onCancel: {
+                    ws.cancel(with: .goingAway, reason: nil)
+                }
+            }
             if case .string(let s) = msg,
                let o = try? JSONSerialization.jsonObject(with: Data(s.utf8)) as? [String: Any], o["t"] is String {
                 return o
@@ -339,33 +350,38 @@ enum RelayDialer {
     }
 }
 
-/// Through the signaling service: a punch first; from Signal.relayAfter on,
-/// or as soon as the punch fails, a relay session in parallel. The first
+/// Through the signaling service: a punch first; Signal.relayAfter after the
+/// desktop's answer (Signal.relayLimit after the start at the latest), or as
+/// soon as the punch fails, a relay session in parallel. The first
 /// connection wins; one that comes up later is closed.
 enum Outside {
     private enum Outcome: Sendable {
         case ok(TransportKind, NWStream)
         case punchFailed(Error)
         case relayFailed(Error)
+        case answered
         case timer
     }
 
     static func dial(signalURL: String, desktopKey: Data, deviceName: String?) async throws -> (TransportKind, NWStream) {
         let (events, sink) = AsyncStream.makeStream(of: Outcome.self)
-        func deliver(_ o: Outcome) {
+        @Sendable func deliver(_ o: Outcome) {
             if case .terminated = sink.yield(o), case .ok(_, let s) = o { s.close() }
         }
-        var tasks: [Task<Void, Never>] = []
+        @Sendable func timer(_ after: TimeInterval) -> Task<Void, Never> {
+            Task {
+                try? await Task.sleep(nanoseconds: UInt64(after * 1e9))
+                if !Task.isCancelled { deliver(.timer) }
+            }
+        }
+        var tasks = [timer(Signal.relayLimit)]
         tasks.append(Task {
             do {
                 if Signal.punchDisabled { throw PunchFailure(.symmetric) }
-                let (addr, s) = try await Puncher.dial(signalURL: signalURL, desktopKey: desktopKey, deviceName: deviceName)
+                let (addr, s) = try await Puncher.dial(signalURL: signalURL, desktopKey: desktopKey, deviceName: deviceName,
+                                                        onAnswer: { deliver(.answered) })
                 deliver(.ok(.punched(addr), s))
             } catch { deliver(.punchFailed(error)) }
-        })
-        tasks.append(Task {
-            try? await Task.sleep(nanoseconds: UInt64(Signal.relayAfter * 1e9))
-            deliver(.timer)
         })
         defer { for t in tasks { t.cancel() } }
         var relayStarted = false, left = 1
@@ -388,6 +404,8 @@ enum Outside {
                 sink.finish()
                 while let rest = await it.next() { if case .ok(_, let s2) = rest { s2.close() } }
                 return (kind, s)
+            case .answered:
+                tasks.append(timer(Signal.relayAfter))
             case .timer:
                 startRelay()
             case .punchFailed(let e):

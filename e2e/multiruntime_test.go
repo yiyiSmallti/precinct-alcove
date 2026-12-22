@@ -247,13 +247,16 @@ func makeTarGzExe(t *testing.T, memberName string, content []byte) ([]byte, stri
 	return raw, hex.EncodeToString(sum[:])
 }
 
-func findLocalBin(candidates ...string) string {
-	for _, p := range candidates {
-		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
-			return p
-		}
+// findLocalBin is the program env names, else name on PATH, else "".
+func findLocalBin(env, name string) string {
+	if p := os.Getenv(env); p != "" {
+		name = p
 	}
-	return ""
+	p, err := exec.LookPath(name)
+	if err != nil {
+		return ""
+	}
+	return p
 }
 
 func TestMultiRuntime(t *testing.T) {
@@ -263,16 +266,10 @@ func TestMultiRuntime(t *testing.T) {
 	ctx := context.Background()
 	work := shortTemp(t)
 
-	localPi := findLocalBin(
-		os.Getenv("ALCOVE_E2E_PI"),
-		"/Users/a1/node-v24.17.0-darwin-arm64/bin/pi",
-	)
-	localCodex := findLocalBin(
-		os.Getenv("ALCOVE_E2E_CODEX"),
-		"/Users/a1/node-v24.17.0-darwin-arm64/bin/codex",
-	)
+	localPi := findLocalBin("ALCOVE_E2E_PI", "pi")
+	localCodex := findLocalBin("ALCOVE_E2E_CODEX", "codex")
 	if localPi == "" || localCodex == "" {
-		t.Skipf("local pi (%q) or codex (%q) binary not found", localPi, localCodex)
+		t.Skipf("install pi and codex, or set ALCOVE_E2E_PI and ALCOVE_E2E_CODEX (found pi %q, codex %q)", localPi, localCodex)
 	}
 
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
@@ -522,6 +519,9 @@ func TestMultiRuntime(t *testing.T) {
 	defer a.Close()
 	sh.App = a
 	a.OnEvent, a.OnRuntimeExit = sh.OnEvent, sh.OnExit
+	// This scenario drives both managed installs by hand. Do not race
+	// those requests with the desktop's automatic install on registration.
+	a.Sidecars.Services.UI = rec
 	a.Sidecars.Services.Log = rec.log
 	a.Sidecars.Backoff = 100 * time.Millisecond
 	a.Sidecars.Env = []string{
@@ -709,7 +709,10 @@ func TestMultiRuntime(t *testing.T) {
 		al["sidecar"] = map[string]string{}
 		al["profiles"] = []string{"daily"}
 		al["skillDirs"] = []string{"z-skills", "a-skills"}
-	}, map[string]string{"z-skills/.keep": "", "a-skills/.keep": ""})
+	}, map[string]string{
+		"z-skills/last/SKILL.md":  "---\nname: last\ndescription: last skill\n---\nLast.\n",
+		"a-skills/first/SKILL.md": "---\nname: first\ndescription: first skill\n---\nFirst.\n",
+	})
 	orderRec, err := signAndInstall(orderTgz)
 	if err != nil {
 		t.Fatal(err)
@@ -729,6 +732,10 @@ func TestMultiRuntime(t *testing.T) {
 		return
 	}
 
+	// A pre-existing local CLI may already be registered by default.
+	if err := a.Sidecars.UIAction(ctx, "@precinct/pi", "runtime", "submit", []byte(`{"values":{"source":"managed"}}`)); err != nil {
+		t.Fatal(err)
+	}
 	// Test @precinct/pi managed download: first tampered SHA-256 must fail and NOT register "pi".
 	if err := a.Sidecars.UIAction(ctx, "@precinct/pi", "runtime", "install", nil); err != nil {
 		t.Fatal(err)

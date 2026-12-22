@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 )
 
 // Plugin conversation views (inbox capability) are kept across restarts:
@@ -62,14 +64,7 @@ func (a *App) SaveInbox(plugin string, gen, seq int, data []byte) {
 	if last := f.saved[plugin]; gen <= f.dropped[plugin] || gen < last[0] || (gen == last[0] && seq <= last[1]) {
 		return
 	}
-	path := a.inboxPath(plugin)
-	os.MkdirAll(filepath.Dir(path), 0o700)
-	tmp := path + ".tmp"
-	err := os.WriteFile(tmp, data, 0o600)
-	if err == nil {
-		err = os.Rename(tmp, path)
-	}
-	if err != nil {
+	if err := fsutil.WriteFile(a.inboxPath(plugin), data, 0o600); err != nil {
 		a.pluginLog("host", "warn", "saving the conversation view of "+plugin+": "+err.Error())
 		return
 	}

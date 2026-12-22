@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -16,7 +17,10 @@ import (
 	vterm "github.com/egoist/mygo/plugins/terminal"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/artifacts"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/termimage"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/termmarks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/progstatus"
@@ -46,6 +50,9 @@ type HostTerminals struct {
 	closing  bool
 	launches sync.WaitGroup
 	hangUp   sync.Once
+	// archiveTails keeps each host terminal task's artifact archives in
+	// order while allowing different tasks to archive in parallel.
+	archiveTails map[string]chan struct{}
 }
 
 // hostWatch is one device's watch of a session's screen; gen tells a
@@ -58,6 +65,7 @@ type hostWatch struct {
 type hostTerm struct {
 	ws, id, program string
 	term            *vterm.Terminal
+	marks           *termmarks.Book // the commands its shell ran
 	hooks           *termsess.Server
 	// gone is closed once the program's process exited (its terminal
 	// ending does not say so).
@@ -91,6 +99,8 @@ type hostTerm struct {
 	since   time.Time  // when it started, to find codex's transcript
 	ready   bool       // the program took its first hook (it reads input now)
 	input   sync.Mutex // one paste-and-Enter at a time
+	// draft is what was typed into it (Input) and not sent.
+	draft termsess.Draft
 	// ended is done once the program's end is recorded, the transcript
 	// read for the last time and every admitted hook answered: nothing of
 	// the session writes after it. Hook admission and the end are ordered
@@ -113,6 +123,22 @@ type hostTerm struct {
 	ledgerFrom  int
 	ledgerUntil int64
 	ledgerReady bool
+	ports       *hostTermPorts // what it tells the port panel
+}
+
+// draftMarked lets the session's draft see the program's output. Its input
+// reaches the draft from Input, so it is not counted here again.
+type draftMarked struct {
+	*MarkedConn
+	d *termsess.Draft
+}
+
+func (m draftMarked) Read(p []byte) (int, error) {
+	n, err := m.MarkedConn.Read(p)
+	if n > 0 {
+		m.d.Output(p[:n])
+	}
+	return n, err
 }
 
 // hostLedger is a session's queue of ledger writes. Its drain is counted in
@@ -141,7 +167,7 @@ func NewHostTerminals(a *App) *HostTerminals {
 // Start opens a terminal session running program (claude, codex, shell) in
 // workspace wsID and returns its id.
 func (h *HostTerminals) Start(ctx context.Context, wsID, program string) (string, error) {
-	return h.launch(ctx, wsID, program, nil)
+	return h.launch(ctx, wsID, program, nil, termsess.Options{}, "")
 }
 
 // Resume opens again a session whose program ended, or that a stop of the
@@ -189,7 +215,10 @@ func (h *HostTerminals) Resume(ctx context.Context, wsID, sessionID string) erro
 	if !ok || meta.Terminal == nil {
 		return errors.New("找不到终端会话")
 	}
-	_, err := h.launch(ctx, wsID, meta.Terminal.Program, &meta)
+	if meta.Terminal.View == "acp" {
+		return errors.New("请在本机窗口恢复原生对话")
+	}
+	_, err := h.launch(ctx, wsID, meta.Terminal.Program, &meta, termsess.Options{}, "")
 	return err
 }
 
@@ -225,7 +254,7 @@ func (h *HostTerminals) Recover() {
 var errHostClosing = errors.New("宿主正在关闭")
 
 // launch starts program for a new task (meta nil) or for meta again.
-func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *tasks.Task) (string, error) {
+func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *tasks.Task, options termsess.Options, worktreeTaskID string) (string, error) {
 	h.mu.Lock()
 	if h.closing {
 		h.mu.Unlock()
@@ -237,15 +266,33 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 	if why := h.a.TerminalCheck(ctx, wsID, program); why != "" {
 		return "", errors.New(why)
 	}
+	projectEnv, err := h.a.TerminalProjectEnv(ctx, wsID)
+	if err != nil {
+		return "", err
+	}
 	w, err := h.a.Workspaces.Find(wsID)
 	if err != nil {
 		return "", err
 	}
-	if program != termsess.Shell && termsess.Find(ctx, program) == "" {
-		return "", errors.New("登录 shell 里找不到 " + program)
+	inv, err := h.a.AgentSettings().Resolve(ctx, program, false)
+	if err != nil {
+		return "", fmt.Errorf("无法启动 %s：%w", program, err)
 	}
 	now := time.Now().UTC()
-	resume := meta != nil
+	resume := false
+	if meta != nil {
+		_, resume = h.a.Tasks.Get(wsID, meta.ID) // StartTerminal names a new one itself
+	}
+	if resume && meta.PendingWorktree != nil {
+		return "", errPendingCopy
+	}
+	if resume && meta.Worktree != nil {
+		wt, err := h.a.taskWorktree(wsID, meta)
+		if err != nil {
+			return "", err
+		}
+		w.Dir = wt.Dir()
+	}
 	if meta == nil {
 		id := "term-" + shortRandHex(8)
 		meta = &tasks.Task{ID: id, Title: termsess.Title(program), Runtime: tasks.RuntimeTerminal,
@@ -254,18 +301,28 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 			meta.Terminal.AgentSession = newUUID()
 		}
 	}
+	cwd, err := h.terminalWorkDir(wsID, w.Dir, worktreeTaskID, meta)
+	if err != nil {
+		return "", err
+	}
+	if wt, err := h.a.taskWorktree(wsID, meta); err != nil {
+		return "", err
+	} else if wt != nil {
+		cwd = wt.Dir()
+	}
+	w.Dir = cwd
 	id := meta.ID
 	dir := h.a.TerminalDir(id)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
 	t := &hostTerm{ws: wsID, id: id, program: program, status: "idle", conv: termsess.NewConversation(program),
-		rec: &termsess.Records{Dir: dir}, stop: make(chan struct{}), dir: w.Dir, since: time.Now(), ready: program == termsess.Shell,
+		rec: &termsess.Records{Dir: dir, Redact: h.a.RedactProjectSecrets}, stop: make(chan struct{}), dir: cwd, since: time.Now(), ready: program == termsess.Shell,
 		repoSession: meta.Terminal.RepoSession, transcript: meta.Terminal.Transcript, agent: meta.Terminal.AgentSession,
 		ledgerStatus: sessexport.StatusIdle, ledgerReady: true}
 	// The folder's HEAD now: a session the ledger cannot read leaves its
 	// diff since then, commits it made included.
-	if head, err := worktree.Head(&worktree.Info{Path: w.Dir}); err == nil {
+	if head, err := worktree.Head(&worktree.Info{Path: cwd}); err == nil {
 		t.base = head
 	}
 	// Run again: the ledger's record of the last run is closed (ended when
@@ -300,7 +357,9 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 	server, err := termsess.Listen(dir, func(hk *termsess.Hook) {
 		<-launched
 		if started {
-			h.hook(t, hk)
+			if !h.a.AgentToolHook(wsID, id, program, hk) {
+				h.hook(t, hk)
+			}
 		} else {
 			hk.Abstain()
 		}
@@ -310,15 +369,26 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 	}
 	node, hookFile, _ := h.a.TerminalHook()
 	t.codexHooks = program == termsess.Codex && hookFile != ""
-	l := termsess.Launch{Program: program, Dir: w.Dir, ID: id, Socket: server.Addr, Node: node, HookFile: hookFile,
+	l := termsess.Launch{Executable: inv.Command, ExtraArgs: inv.Args, ExtraEnv: inv.Env, Options: options, Program: program, Dir: cwd, ID: id, Socket: server.Addr, Node: node, HookFile: hookFile,
 		SettingsFile: filepath.Join(dir, termsess.SettingsName), LogFile: filepath.Join(dir, termsess.AgyLogName),
-		AgentSession: meta.Terminal.AgentSession,
-		Resume:       resume && meta.Terminal.AgentSession != "" && program != termsess.Shell}
+		AgentSession: meta.Terminal.AgentSession, CLI: h.a.CLIEnv(),
+		Resume: resume && meta.Terminal.AgentSession != "" && program != termsess.Shell}
+	if len(projectEnv) > 0 {
+		l.ExtraEnv = append(append([]string(nil), l.ExtraEnv...), projectEnv...)
+	}
+	if err := h.a.BrowserCLI(wsID, &l); err != nil {
+		server.Close()
+		return "", err
+	}
 	if program == termsess.Agy {
 		_ = os.Remove(l.LogFile)
 	}
 	if a, ok := agents.Get(program); ok && !termsess.Rich(program) {
-		l.Argv = a.Argv("")
+		l.Argv, l.ArgvHead = a.Argv(""), a.ArgvHead("")
+	}
+	if err := h.a.HookLaunch(ctx, w, &l); err != nil {
+		server.Close()
+		return "", err
 	}
 	if program == termsess.Claude && hookFile != "" {
 		if err := os.WriteFile(l.SettingsFile, l.ClaudeSettings(), 0o600); err != nil {
@@ -329,15 +399,25 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 	// The program's status reports (OSC 7501) are read on the way from its
 	// pseudo-terminal where Alcove has its own (macOS, Linux); on Windows
 	// MyGo's pseudo-console runs it, without them.
-	opts := vterm.Options{Command: l.Command(), Dir: w.Dir, Env: l.Env()}
+	prefs, _ := h.a.TerminalPreferences()
+	command := TerminalCommand(l, prefs)
+	env := TerminalEnv(l, prefs)
+	opts := vterm.Options{Command: command, Dir: cwd, Env: env}
+	t.marks = &termmarks.Book{}
 	var conn *progstatus.Conn
+	var marked *MarkedConn
 	if progstatus.Supported {
-		if conn, err = progstatus.NewConn(l.Command(), w.Dir, l.Env(), func(r progstatus.Report) { h.report(t, r) }); err != nil {
+		if conn, err = progstatus.NewConn(command, cwd, env, func(r progstatus.Report) { h.report(t, r) }); err != nil {
 			server.Close()
 			return "", err
 		}
-		opts = vterm.Options{Conn: conn}
+		marked = &MarkedConn{Conn: conn, Book: t.marks}
+		opts = vterm.Options{Conn: draftMarked{MarkedConn: marked, d: &t.draft}}
 	}
+	opts.Scrollback = prefs.Scrollback()
+	opts.ImageLimit = termimage.StorageLimit
+	opts.OnNotify = func(title, body string) { t.marks.Notify(title, body) }
+	t.ports = newHostTermPorts(conn)
 	opts.OnExit = func(code int) {
 		<-launched
 		if !started {
@@ -357,10 +437,18 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 		return "", err
 	}
 	t.term, t.hooks = term, server
+	if conn == nil {
+		t.draft.SetAltQuery(func() bool { return termsess.AltScreen(term.Snapshot()) })
+	}
+	if marked != nil {
+		marked.Attach(term)
+	}
+	t.ports.watch(term)
 	if conn != nil {
 		t.gone, t.code = conn.Exited, conn.ExitCode
 	}
 	meta.Terminal.Exited, meta.Terminal.ExitCode, meta.Terminal.EndedAt = false, 0, time.Time{}
+	meta.Terminal.Shell = TerminalShellKind(program, prefs)
 	meta.UpdatedAt = now
 	if err := h.a.Tasks.Put(wsID, *meta); err != nil {
 		term.Close()
@@ -376,7 +464,7 @@ func (h *HostTerminals) launch(ctx context.Context, wsID, program string, meta *
 		last := m
 		last.SessionID = lastRun
 		h.ledgerWrite(t, func() {
-			h.a.ExportTerminalEnd(wsID, id, w.Dir, nil, "", false, true, lastStatus, last)
+			h.a.ExportTerminalEnd(wsID, id, cwd, nil, "", false, true, lastStatus, last)
 		})
 	}
 	h.ledgerWrite(t, func() { h.a.ExportTerminalStart(wsID, id, m) })
@@ -430,6 +518,13 @@ func (h *HostTerminals) hook(t *hostTerm, hk *termsess.Hook) {
 		hk.Abstain()
 		return
 	}
+	if r, ok := termsess.HookReport(t.program, hk); ok {
+		hk.Abstain()
+		if r != nil {
+			h.report(t, *r)
+		}
+		return
+	}
 	// Admitted while the session runs, and then counted in ended: the end
 	// (and the host's stop) waits for its answer and what it writes.
 	h.mu.Lock()
@@ -457,6 +552,7 @@ func (h *HostTerminals) hook(t *hostTerm, hk *termsess.Hook) {
 		h.mu.Unlock()
 		hk.Abstain()
 		h.push(t)
+		h.a.alertAbout(mesh.AlertQuestion, t.id, "终端里的任务在等你确认计划")
 		return
 	}
 	if hk.Event == "PermissionRequest" {
@@ -467,6 +563,8 @@ func (h *HostTerminals) hook(t *hostTerm, hk *termsess.Hook) {
 		return
 	}
 	t.ready = true
+	alertKind, alertMessage := "", ""
+	approvalReminder := false
 	switch hk.Event {
 	case "UserPromptSubmit":
 		t.status, t.why = "running", ""
@@ -477,17 +575,32 @@ func (h *HostTerminals) hook(t *hostTerm, hk *termsess.Hook) {
 			t.status, t.why = "running", ""
 		}
 	case "Stop":
+		if t.status != "idle" {
+			alertKind, alertMessage = mesh.AlertDone, "终端里的这一轮处理已结束"
+		}
 		t.status, t.why = "idle", ""
 		// The turn's last lines may have been read while it still ran.
 		h.exportTurnLocked(t)
+		h.queueArchiveLocked(t)
 	case "Notification":
 		if hk.Field("notification_type") != "idle_prompt" {
+			wasWaiting := t.status == "waiting" && t.why == hk.Field("message")
 			t.status, t.why = "waiting", hk.Field("message")
+			if !wasWaiting {
+				alertKind, alertMessage = mesh.AlertQuestion, "终端里的程序在等你处理"
+				approvalReminder = true
+			}
 		}
 	}
 	h.mu.Unlock()
+	if approvalReminder && h.a.remote.hasPendingApproval(t.id) {
+		alertMessage = ""
+	}
 	hk.Abstain()
 	h.push(t)
+	if alertMessage != "" {
+		h.a.alertAbout(alertKind, t.id, alertMessage)
+	}
 }
 
 func (h *HostTerminals) permission(t *hostTerm, hk *termsess.Hook) {
@@ -681,21 +794,31 @@ func (h *HostTerminals) report(t *hostTerm, r progstatus.Report) {
 		h.mu.Unlock()
 		return // its hooks say it, and more; or it ended
 	}
+	alertKind, alertMessage := "", ""
 	switch r.State {
 	case progstatus.Working:
 		t.status, t.why = "running", ""
 		h.runningLocked(t)
 	case progstatus.Blocked:
+		wasWaiting := t.status == "waiting" && t.why == r.Message
 		t.status, t.why = "waiting", r.Message
+		if !wasWaiting {
+			alertKind, alertMessage = mesh.AlertQuestion, "终端里的程序在等你处理"
+		}
 	default:
 		turnEnded := t.status != "idle"
 		t.status, t.why = "idle", ""
 		if turnEnded {
 			h.exportTurnLocked(t)
+			h.queueArchiveLocked(t)
+			alertKind, alertMessage = mesh.AlertDone, "终端里的这一轮处理已结束"
 		}
 	}
 	h.mu.Unlock()
 	h.push(t)
+	if alertMessage != "" {
+		h.a.alertAbout(alertKind, t.id, alertMessage)
+	}
 }
 
 func (h *HostTerminals) exited(t *hostTerm, code int) {
@@ -894,6 +1017,7 @@ func (h *HostTerminals) follow(t *hostTerm) {
 			diff := t.program == termsess.Shell || t.conv.Unreadable() || len(all) == 0
 			status := sessexport.EndStatus(t.program == termsess.Shell || t.byAlcove, t.exitCode)
 			h.ledgerWrite(t, func() { h.a.ExportTerminalEnd(t.ws, t.id, t.dir, nil, t.base, diff, true, status, m) })
+			h.queueArchiveLocked(t)
 			// The end is the last write: the queue takes nothing more, and
 			// ended waits for its drain.
 			t.ledger.mu.Lock()
@@ -986,6 +1110,63 @@ func (h *HostTerminals) runningLocked(t *hostTerm) {
 	h.ledgerWrite(t, func() { h.a.ExportTerminalStatus(ws, id, sessexport.StatusRunning) })
 }
 
+// queueArchiveLocked archives the code blocks of a finished turn from a
+// resident-host terminal, using the same collection rules as a window's
+// session. It skips old entries when the workspace's full secret set was
+// not resolved, and orders archives of the same task. The caller holds h.mu.
+func (h *HostTerminals) queueArchiveLocked(t *hostTerm) {
+	if h.a == nil || h.a.Artifacts == nil || t == nil || t.program == termsess.Shell || t.conv == nil {
+		return
+	}
+	if len(t.conv.Entries) == 0 {
+		return
+	}
+	fallback := t.id
+	if meta, ok := h.a.Tasks.Get(t.ws, t.id); ok && strings.TrimSpace(meta.Title) != "" {
+		fallback = meta.Title
+	}
+	blocks := artifacts.CollectBlocks(t.conv.Entries, t.id, fallback)
+	if len(blocks) == 0 {
+		return
+	}
+	key := t.ws + "\x00" + t.id
+	if h.archiveTails == nil {
+		h.archiveTails = map[string]chan struct{}{}
+	}
+	prev := h.archiveTails[key]
+	next := make(chan struct{})
+	h.archiveTails[key] = next
+	ws, id := t.ws, t.id
+	go func() {
+		if prev != nil {
+			<-prev
+		}
+		defer func() {
+			close(next)
+			h.mu.Lock()
+			if h.archiveTails[key] == next {
+				delete(h.archiveTails, key)
+			}
+			h.mu.Unlock()
+		}()
+		// Asked here, without h.mu: it reads the keychain.
+		if !h.a.ProjectSecretsReadyForArchive(ws) {
+			return
+		}
+		for _, b := range blocks {
+			_, _, _ = h.a.ArchiveArtifact(artifacts.AddInput{
+				WorkspaceID: ws,
+				TaskID:      id,
+				SourceKey:   b.SourceKey,
+				Title:       b.Title,
+				Kind:        b.Kind,
+				Language:    b.Language,
+				Content:     []byte(b.Content),
+			})
+		}
+	}()
+}
+
 // exportTurnLocked hands the ledger t's finished entries between turns,
 // and that it is idle (also when the turn added none). The caller holds
 // h.mu.
@@ -1072,6 +1253,7 @@ func ledgerEntries(es []*events.Entry, live bool) []events.Entry {
 			break
 		}
 		c := *e
+		c.AgentEntries, c.AgentSeq = nil, 0 // the export ledger contains the summary only
 		c.Key, c.Streaming = "", false
 		out = append(out, c)
 	}
@@ -1083,16 +1265,14 @@ func ledgerEntries(es []*events.Entry, live bool) []events.Entry {
 func conversationSnapshot(t *hostTerm) events.Snapshot {
 	snap := events.Snapshot{Title: t.conv.Title, Seq: len(t.conv.Entries)}
 	for _, e := range t.conv.Entries {
-		c := *e
-		c.Key = ""
-		snap.Entries = append(snap.Entries, c)
+		snap.Entries = append(snap.Entries, e.SnapshotEntry())
 	}
 	return snap
 }
 
 func (h *HostTerminals) info(t *hostTerm) mesh.TerminalSessionInfo {
 	return mesh.TerminalSessionInfo{WorkspaceID: t.ws, SessionID: t.id, Program: t.program, Status: t.status,
-		Alive: !t.exited, Ready: !t.exited && t.ready, NeedsTerminal: t.status == "waiting", Why: t.why}
+		Alive: !t.exited, Ready: !t.exited && t.ready, NeedsTerminal: t.status == "waiting", Draft: !t.exited && t.draft.Held(), Why: t.why}
 }
 
 func (h *HostTerminals) push(t *hostTerm) {
@@ -1141,7 +1321,7 @@ func (h *HostTerminals) running(sessionID string) *hostTerm {
 
 // RemoteTerminalSend implements TerminalHost: text as a bracketed paste,
 // then Enter, as a window sends it.
-func (h *HostTerminals) RemoteTerminalSend(_ context.Context, _, sessionID, text string) error {
+func (h *HostTerminals) RemoteTerminalSend(ctx context.Context, _, sessionID, text string) error {
 	t := h.running(sessionID)
 	if t == nil {
 		return errors.New("终端会话不在运行")
@@ -1164,9 +1344,13 @@ func (h *HostTerminals) RemoteTerminalSend(_ context.Context, _, sessionID, text
 	}
 	t.input.Lock()
 	defer t.input.Unlock()
+	if IsUnattended(ctx) && t.draft.Held() {
+		return ErrTerminalDraft
+	}
 	t.term.Paste(text)
 	time.Sleep(40 * time.Millisecond)
 	t.term.Send([]byte("\r"))
+	t.draft.Write([]byte("\r"))
 	return nil
 }
 
@@ -1179,6 +1363,7 @@ func (h *HostTerminals) Input(sessionID string, data []byte) error {
 	t.input.Lock()
 	defer t.input.Unlock()
 	t.term.Send(data)
+	t.draft.Write(data)
 	return nil
 }
 
@@ -1188,6 +1373,22 @@ var _ TerminalController = (*HostTerminals)(nil)
 func (h *HostTerminals) RemoteTerminalInput(_, sessionID string, data []byte) error {
 	return h.Input(sessionID, data)
 }
+
+// Clear clears the session's screen and scrollback, as the window's 清空 does
+// for a terminal of its own: the window only shows a mirror of this one.
+func (h *HostTerminals) Clear(sessionID string) error {
+	t := h.running(sessionID)
+	if t == nil {
+		return errors.New("终端会话已退出")
+	}
+	if t.term.ClearScreen() {
+		t.marks.Clear()
+	}
+	return nil
+}
+
+// RemoteTerminalClear clears the session for a window that shows it.
+func (h *HostTerminals) RemoteTerminalClear(_, sessionID string) error { return h.Clear(sessionID) }
 
 // RemoteTerminalResume implements TerminalController.
 func (h *HostTerminals) RemoteTerminalResume(ctx context.Context, wsID, sessionID string) error {
@@ -1253,6 +1454,8 @@ func (h *HostTerminals) RemoteTerminalWatch(_ context.Context, peerID, wsID, ses
 		resp.Cols, resp.Rows = cols, rows
 	}
 	resp.Data, _ = m.Frame()
+	marks, marksVersion := t.marks.Set()
+	resp.Commands = &marks
 	resp.Alive = true
 	stop := mine.stop
 	h.mu.Lock()
@@ -1281,8 +1484,12 @@ func (h *HostTerminals) RemoteTerminalWatch(_ context.Context, peerID, wsID, ses
 				cols, rows = 80, 24
 			}
 			seq++
-			return h.a.NotifyTerminalFrame(peerID, mesh.TerminalFramePush{WorkspaceID: wsID, SessionID: sessionID,
-				Cols: cols, Rows: rows, Data: data, Seq: seq, Exited: exited, Watch: resp.Watch})
+			push := mesh.TerminalFramePush{WorkspaceID: wsID, SessionID: sessionID,
+				Cols: cols, Rows: rows, Data: data, Seq: seq, Exited: exited, Watch: resp.Watch}
+			if set, v := t.marks.Set(); v != marksVersion {
+				push.Commands, marksVersion = &set, v
+			}
+			return h.a.NotifyTerminalFrame(peerID, push)
 		}
 		for {
 			select {
@@ -1293,7 +1500,8 @@ func (h *HostTerminals) RemoteTerminalWatch(_ context.Context, peerID, wsID, ses
 				send(final, true)
 				return
 			case <-tick.C:
-				if frame, _ := m.Frame(); len(frame) > 0 && !send(frame, false) {
+				frame, _ := m.Frame()
+				if (len(frame) > 0 || t.marks.Version() != marksVersion) && !send(frame, false) {
 					return
 				}
 			}
@@ -1432,4 +1640,37 @@ func e2eDelay(name string) time.Duration {
 		return d
 	}
 	return 0
+}
+
+var _ TerminalDriver = (*HostTerminals)(nil)
+
+// StartTerminal implements TerminalDriver.
+func (h *HostTerminals) StartTerminal(ctx context.Context, start TerminalStart) error {
+	meta := NewTerminalTask(start)
+	_, err := h.launch(ctx, start.Workspace, start.Program, &meta, start.Options, "")
+	return err
+}
+
+// TerminalText implements TerminalDriver.
+func (h *HostTerminals) TerminalText(_, sessionID string) (string, bool) {
+	t := h.running(sessionID)
+	if t == nil {
+		return "", false
+	}
+	return t.term.Text(), true
+}
+
+// CloseTerminal implements TerminalDriver: hangs the program up, keeping
+// its screen.
+func (h *HostTerminals) CloseTerminal(_ context.Context, _, sessionID string) error {
+	t := h.running(sessionID)
+	if t == nil {
+		return nil
+	}
+	saveScreen(t)
+	h.mu.Lock()
+	t.byAlcove = true
+	h.mu.Unlock()
+	t.term.Close()
+	return nil
 }

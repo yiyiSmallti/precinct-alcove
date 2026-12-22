@@ -404,3 +404,35 @@ func (s *PeerStore) SetAccountGranted(deviceID string, on bool) error {
 	}
 	return errors.New("peer not found")
 }
+
+// saveAccountPeer never lifts a revocation or replaces an existing key or role.
+func (s *PeerStore) saveAccountPeer(p TrustedPeer) (TrustedPeer, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	revoked, err := s.loadRevokedLocked()
+	if err != nil || revoked[p.DeviceID] {
+		return TrustedPeer{}, errNoLongerTrusted
+	}
+	peers, err := s.listLocked()
+	if err != nil {
+		return TrustedPeer{}, err
+	}
+	for i, old := range peers {
+		if old.DeviceID != p.DeviceID {
+			continue
+		}
+		if old.PublicKey != p.PublicKey || old.ControllerOnly != p.ControllerOnly {
+			return TrustedPeer{}, errNoLongerTrusted
+		}
+		if p.Signal != "" {
+			old.Signal = p.Signal
+		}
+		if len(p.DirectAddrs) > 0 {
+			old.DirectAddrs = p.DirectAddrs
+		}
+		old.LastSeen = p.LastSeen
+		peers[i] = old
+		return old, fsutil.WriteJSON(s.Path, peers, 0o600)
+	}
+	return p, fsutil.WriteJSON(s.Path, append(peers, p), 0o600)
+}

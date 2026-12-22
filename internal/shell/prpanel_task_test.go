@@ -34,6 +34,8 @@ type standInForge struct {
 	for_   string
 	asked  []string
 	opened bool
+	check  string // the head's CI, pending until set
+	review string // the forge's review verdict
 }
 
 func (f *standInForge) lookup(ctx context.Context, dir, known string, o forge.Options) (*forge.PR, error) {
@@ -43,15 +45,25 @@ func (f *standInForge) lookup(ctx context.Context, dir, known string, o forge.Op
 	if known == "" && (!f.opened || dir != f.for_) {
 		return nil, nil
 	}
+	check := f.check
+	if check == "" {
+		check = "pending"
+	}
 	return &forge.PR{Forge: "gitea", URL: "https://gitea.test/acme/app/pulls/7", Number: 7,
-		Title: "给问候加上名字", State: "open", Branch: "feat/greet", Base: "main",
-		Checks: []forge.Check{{Name: "ci / test", State: "pending"}}}, nil
+		Title: "给问候加上名字", State: "open", Branch: "feat/greet", Base: "main", Review: f.review,
+		Checks: []forge.Check{{Name: "ci / test", State: check}}}, nil
 }
 
 func (f *standInForge) dirs() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.asked...)
+}
+
+func (f *standInForge) set(check, review string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.check, f.review = check, review
 }
 
 func (f *standInForge) setOpened() {
@@ -103,6 +115,10 @@ func TestTaskShowsThePullRequestItOpened(t *testing.T) {
 	r.user(s, "把问候加上名字，推上去开个 PR")
 	openPage(s, v, "chat-pr")
 	tt.Frame()
+	if err := tt.Click("显示任务概览"); err != nil {
+		t.Fatalf("cannot open task overview: %v; texts: %v", err, tt.Texts())
+	}
+	tt.Frame()
 	if tt.HasText("拉取请求") {
 		t.Fatalf("a panel without a pull request; texts: %v", tt.Texts())
 	}
@@ -116,14 +132,10 @@ func TestTaskShowsThePullRequestItOpened(t *testing.T) {
 		return tk != nil && tk.pr.pr != nil && !tk.pr.busy
 	})
 	tt.Frame()
-	// The 摘要 panel of the column names the request by its title, how its
+	// The overview names the request by its title, how its
 	// checks stand, where it goes, and the way out; the number is the
 	// forge's, not the page's.
-	if err := tt.Click("拉取请求"); err != nil {
-		t.Fatalf("the title bar has no pull-request chip: %v; texts: %v", err, tt.Texts())
-	}
-	tt.Frame()
-	for _, want := range []string{"拉取请求", "给问候加上名字", "1 项检查中", "feat/greet → main", "在 Gitea 打开"} {
+	for _, want := range []string{"拉取请求", "给问候加上名字", "1 项检查中", "feat/greet → main", "在浏览器里打开"} {
 		if !tt.HasText(want) {
 			t.Errorf("%q is not on the page; panel error %q; texts: %v", want, v.tasks["chat-pr"].pr.err, tt.Texts())
 		}
@@ -141,6 +153,21 @@ func TestTaskShowsThePullRequestItOpened(t *testing.T) {
 	}
 	if got := f.dirs(); len(got) == 0 || got[len(got)-1] != f.for_ {
 		t.Fatalf("the panel read %v, want the task's folder %q", got, f.for_)
+	}
+
+	// CI passes but a reviewer asks for changes: the one word says what is
+	// left to do, not that the checks passed.
+	f.set("success", "changes_requested")
+	if err := tt.Click("刷新拉取请求"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, tt, s, func() bool {
+		tk := v.tasks["chat-pr"]
+		return !tk.pr.busy && tk.pr.pr != nil && tk.pr.pr.Review == "changes_requested"
+	})
+	tt.Frame()
+	if !tt.HasText("要求修改") || tt.HasText("检查通过") {
+		t.Fatalf("a review asking for changes reads as passed checks; texts: %v", tt.Texts())
 	}
 }
 
@@ -200,7 +227,7 @@ func TestTaskShowsNoPullRequestItDidNotMake(t *testing.T) {
 	t.Cleanup(func() { app.LookupPR = old })
 
 	s, tt := newShell(t)
-	tt.SetSize(1280, 860)
+	tt.SetSize(1560, 860)
 	v := taskPage(t, s, dir)
 	r := &ev{sid: "chat-mine"}
 	r.status(s, "running")
@@ -227,10 +254,6 @@ func TestTaskShowsNoPullRequestItDidNotMake(t *testing.T) {
 		tk := v.tasks["chat-mine"]
 		return tk != nil && tk.pr.pr != nil && !tk.pr.busy
 	})
-	tt.Frame()
-	if err := tt.Click("拉取请求"); err != nil {
-		t.Fatalf("the title bar has no pull-request chip: %v; texts: %v", err, tt.Texts())
-	}
 	tt.Frame()
 	if !tt.HasText("拉取请求") || !tt.HasText("给问候加上名字") {
 		t.Fatalf("the panel did not show the pull request it pushed; texts: %v", tt.Texts())

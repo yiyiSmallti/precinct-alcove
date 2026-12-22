@@ -6,8 +6,11 @@
 # - The version in mygo.json has no tag yet (a PR set it by hand): release
 #   that version.
 # - It has a tag and main changed files that go into the app since then
-#   (not e2e/, docs/, invariants/, mobile/, site/, changes/, .github/,
-#   *_test.go, the Markdown at the top): release the next patch version.
+#   (not e2e/, docs/, invariants/, site/, changes/, .github/, the iPhone
+#   app, which TestFlight ships on its own, the Android app's tests,
+#   *_test.go, the Markdown at the top or in mobile/): release the next
+#   patch version. The Android app ships with each version, so a change
+#   to it is one.
 # - Otherwise there is nothing to release.
 #
 # The notes of the release, the version's section of CHANGELOG.md, are the
@@ -52,7 +55,7 @@ output() {
 
 # The paths of a diff that go into the app.
 releasable() {
-  grep -vE '^(e2e|docs|invariants|mobile|site|changes|\.github)/|^[^/]+\.md$|^(LICENSE|\.gitignore)$|_test\.go$' || true
+  grep -vE '^(e2e|docs|invariants|site|changes|\.github|mobile/(ios|AlcoveKit|android/test))/|^[^/]+\.md$|^mobile/(.*/)?[^/]+\.md$|^(LICENSE|\.gitignore)$|_test\.go$' || true
 }
 
 # The changes/*.md of $1, oldest first by the commit that added them.
@@ -74,9 +77,10 @@ fragment_notes() {
   done
 }
 
-# The body of the "## $2" section of CHANGELOG.md at $1.
+# The body of the "## $2" section of CHANGELOG.md at $1. awk reads to the
+# end: leaving early would kill git show with SIGPIPE, and pipefail the run.
 section() {
-  git show "$1:CHANGELOG.md" | awk -v h="## $2" '$0 == h { f = 1; next } f && /^## / { exit } f && NF { print }'
+  git show "$1:CHANGELOG.md" | awk -v h="## $2" '$0 == h { f = 1; next } /^## / { f = 0 } f && NF { print }'
 }
 
 # "- <title>" for each merge since $1 up to $2 that changed the app.

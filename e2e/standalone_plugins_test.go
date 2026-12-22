@@ -363,8 +363,20 @@ Set ALCOVE_E2E_NODE, ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES for Index.
 		calls, err := os.ReadFile(starts)
 		standaloneStoreMust(t, err)
 		lines := strings.Split(strings.TrimSpace(string(calls)), "\n")
-		if len(lines) != 2 || !strings.HasPrefix(lines[0], indexCfg.IndexBin+" --home ") || !strings.HasPrefix(lines[1], indexCfg.IndexBin+" --home ") {
-			t.Fatalf("expected exactly two Node launches (Index before/after update), got %q", lines)
+		var indexLaunches, mailLaunches, otherLaunches []string
+		for _, line := range lines {
+			switch nodeLaunchKind(line, indexCfg.IndexBin) {
+			case "index":
+				indexLaunches = append(indexLaunches, line)
+			case "mail":
+				mailLaunches = append(mailLaunches, line)
+			case "pdf":
+			default:
+				otherLaunches = append(otherLaunches, line)
+			}
+		}
+		if len(indexLaunches) != 2 || len(mailLaunches) != 1 || len(otherLaunches) != 0 {
+			t.Fatalf("expected two Index launches (before/after update) and one built-in mail adapter for the session that ran, got %q", lines)
 		}
 		standaloneStoreMust(t, noProfiles(a.Layout.LegacyDSHHome()))
 	})

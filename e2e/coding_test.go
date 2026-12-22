@@ -2,17 +2,21 @@
 
 // C1–C3 (ADR 0011): a coding task, end to end, in a real Alcove core with the
 // packed @precinct/daily and real Index sessions. A scripted model plays the
-// main Session (it calls code_task), the lead executor and the reviewer (both
-// Index, so the review is marked same-model); a local bare repository is the
-// remote, and a fake gh, named by a plugin's launch hook as the GitHub CLI
-// plugin does, records every call.
+// main Session (it calls code_task) and the lead executor (Index); a local
+// bare repository is the remote, and a fake gh, named by a plugin's launch
+// hook as the GitHub CLI plugin does, records every call. There is no
+// independent review (precinct-dovetail#159): the lead's own checks are the
+// gate, then the pull request's CI and review comments.
 //
 // Ways this can fail, each checked below:
 //  1. The worktree is built from the local HEAD, not the remote's default
 //     branch, or the engine is not told the baseline it got.
 //  2. Something is pushed or a pull request opened before the person clicks
 //     开工 on the start card.
-//  3. The reviewer's edits stay in the worktree (the review is read-only).
+//  3. The lead's passing implementation goes to anyone before the push (a
+//     reviewer, a fix round): the briefs before the pull request are the
+//     plan and the implementation alone, the lead is the coding task's only
+//     executor, and the pull request's body has no review in it.
 //  4. The host pushes the default branch, force-pushes, or a second pull
 //     request is opened for a follow-up push.
 //  5. A remote branch someone else pushed to is overwritten instead of the
@@ -24,6 +28,14 @@
 //     merged; reports exceed 2 KB.
 //  8. A workspace that is not a git repository gets a coding task.
 //  9. decisions.jsonl misses a push or a refusal, or its authorization.
+//  10. The lead, following a skill that gives every change its own branch
+//     (the 2026-12-18 trial), checks out a branch of its own, commits there
+//     and leaves an edit uncommitted: the host must take that work onto the
+//     task's branch (fast-forward, HEAD back, the edit committed, the stray
+//     branch gone) and push it, not refuse it and retry forever. A HEAD that
+//     is detached, on a branch that does not continue the task's, or on one
+//     made outside the worktree must instead come back as a refusal no retry
+//     changes (-32032) saying what to do, moving no branch, deleting none.
 //
 // Needs DOVETAIL_DAILY_TGZ (or DOVETAIL_DIR), ALCOVE_E2E_NODE,
 // ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES. Writes e2e/report/coding.md.
@@ -34,6 +46,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -46,14 +59,19 @@ import (
 	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/e2e/fakemodel"
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sig"
 )
 
 var codeIDRe = regexp.MustCompile(`code-[0-9a-f]{8}`)
 
-// codingModel scripts the main Session and both executors. Executors are
-// told apart from the main Session by their last user message: a brief in
+// strayBranch is the branch the lead makes for itself in the worktree.
+const strayBranch = "alcove/fix/greet-name"
+
+// codingModel scripts the main Session and the lead executor. The executor
+// is told apart from the main Session by its last user message: a brief in
 // plain text, where the main Session's are JSON cards and notices.
 type codingModel struct {
 	t        *testing.T
@@ -72,6 +90,13 @@ func (m *codingModel) seen(sub string) int {
 		}
 	}
 	return n
+}
+
+// stages is the stage of each brief so far (briefStages).
+func (m *codingModel) stages() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return briefStages(m.briefs)
 }
 
 func (m *codingModel) brief(sub string) string {
@@ -130,11 +155,52 @@ func (m *codingModel) respond(body []byte) (*fakemodel.ToolCall, string) {
 
 func isBrief(text string) bool {
 	t := strings.TrimSpace(text)
-	return t != "" && !strings.HasPrefix(t, "{") && (strings.Contains(t, "/poteto-mode") || strings.Contains(t, "阶段：") || strings.Contains(t, "你是独立审查者"))
+	return t != "" && !strings.HasPrefix(t, "{") && (strings.Contains(t, "/poteto-mode") || strings.Contains(t, "阶段："))
 }
 
-// executor answers a brief as the lead or the reviewer would, editing the
-// worktree where the work calls for it.
+// briefStages names the stage each distinct executor brief asks for, in the
+// order they came: the first 「阶段：」 of the brief (计划, 实现与自检, 跟进,
+// 修正 …), or "?" for one without.
+func briefStages(briefs []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, b := range briefs {
+		if seen[b] {
+			continue
+		}
+		seen[b] = true
+		stage := "?"
+		if _, rest, ok := strings.Cut(b, "阶段："); ok {
+			stage, _, _ = strings.Cut(rest, "\n")
+			stage = strings.TrimSpace(strings.SplitN(stage, " ", 2)[0])
+		}
+		out = append(out, stage)
+	}
+	return out
+}
+
+// codeExecutors lists the executor tasks of coding tasks in workspace ws
+// (task ids code-<id>-<role>…) and checks they are the leads' alone: since
+// precinct-dovetail#159 a coding task starts no reviewer.
+func codeExecutors(a *app.App, ws string) ([]string, error) {
+	list, err := a.Tasks.List(ws)
+	var ids []string
+	for _, task := range list {
+		if codeIDRe.MatchString(task.ID) {
+			ids = append(ids, task.ID)
+			if err == nil && !strings.Contains(task.ID, "-owner") {
+				err = fmt.Errorf("the coding task's executor %s is not its lead", task.ID)
+			}
+		}
+	}
+	if err == nil && len(ids) == 0 {
+		err = errors.New("no executor task of a coding task")
+	}
+	return ids, err
+}
+
+// executor answers a brief as the lead would, editing the worktree where the
+// work calls for it.
 func (m *codingModel) executor(brief string) string {
 	m.mu.Lock()
 	m.briefs = append(m.briefs, brief)
@@ -153,22 +219,23 @@ func (m *codingModel) executor(brief string) string {
 		return "阶段：" + stage + " · 结论：PASS\n改了什么：" + what + "\n证据：go test ./... 通过"
 	}
 	switch {
-	case strings.Contains(brief, "你是独立审查者"):
-		b, _ := os.ReadFile(file)
-		if !strings.Contains(string(b), "// fixed: empty name") {
-			// The reviewer is read-only; this edit must not survive.
-			os.WriteFile(filepath.Join(wt, "reviewer-scratch.txt"), []byte("scratch\n"), 0o644)
-			return "阶段：独立审查 · 结论：ISSUES\n问题：Greet(\"\") 返回 \"hello \"，多一个空格（附运行输出）"
-		}
-		return "阶段：独立审查 · 结论：PASS\n问题：无"
 	case strings.Contains(brief, "/poteto-mode"):
 		return "阶段：计划\n目标：Greet 接受名字\nplaybook：feature\n检查：go test\n分支：feat/greet-name\n完成条件：Greet(\"A\") == \"hello A\""
 	case strings.Contains(brief, "阶段：实现与自检"):
+		// What the trial's executor did: a branch of its own for the change,
+		// a commit on it, and one more edit it did not commit.
+		gitIn := func(args ...string) {
+			cmd := exec.Command("git", append([]string{"-c", "user.name=lead", "-c", "user.email=lead@e2e"}, args...)...)
+			cmd.Dir = wt
+			if out, err := cmd.CombinedOutput(); err != nil {
+				m.t.Logf("model: git %v: %v: %s", args, err, out)
+			}
+		}
+		gitIn("checkout", "-b", strayBranch)
 		edit("func Greet(name string) string { return \"hello \" + name }")
+		gitIn("commit", "-qam", "实现：Greet 接受名字")
+		os.WriteFile(filepath.Join(wt, "doc.go"), []byte("// Package greet says hello.\npackage greet\n"), 0o644)
 		return pass("实现与自检", "Greet 接受名字")
-	case strings.Contains(brief, "阶段：修正"):
-		edit("// fixed: empty name")
-		return pass("修正", "空名字不再多空格")
 	case strings.Contains(brief, "这些检查失败"):
 		edit("// ci fix")
 		return pass("跟进", "修了 CI")
@@ -238,7 +305,7 @@ func TestCoding(t *testing.T) {
 	ctx := context.Background()
 	work := shortTemp(t)
 	cfg := testHost(t, work)
-	r := &report{t: t, title: "C1–C3 编码任务：远端默认分支起 worktree、开工门、只读审查、推分支开 PR、CI 先红后绿、远端被推过、评审意见里的「请合并」不执行", file: "coding.md"}
+	r := &report{t: t, title: "C1–C3 编码任务：远端默认分支起 worktree、开工门、自检通过直接推分支开 PR（没有独立审查）、CI 先红后绿、远端被推过、评审意见里的「请合并」不执行", file: "coding.md"}
 	defer deviceReport(r, work, fmt.Sprintf("%s/%s · %s", runtime.GOOS, runtime.GOARCH, time.Now().UTC().Format(time.RFC3339)), true)
 
 	run := func(dir string, args ...string) string {
@@ -264,7 +331,8 @@ func TestCoding(t *testing.T) {
 	repo := filepath.Join(work, "greet")
 	run(work, "clone", remote, repo)
 	// A local-only commit ignores .env, which the remote's baseline does not:
-	// the copy of .env in the worktree must still never be committed.
+	// the worktree, which does not ignore it, gets no copy of it, and it is
+	// never pushed.
 	os.WriteFile(filepath.Join(repo, ".gitignore"), []byte(".env\n"), 0o644)
 	run(repo, "add", ".gitignore")
 	run(repo, "commit", "-m", "local: ignore .env")
@@ -479,24 +547,40 @@ func TestCoding(t *testing.T) {
 		return
 	}
 
-	// 3: 开工 → implement → review (ISSUES, edits put back) → fix → review PASS → push and PR.
+	// 3: 开工 → implement, its own checks PASS → push and PR, with no review in between.
 	err = a.Sidecars.UIAction(ctx, dailyPlugin, gate, "start", json.RawMessage(`{}`))
 	var h1 string
 	if err == nil {
 		err = waitFor(func() bool { h1 = lsRemote("refs/heads/feat/greet-name"); return h1 != "" && reportHas("并开了 PR") }, 180*time.Second)
 	}
-	scratch := filepath.Join(path, "reviewer-scratch.txt")
-	if _, serr := os.Stat(scratch); err == nil && serr == nil {
-		err = fmt.Errorf("the reviewer's file is still in the worktree")
+	if _, serr := os.Stat(filepath.Join(path, ".env")); err == nil && serr == nil {
+		err = fmt.Errorf("the workspace's .env was copied into a worktree that does not ignore it")
 	}
-	if _, serr := os.Stat(filepath.Join(path, ".env")); err == nil && serr != nil {
-		err = fmt.Errorf("restoring after the review removed the copied .env: %v", serr)
+	// What went out before the pull request: the plan and the
+	// implementation, then straight to the push.
+	stages := bot.stages()
+	if err == nil && strings.Join(stages, "→") != "计划→实现与自检" {
+		err = fmt.Errorf("the briefs before the pull request asked for %v, want the plan and the implementation alone", stages)
 	}
-	if err == nil && (bot.seen("你是独立审查者") < 2 || !strings.Contains(bot.brief("阶段：修正"), "多一个空格")) {
-		err = fmt.Errorf("reviews %d, fix brief %q", bot.seen("你是独立审查者"), bot.brief("阶段：修正"))
+	executors, eerr := codeExecutors(a, repoWS)
+	if err == nil {
+		err = eerr
 	}
-	if err == nil && !reportHas("同模型审查") {
-		err = fmt.Errorf("the review report does not say it was the same model")
+	createBody := ""
+	if raw, rerr := os.ReadFile(filepath.Join(ghDir, "calls.log")); rerr == nil {
+		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+			var c struct{ Args []string }
+			json.Unmarshal([]byte(line), &c)
+			if len(c.Args) >= 2 && c.Args[0]+" "+c.Args[1] == "pr create" {
+				createBody = strings.Join(c.Args, " ")
+			}
+		}
+	}
+	if err == nil && (createBody == "" || strings.Contains(createBody, "审查")) {
+		err = fmt.Errorf("gh pr create %q: want one, with no review in its body", createBody)
+	}
+	if err == nil && inbox.has("审查") {
+		err = fmt.Errorf("a report still speaks of a review: %q", inbox.texts())
 	}
 	if err == nil {
 		run(repo, "fetch", "origin")
@@ -511,8 +595,47 @@ func TestCoding(t *testing.T) {
 	if err == nil && lsRemote("refs/heads/main") != remoteMain {
 		err = fmt.Errorf("main moved on the remote")
 	}
-	r.step("点「开工」：实现 → 审查报问题（审查者写的文件被恢复）→ 修正 → 再审通过（标「同模型审查」）→ 宿主推 feat/greet-name（不含从工作区拷进来的 .env，恢复也没删掉它）并 gh pr create", err,
-		fmt.Sprintf("远端 feat/greet-name = %.8s；main 未动；gh：%v", h1, calls))
+	r.step("点「开工」：实现与自检 PASS 后直接提交、宿主推 feat/greet-name（不含工作区的 .env：远端基线不忽略它，就没拷进 worktree）并 gh pr create；推之前执行者只收到计划和实现两份简报，没有审查、没有修正，编码任务只有主理一个执行者，PR 描述和报告里没有审查", err,
+		fmt.Sprintf("远端 feat/greet-name = %.8s；简报 %s；执行者 %v；main 未动；gh：%v", h1, strings.Join(stages, "→"), executors, calls))
+	if err != nil {
+		return
+	}
+
+	// 10: the lead's own branch was taken onto the task's and pushed.
+	refExists := func(dir, ref string) bool {
+		return exec.Command("git", "-C", dir, "rev-parse", "--verify", "--quiet", ref).Run() == nil
+	}
+	decisionsOf := func(kind string) []map[string]any {
+		raw, _ := os.ReadFile(filepath.Join(a.Layout.Logs(), "decisions.jsonl"))
+		var out []map[string]any
+		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+			var d map[string]any
+			if json.Unmarshal([]byte(line), &d) == nil && d["kind"] == kind {
+				out = append(out, d)
+			}
+		}
+		return out
+	}
+	var taken map[string]any
+	for _, d := range decisionsOf("code.branch") {
+		if d["outcome"] == "taken" && d["from"] == strayBranch {
+			taken = d
+		}
+	}
+	switch {
+	case !strings.Contains(run(repo, "log", "--format=%s", h1), "实现：Greet 接受名字"):
+		err = fmt.Errorf("h1 lacks the lead's own commit")
+	case !strings.Contains(run(repo, "ls-tree", "-r", "--name-only", h1), "doc.go"):
+		err = fmt.Errorf("h1 lacks the edit the lead left uncommitted on its branch")
+	case refExists(repo, "refs/heads/"+strayBranch):
+		err = fmt.Errorf("the lead's branch %s is still there", strayBranch)
+	case run(path, "symbolic-ref", "--short", "HEAD") != branch:
+		err = fmt.Errorf("the worktree is on %s, not %s", run(path, "symbolic-ref", "--short", "HEAD"), branch)
+	case taken == nil || taken["deleted"] != true:
+		err = fmt.Errorf("decisions.jsonl has no code.branch taken from %s: %v", strayBranch, decisionsOf("code.branch"))
+	}
+	r.step("主理照项目技能给改动开了自己的分支 "+strayBranch+"、在上面提交，还留了一处没提交的改动：宿主提交前把任务分支快进到它、HEAD 切回任务分支、删掉那条分支，改动照常提交，推上去的 h1 带着主理的提交和那处改动；decisions.jsonl 记下接管", err,
+		fmt.Sprintf("接管 %v：%.8v → %.8v，删除 %v", taken["from"], taken["old"], taken["head"], taken["deleted"]))
 	if err != nil {
 		return
 	}
@@ -610,8 +733,16 @@ func TestCoding(t *testing.T) {
 	if err == nil && long > 0 {
 		err = fmt.Errorf("%d reports over 2 KB", long)
 	}
-	r.step("CI 绿 → 交还（等人评审合并）；人在 GitHub 合并后任务结束；gh 只有 1 次 pr create、若干 pr view 和读行内评论的 api，从没有 merge；远端 main 未动；报告都 ≤2KB", err,
-		fmt.Sprintf("gh 调用 %d 次：create %d，merge %d", len(calls), creates, merges))
+	// Every fix after the implementation came from the pull request (its CI,
+	// its comments, the person's words while it was followed), as 跟进.
+	stages = bot.stages()
+	for _, st := range stages[min(2, len(stages)):] {
+		if err == nil && st != "跟进" && st != "跟进修复" {
+			err = fmt.Errorf("a brief after the implementation asked for %q: %v", st, stages)
+		}
+	}
+	r.step("CI 绿 → 交还（等人评审合并）；人在 GitHub 合并后任务结束；gh 只有 1 次 pr create、若干 pr view 和读行内评论的 api，从没有 merge；远端 main 未动；报告都 ≤2KB；实现之后的简报都是跟进 PR 的（CI、评审意见、人的话），没有审查和修正", err,
+		fmt.Sprintf("gh 调用 %d 次：create %d，merge %d；简报 %s", len(calls), creates, merges, strings.Join(stages, "→")))
 	if err != nil {
 		return
 	}
@@ -631,6 +762,64 @@ func TestCoding(t *testing.T) {
 		err = fmt.Errorf("another plugin published this worktree")
 	}
 	r.step("宿主直接拒绝：推默认分支（default_branch）、强推（force）、别的插件推这个 worktree", err, def.Detail+"；"+force.Detail)
+
+	// 10: HEAD where the host cannot take it back from: refused, nothing moved.
+	commitReq := sidecar.CommitRequest{WorkspaceID: repoWS, Worktree: wtName, Message: "e2e"}
+	refusal := func(want string) error {
+		_, err := a.Sidecars.Services.Delivery.Commit(ctx, dailyPlugin, commitReq)
+		var je *jsonrpc.Error
+		if !errors.As(err, &je) || je.Code != sidecar.CodeRefused || !strings.Contains(je.Message, want) || !strings.Contains(je.Message, "git switch "+branch) {
+			return fmt.Errorf("commit with %s answered %v, want -32032 saying %q", want, err, want)
+		}
+		return nil
+	}
+	tip := run(path, "rev-parse", branch)
+	run(path, "checkout", "--quiet", "--detach")
+	os.WriteFile(filepath.Join(path, "late.txt"), []byte("late\n"), 0o644)
+	err = refusal("HEAD 已分离")
+	var offPub sidecar.PublishResult
+	if err == nil {
+		offPub, err = a.Sidecars.Services.Delivery.Publish(ctx, dailyPlugin, sidecar.PublishRequest{WorkspaceID: repoWS, Worktree: wtName, Update: true, Authorization: "e2e"})
+		if err == nil && (offPub.OK || offPub.Reason != "off_branch") {
+			err = fmt.Errorf("publish with HEAD detached: %+v", offPub)
+		}
+	}
+	if err == nil {
+		run(path, "switch", "--quiet", "-c", "alcove/elsewhere", base)
+		run(path, "commit", "--quiet", "--allow-empty", "-m", "elsewhere")
+		err = refusal("不是接着任务分支往下做的")
+		run(path, "switch", "--quiet", branch)
+		run(repo, "branch", "-D", "alcove/elsewhere")
+	}
+	if err == nil {
+		// Branches of the task's commit made outside the worktree: one gets
+		// a commit (refused), the other only the worktree's edit (HEAD goes
+		// back, the edit is committed on the task's branch). Neither is moved
+		// or deleted.
+		run(repo, "branch", "alcove/someone-else", branch)
+		run(repo, "branch", "alcove/at-task", branch)
+		time.Sleep(3 * time.Second)
+		run(path, "switch", "--quiet", "alcove/someone-else")
+		run(path, "commit", "--quiet", "--allow-empty", "-m", "someone else's")
+		other := run(path, "rev-parse", "HEAD")
+		err = refusal("不是在这个 worktree 里新建的")
+		if err == nil && (run(repo, "rev-parse", "alcove/someone-else") != other || run(repo, "rev-parse", branch) != tip) {
+			err = fmt.Errorf("a refused commit moved a branch")
+		}
+		run(path, "switch", "--quiet", "alcove/at-task")
+		if err == nil {
+			var res sidecar.CommitResult
+			res, err = a.Sidecars.Services.Delivery.Commit(ctx, dailyPlugin, commitReq)
+			switch {
+			case err != nil:
+			case !res.Committed || run(path, "symbolic-ref", "--short", "HEAD") != branch || run(path, "rev-parse", branch+"~1") != tip:
+				err = fmt.Errorf("commit from alcove/at-task: %+v, HEAD %s", res, run(path, "symbolic-ref", "--short", "HEAD"))
+			case run(repo, "rev-parse", "alcove/at-task") != tip || !refExists(repo, "refs/heads/alcove/someone-else"):
+				err = fmt.Errorf("a branch made outside the worktree was moved or deleted")
+			}
+		}
+	}
+	r.step("HEAD 已分离、切到不接着任务分支的分支、切到在 worktree 外建的分支并在上面提交：提交被拒（-32032，说清原因和怎么办），推送回 off_branch，哪条分支都没动；切到外面建的、和任务分支同一提交的分支只留了改动：HEAD 切回任务分支照常提交，那条分支不删", err, offPub.Detail)
 
 	// 9: decisions.jsonl.
 	raw, _ := os.ReadFile(filepath.Join(a.Layout.Logs(), "decisions.jsonl"))

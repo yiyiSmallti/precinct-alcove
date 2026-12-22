@@ -39,6 +39,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
@@ -158,7 +159,7 @@ func (s *Shell) slashMenu(c *ui.Context, pal *palette, input *string, commands f
 			ui.Scroll(c).Children(func() {
 				ui.Column(c).Padding(4).Children(func() {
 					if len(shown) == 0 {
-						msg := "没有匹配的命令"
+						msg := tx("没有匹配的命令")
 						if note != "" {
 							msg = note
 						}
@@ -181,11 +182,11 @@ func (s *Shell) slashMenu(c *ui.Context, pal *palette, input *string, commands f
 							ui.Text(c, cmd.Description).FontSize(12.5).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 							switch {
 							case cmd.Skill:
-								tag(c, pal, "技能")
+								tag(c, pal, tx("技能"))
 							case cmd.Custom:
-								tag(c, pal, "自定义")
+								tag(c, pal, tx("自定义"))
 							case cmd.Terminal:
-								tag(c, pal, "在终端里打开")
+								tag(c, pal, tx("在终端里打开"))
 							}
 						})
 						if r.Clicked() {
@@ -197,7 +198,7 @@ func (s *Shell) slashMenu(c *ui.Context, pal *palette, input *string, commands f
 			})
 		})
 		if len(shown) > 0 {
-			ui.Text(c, "↑↓ 选择 · Tab 或 ↵ 填入 · Esc 关闭").FontSize(11).TextColor(pal.subtle).Padding(4, 16, 8).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline)
+			ui.Text(c, tx("↑↓ 选择 · Tab 或 ↵ 填入 · Esc 关闭")).FontSize(11).TextColor(pal.subtle).Padding(4, 16, 8).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline)
 		}
 	})
 }
@@ -221,14 +222,7 @@ type runtimeSlash struct {
 // (a worktree, a session layer) and the skills there; a window mirroring
 // another device asks that one.
 func (s *Shell) runtimeSlashMenu(c *ui.Context, pal *palette, v *wsView, tk *taskView, input *string) {
-	if s.slashes == nil {
-		s.slashes = map[*string]*runtimeSlash{}
-	}
-	st := s.slashes[input]
-	if st == nil {
-		st = &runtimeSlash{}
-		s.slashes[input] = st
-	}
+	st := s.slashFor(input)
 	none := func() {
 		st.open = false
 		dropSlash(input)
@@ -241,7 +235,7 @@ func (s *Shell) runtimeSlashMenu(c *ui.Context, pal *palette, v *wsView, tk *tas
 	if tk != nil {
 		kind, sid = tk.meta.RuntimeKind(), tk.meta.ID
 	} else {
-		kind = s.settings.RuntimeFor("")
+		kind = s.settings.ProjectRuntime(v.ws.ID)
 		if v.draftRuntime != "" {
 			kind = v.draftRuntime
 		}
@@ -262,23 +256,31 @@ func (s *Shell) runtimeSlashMenu(c *ui.Context, pal *palette, v *wsView, tk *tas
 		none()
 		return
 	}
-	key := strings.Join([]string{s.remote.activeID, v.ws.ID, sid, kind}, "\x00")
+	wsID := v.ws.ID
+	s.readSlash(c, pal, input, st, strings.Join([]string{s.remote.activeID, wsID, sid, kind}, "\x00"), func() ([]termsess.Command, string) {
+		if rc != nil {
+			return remoteCommands(rc, wsID, sid, kind)
+		}
+		return s.App.RuntimeCommands(wsID, sid, kind), ""
+	}, func(list []termsess.Command) []termsess.Command { return s.chatCommands(v, tk, list) })
+}
+
+// readSlash draws input's 「/」 menu from st, reading its commands anew in
+// the background (read) each time the menu opens for key; shape, on the UI
+// thread, makes the list the menu shows of what was read.
+func (s *Shell) readSlash(c *ui.Context, pal *palette, input *string, st *runtimeSlash, key string, read func() ([]termsess.Command, string), shape func([]termsess.Command) []termsess.Command) {
 	if st.key != key {
 		st.key, st.list, st.err, st.open = key, nil, "", false
 	}
 	if !st.open {
 		st.open, st.loading = true, true
-		wsID := v.ws.ID
 		go func() {
-			var list []termsess.Command
-			why := ""
-			if rc != nil {
-				list, why = remoteCommands(rc, wsID, sid, kind)
-			} else {
-				list = s.App.RuntimeCommands(wsID, sid, kind)
-			}
+			list, why := read()
 			s.post(func() {
 				if st.key == key {
+					if shape != nil {
+						list = shape(list)
+					}
 					st.list, st.loading, st.err = list, false, why
 				}
 			})
@@ -286,10 +288,39 @@ func (s *Shell) runtimeSlashMenu(c *ui.Context, pal *palette, v *wsView, tk *tas
 	}
 	s.slashMenu(c, pal, input, func() ([]termsess.Command, string) {
 		if st.loading {
-			return st.list, "正在读取命令…"
+			return st.list, tx("正在读取命令…")
 		}
 		return st.list, st.err
 	})
+}
+
+// slashFor is input's 「/」 menu state, made on first use.
+func (s *Shell) slashFor(input *string) *runtimeSlash {
+	if s.slashes == nil {
+		s.slashes = map[*string]*runtimeSlash{}
+	}
+	st := s.slashes[input]
+	if st == nil {
+		st = &runtimeSlash{}
+		s.slashes[input] = st
+	}
+	return st
+}
+
+// botSlashMenu is the 「/」 menu of a bot's box: /issue while cloister runs,
+// and the skills a `/name` loads into its brain's turn (App.BotCommands). Only the device the brain runs
+// on can tell them, so a bot whose home is another device, and a window
+// mirroring another device, have none.
+func (s *Shell) botSlashMenu(c *ui.Context, pal *palette, ct app.Contact, input *string) {
+	st := s.slashFor(input)
+	if !slashTyped(*input) || s.App == nil || s.isRemote() || ct.Home != s.App.Identity.ID || ct.Status == "disabled" {
+		st.open = false
+		dropSlash(input)
+		return
+	}
+	s.readSlash(c, pal, input, st, "bot\x00"+ct.Home+"\x00"+ct.ID, func() ([]termsess.Command, string) {
+		return s.App.BotCommands(ct.Home, ct.ID), ""
+	}, nil)
 }
 
 // remoteCommands asks the device rc is connected to for a task's 「/」
@@ -301,9 +332,9 @@ func remoteCommands(rc *mesh.RemoteClient, wsID, sid, kind string) (list []terms
 	err := rc.Call(ctx, mesh.MethodRuntimeCommands, mesh.RuntimeCommandsRequest{WorkspaceID: wsID, SessionID: sid, RuntimeKind: kind}, &resp)
 	switch {
 	case notSupported(err):
-		return nil, "这台设备上的 Alcove 较旧，列不出命令"
+		return nil, tx("这台设备上的 Alcove 较旧，列不出命令")
 	case err != nil:
-		return nil, "读不到命令：" + describe(err)
+		return nil, tx("读不到命令：") + describe(err)
 	}
 	for _, c := range resp.Commands {
 		list = append(list, termsess.Command{Name: c.Name, Description: c.Description, Skill: c.Skill})

@@ -2,6 +2,7 @@ import AlcoveKit
 import Foundation
 import Observation
 import UIKit
+import UserNotifications
 
 /// The phone's state: its identity, the desktops it trusts, and the one
 /// session it keeps with the desktop it is looking at. Everything shown is
@@ -16,11 +17,33 @@ final class AppModel {
         case offline(String, rejected: Bool)
     }
 
+    var taskAlert: String?
+    private var alertTimer: Task<Void, Never>?
+
     private(set) var identity: DeviceIdentity?
     private(set) var desktops: [TrustedDesktop] = []
     private(set) var activeID: String?
-    private(set) var link: Link = .idle
+    let mail = MobileMail()
+    private(set) var connectionEvents: [ConnectionEvent] = []
+    private var connectionIssue: ConnectionIssue?
+    private(set) var link: Link = .idle {
+        didSet {
+            if case .offline = link { stale = true }
+            guard oldValue != link, let desk = active else { return }
+            connectionEvents.append(ConnectionEvent(desktop: desk.deviceName, link: link, issue: connectionIssue))
+            if connectionEvents.count > 150 { connectionEvents.removeFirst() }
+        }
+    }
     private(set) var snapshot: RemoteSnapshot?
+    /// The snapshot came over the present link. Until it has, new messages
+    /// wait in the outbox, for the projects shown may be gone.
+    private(set) var synced = false
+    /// The computer could not be reached since the snapshot was taken.
+    private(set) var stale = false
+    /// The snapshot is what the phone saved: projects and titles only.
+    private(set) var partial = false
+    private(set) var snapshotAt: Date?
+    private let saved = DesktopCache(folder: URL.applicationSupportDirectory.appending(path: "Desktops"))
     private(set) var pending = PendingRequests()
     var approvals: [PendingApproval] { pending.approvals }
     /// Panel tasks waiting on the user: a start to confirm, a question to answer (ADR 0019).
@@ -52,6 +75,174 @@ final class AppModel {
     private(set) var joining: String?
 
     private var session: RemoteSession?
+    private(set) var pushEnabled = false
+    private(set) var pushBusy = false
+    private(set) var pushStatus = ""
+    private var pushRequested = false
+    private var pushToken: String?
+    private var pushSync: Task<Void, Never>?
+    private var pushSyncDirty = false
+    private var pushRevocations = Set<String>()
+    private(set) var mutedAlerts = AlertCategory.muted()
+    /// Computers too old to leave out the muted categories.
+    private var unfiltered = Set<String>()
+    @ObservationIgnored private var foregroundAlerts = ForegroundAlerts()
+    private static let globalPushKey = "alcove.pushEnabled"
+    private static let pushRevocationsKey = "alcove.pushRevocations"
+
+    /// An old opt-in was for one computer only. Do not silently widen it.
+    private func loadPushPreferences() {
+        pushEnabled = defaults.bool(forKey: Self.globalPushKey)
+        pushRevocations = Set(defaults.stringArray(forKey: Self.pushRevocationsKey) ?? [])
+        for desk in desktops {
+            let key = "pushEnabled." + desk.id
+            if !pushEnabled && defaults.bool(forKey: key) { pushRevocations.insert(desk.id) }
+            defaults.removeObject(forKey: key)
+        }
+        savePushRevocations()
+    }
+
+    private func savePushRevocations() {
+        defaults.set(pushRevocations.sorted(), forKey: Self.pushRevocationsKey)
+    }
+
+    func changePush(_ enable: Bool) async {
+        guard !pushBusy, enable != pushEnabled else { return }
+        pushStatus = ""
+        if enable {
+            pushBusy = true
+            defer { pushBusy = false }
+            do {
+                guard try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) else {
+                    pushStatus = String(localized: "请在 iPhone 的系统设置中允许 AlcoveGO 发送通知。")
+                    return
+                }
+            } catch {
+                pushStatus = String(localized: "未能请求系统通知权限。")
+                return
+            }
+            pushEnabled = true
+            defaults.set(true, forKey: Self.globalPushKey)
+            requestPushToken()
+        } else {
+            pushEnabled = false
+            defaults.set(false, forKey: Self.globalPushKey)
+            pushRequested = false
+            pushToken = nil
+            UIApplication.shared.unregisterForRemoteNotifications()
+            pushRevocations.formUnion(desktops.filter { !$0.isDemo }.map(\.id))
+            savePushRevocations()
+            schedulePushSync()
+        }
+    }
+
+    func setAlerts(_ category: AlertCategory, on: Bool) {
+        if on { mutedAlerts.remove(category) } else { mutedAlerts.insert(category) }
+        AlertCategory.mute(mutedAlerts)
+        if pushEnabled { schedulePushSync() }
+    }
+
+    /// Paired computers that push every category whatever is chosen here.
+    var unfilteredNames: [String] { desktops.filter { unfiltered.contains($0.id) }.map(\.deviceName) }
+
+    private var quietInApp: Bool { defaults.bool(forKey: PhoneSetting.quietInApp) }
+
+    /// Whether a push that arrived with the app open shows.
+    func showsPush(_ message: String) -> Bool { foregroundAlerts.showPush(message, quiet: quietInApp) }
+
+    /// Something new waits on the user.
+    private func nudge() {
+        guard !quietInApp, !mutedAlerts.contains(.needsYou) else { return }
+        UINotificationFeedbackGenerator().notificationOccurred(.warning)
+    }
+
+    /// Sends this phone a notification of its own; returns why it cannot.
+    func testAlert() async -> String? {
+        let center = UNUserNotificationCenter.current()
+        guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else {
+            return String(localized: "请在 iPhone 的系统设置中允许 AlcoveGO 发送通知。")
+        }
+        let content = UNMutableNotificationContent()
+        content.title = "AlcoveGO"
+        content.body = String(localized: "这是一条测试通知")
+        content.sound = .default
+        do {
+            try await center.add(UNNotificationRequest(identifier: PushDelegate.testID, content: content, trigger: nil))
+            return nil
+        } catch { return error.localizedDescription }
+    }
+
+    private func requestPushToken() {
+        guard foreground, pushEnabled, !pushRequested, pushToken == nil else { return }
+        pushRequested = true
+        UIApplication.shared.registerForRemoteNotifications()
+    }
+
+    func receivedPushToken(_ token: String?) {
+        guard pushRequested, pushEnabled else { return }
+        pushRequested = false
+        guard let token else {
+            pushStatus = String(localized: "无法注册 Apple 推送，请检查网络和应用签名。")
+            return
+        }
+        pushToken = token
+        schedulePushSync()
+    }
+
+    /// Use short, authenticated sessions to register other paired computers
+    /// without changing the one selected for live mirroring.
+    private func schedulePushSync() {
+        pushSyncDirty = true
+        guard foreground, pushSync == nil, pushEnabled ? pushToken != nil : !pushRevocations.isEmpty else { return }
+        pushSync = Task { [weak self] in await self?.syncPushSubscriptions() }
+    }
+
+    private func syncPushSubscriptions() async {
+        defer { pushSync = nil }
+        guard let identity else { return }
+        while foreground && pushSyncDirty {
+            pushSyncDirty = false
+            let enable = pushEnabled
+            guard let token = enable ? pushToken : "" else { break }
+            let targets = PushSubscriptionPlan.targets(desktops, enabled: enable, pendingRevocations: pushRevocations)
+            var successes = 0
+            for desk in targets {
+                guard foreground, pushEnabled == enable else { break }
+                guard desktops.contains(where: { $0.id == desk.id }) else { continue }
+                do {
+                    let reuse = activeID == desk.id && session?.isOpen == true ? session : nil
+                    let connection: RemoteSession
+                    if let reuse { connection = reuse }
+                    else { connection = try await Connector.connect(desk, local: identity).1 }
+                    defer { if reuse == nil { connection.close() } }
+                    guard foreground, pushEnabled == enable else { break }
+                    guard desktops.contains(where: { $0.id == desk.id }) else { continue }
+                    // The desktop enforces full trust and a configured provider.
+                    let filters = try await connection.registerPush(token: token, muted: mutedAlerts)
+                    if enable, !filters { unfiltered.insert(desk.id) } else { unfiltered.remove(desk.id) }
+                    if enable && !desktops.contains(where: { $0.id == desk.id }) {
+                        try? await connection.registerPush(token: "")
+                        continue
+                    }
+                    successes += 1
+                    if !enable {
+                        pushRevocations.remove(desk.id)
+                        savePushRevocations()
+                    }
+                } catch {
+                    // Keep other computers independent. Failed revocations
+                    // retry on the next foreground or network reconnect.
+                }
+            }
+            guard foreground, pushEnabled == enable else { continue }
+            if enable {
+                let missed = targets.count - successes
+                pushStatus = missed > 0 ? String(localized: "已登记 \(successes) 台，\(missed) 台尚未登记。重新打开 App 时会重试。") : String(localized: "已在 \(successes) 台电脑登记。")
+            } else {
+                pushStatus = pushRevocations.isEmpty ? "" : String(localized: "已在手机关闭；离线电脑会在重新连通时清除登记。")
+            }
+        }
+    }
     private var transcripts: [String: TaskTranscript] = [:]
     private(set) var terminalInfos: [String: TerminalSessionInfo] = [:]
     private var terminalInfoClock = 0
@@ -65,6 +256,7 @@ final class AppModel {
     /// by seq, is the whole conversation.
     private var buffers: [String: [(String, JSONValue)]] = [:]
     private var generation = 0
+    private var connectTask: Task<Void, Never>?
     private var retry: Task<Void, Never>?
     private var retryDelay: Double = 1
     private var refreshing: Task<Void, Never>?
@@ -93,7 +285,7 @@ final class AppModel {
             }
             identity = DeviceIdentity(deviceID: id, deviceName: Self.storedName(defaults), signingKey: key)
         } catch {
-            startupError = "无法读取钥匙串里的设备密钥：\(error.localizedDescription)"
+            startupError = String(localized: "无法读取钥匙串里的设备密钥：\(error.localizedDescription)")
         }
         desktops = (try? TrustStore.decode(Data(contentsOf: Self.desktopsURL))) ?? []
         activeID = defaults.string(forKey: Self.activeKey)
@@ -102,6 +294,9 @@ final class AppModel {
         }
         onboarding = desktops.isEmpty
         account = TrustStore.loadAccount()
+        loadPushPreferences()
+        if !desktops.isEmpty { saved.keep(only: desktops.map(\.id)) }
+        loadSaved()
         networkMonitor.start(
             onSnapshot: { [weak self] snap in
                 DispatchQueue.main.async {
@@ -120,7 +315,40 @@ final class AppModel {
         )
     }
 
-    func finishPairing() { onboarding = false }
+    private(set) var pairingReview = PairingReview()
+    /// Paired, but the safety number is not confirmed yet. RootView shows
+    /// the question until it is answered.
+    var unverified: TrustedDesktop? { desktops.first { pairingReview.holds($0.id) } }
+
+    func finishPairing() {
+        onboarding = false
+        pairingReview.finish()
+        saveSnapshot()
+        mail.drain(self)
+    }
+
+    // MARK: what is kept for offline
+
+    /// Shows what the phone saved of the desktop in front, until it answers.
+    private func loadSaved() {
+        guard snapshot == nil, let desk = active, !pairingReview.holds(desk.id), let kept = saved.load(desk) else { return }
+        snapshot = kept.snapshot(of: desk)
+        snapshotAt = kept.savedAt
+        partial = true
+        stale = true
+    }
+
+    private func saveSnapshot() {
+        guard synced, let snapshot, let desk = active, !pairingReview.holds(desk.id) else { return }
+        saved.save(snapshot, of: desk)
+    }
+
+    /// Whether a new conversation can be written now, to go out at once or
+    /// when the computer is back.
+    var canCompose: Bool {
+        guard let active, snapshot != nil, !readOnly else { return false }
+        return synced || (mail.ready && !active.isDemo)
+    }
 
     // MARK: identity and trust
 
@@ -137,7 +365,7 @@ final class AppModel {
 
     private static func storedName(_ d: UserDefaults) -> String {
         if let n = d.string(forKey: nameKey), !n.isEmpty { return n }
-        return UIDevice.current.userInterfaceIdiom == .pad ? "我的 iPad" : "我的 iPhone"
+        return UIDevice.current.userInterfaceIdiom == .pad ? String(localized: "我的 iPad") : String(localized: "我的 iPhone")
     }
 
     var active: TrustedDesktop? { activeID.flatMap { id in desktops.first { $0.id == id } } }
@@ -146,20 +374,17 @@ final class AppModel {
 
     var online: Bool { if case .online = link { return true } else { return false } }
 
-    /// Returns the active session only if it is already direct (LAN/UPnP) or
-    /// P2P-punched — never a relayed session.
-    var activeDirectSession: RemoteSession? {
-        guard let s = session, s.transport.isDirectOrPunched else { return nil }
-        return s
-    }
+    /// Returns the active session, including a relay session used for the
+    /// remote-desktop traffic experiment.
+    var activeRemoteSession: RemoteSession? { session }
 
-    /// Opens a fresh session strictly over direct TCP or P2P-punched QUIC,
-    /// without ever falling back to a relay.
-    func openDirectOnlySession() async throws -> RemoteSession {
-        guard let local = identity else { throw AlcoveError.refused("设备密钥未就绪") }
-        guard let desktop = active else { throw AlcoveError.refused("未选择已配对的电脑") }
-        if desktop.isDemo { throw AlcoveError.refused("演示模式不支持远程桌面") }
-        return try await Connector.connectDirectOnly(local: local, to: desktop, account: account)
+    /// Opens a fresh session using the normal direct-first policy. A relay is
+    /// allowed so its remote-desktop traffic can be measured.
+    func openRemoteSession() async throws -> RemoteSession {
+        guard let local = identity else { throw AlcoveError.refused(String(localized: "设备密钥未就绪")) }
+        guard let desktop = active else { throw AlcoveError.refused(String(localized: "未选择已配对的电脑")) }
+        if desktop.isDemo { throw AlcoveError.refused(String(localized: "演示模式不支持远程桌面")) }
+        return try await Connector.connect(desktop, local: local).1
     }
 
     private static var desktopsURL: URL {
@@ -172,7 +397,7 @@ final class AppModel {
         do {
             try TrustStore.encode(desktops).write(to: Self.desktopsURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         } catch {
-            notice = "保存已配对的电脑失败：\(error.localizedDescription)"
+            notice = String(localized: "保存已配对的电脑失败：\(error.localizedDescription)")
         }
     }
 
@@ -185,19 +410,45 @@ final class AppModel {
         saveDesktops()
     }
 
-    /// Pairs with a desktop from its one-time code and switches to it.
-    func pair(code: String) async throws -> TrustedDesktop {
-        guard let identity else { throw AlcoveError.notConnected }
-        let (desk, s) = try await Connector.pair(code: code.trimmingCharacters(in: .whitespacesAndNewlines), local: identity)
+    private func acceptPairing(_ desk: TrustedDesktop, _ session: RemoteSession) throws {
+        guard !desktops.contains(where: { $0.id == desk.id && $0.publicKey != desk.publicKey }) else {
+            session.close()
+            throw AlcoveError.refused(String(localized: "电脑公钥已更改。请先核实设备并处理旧电脑的草稿和待发送消息，再忘记旧电脑后配对。"))
+        }
         remember(desk)
         select(desk.id, connect: false)
-        attach(s, desk: desk, generation: generation)
-        return desk
+        attach(session, desk: desk, generation: generation)
+    }
+
+    /// Pairs with a desktop from its one-time code and switches to it.
+    func pair(code: String) async throws {
+        guard let identity else { throw AlcoveError.notConnected }
+        let (desk, s) = try await Connector.pair(code: code.trimmingCharacters(in: .whitespacesAndNewlines), local: identity)
+        try acceptPairing(desk, s)
+        pairingReview.begin(desk.id)
     }
 
     /// Forgets a desktop on this phone. The desktop keeps trusting the phone
     /// until it is revoked there.
     func forget(_ id: String) {
+        pairingReview.forget(id)
+        mail.forget(id)
+        saved.forget(id)
+        unfiltered.remove(id)
+        let forgotten = desktops.first { $0.id == id }
+        if let forgotten, !forgotten.isDemo, let identity, pushEnabled || pushRevocations.contains(id) {
+            Task {
+                do {
+                    let (_, connection) = try await Connector.connect(forgotten, local: identity)
+                    defer { connection.close() }
+                    try await connection.registerPush(token: "")
+                } catch {
+                    notice = String(localized: "未能从电脑撤回推送；可以在电脑上撤销这部手机的配对。")
+                }
+            }
+        }
+        pushRevocations.remove(id)
+        savePushRevocations()
         desktops.removeAll { $0.id == id }
         saveDesktops()
         if desktops.isEmpty { onboarding = true }
@@ -212,6 +463,9 @@ final class AppModel {
         activeID = id
         defaults.set(id, forKey: Self.activeKey)
         snapshot = nil
+        snapshotAt = nil
+        partial = false
+        stale = false
         pending = PendingRequests()
         statuses = SessionStatuses()
         transcripts = [:]
@@ -222,6 +476,7 @@ final class AppModel {
         buffers = [:]
         botMessages = [:]
         botLoading = []
+        loadSaved()
         if connect { self.connect() }
     }
 
@@ -231,17 +486,22 @@ final class AppModel {
         guard let desk = active, let identity, foreground else { return }
         disconnect()
         let gen = generation
+        connectionIssue = nil
         link = .connecting
-        Task {
+        connectTask = Task {
+            var failure: ConnectionIssue?
             do {
-                let (updated, s) = try await Connector.connect(desk, local: identity)
-                guard gen == generation else { s.close(); return }
+                let (updated, s) = try await Connector.connect(desk, local: identity) { issue in
+                    failure = issue
+                }
+                guard !Task.isCancelled, gen == generation else { s.close(); return }
                 var kept = updated
                 kept.pairedAt = desk.pairedAt
                 remember(kept)
                 attach(s, desk: kept, generation: gen)
             } catch {
-                guard gen == generation else { return }
+                guard !Task.isCancelled, gen == generation else { return }
+                connectionIssue = failure ?? ConnectionIssue(error, phase: .dial)
                 var rejected = false
                 if case AlcoveError.rejected = error { rejected = true }
                 var why = error.localizedDescription
@@ -257,19 +517,42 @@ final class AppModel {
     /// Drops the session; the next connect starts a new generation so late
     /// callbacks of the old one are ignored.
     func disconnect() {
+        alertTimer?.cancel()
+        taskAlert = nil
         generation += 1
+        connectTask?.cancel()
+        connectTask = nil
         retry?.cancel()
         retry = nil
         refreshing?.cancel()
         session?.close()
         session = nil
+        synced = false
         link = .idle
     }
 
     func setForeground(_ on: Bool) {
+        if !on { mail.flush() }
         foreground = on
         if on {
-            if !online, link != .connecting { connect() }
+            mail.load()
+            loadSaved() // It could not be read if the phone was locked.
+            retryDelay = 1
+            if let s = session, online {
+                let gen = generation
+                Task { [weak self] in
+                    let alive = await s.ping(timeout: 4)
+                    guard let self, gen == self.generation, self.foreground else { return }
+                    if !alive {
+                        self.connect()
+                    }
+                }
+            } else if !online, link != .connecting {
+                connect()
+            }
+            if pushEnabled { requestPushToken() }
+            else if !pushRevocations.isEmpty { UIApplication.shared.unregisterForRemoteNotifications() }
+            schedulePushSync()
         } else {
             // iOS suspends the app soon anyway; let the desktop know now.
             networkDebounce?.cancel()
@@ -293,8 +576,9 @@ final class AppModel {
                 break
             case .lost:
                 if self.online || self.link == .connecting {
+                    self.connectionIssue = ConnectionIssue(nil, phase: .networkLost, transport: self.session?.transport)
                     self.disconnect()
-                    self.link = .offline("当前无网络连接", rejected: false)
+                    self.link = .offline(String(localized: "当前无网络连接"), rejected: false)
                 }
             case .switched:
                 if case .offline(_, rejected: true) = self.link { return }
@@ -318,6 +602,8 @@ final class AppModel {
     private func attach(_ s: RemoteSession, desk: TrustedDesktop, generation gen: Int) {
         session = s
         link = .online(s.transport)
+        requestPushToken()
+        schedulePushSync()
         retryDelay = 1
         s.onNotification { [weak self] n in
             // One FIFO queue keeps the desktop's order.
@@ -346,6 +632,13 @@ final class AppModel {
             for t in transcripts.values { Task { await load(t) } }
         }
         Task { await syncAccount(s, desk: desk, generation: gen) }
+        // Keep a working relay session in place. A direct session can pass
+        // the E2EE handshake and still fail as soon as the first sustained
+        // traffic reaches the NAT mapping. Replacing the relay in the
+        // background turns that transient failure into a full reconnect loop.
+        // Direct-only connections are still selected by Connector.open when
+        // they win the initial race, and the explicit direct action remains
+        // available to callers that require it.
     }
 
     // MARK: the account
@@ -374,11 +667,11 @@ final class AppModel {
     func findMyComputers() async {
         guard let account, !myComputersBusy else { return }
         guard let signal = account.signalURL, !signal.isEmpty else {
-            myComputersError = "交出账号的电脑「\(account.grantedByName)」没打开「通过 Alcove 服务从外网连接」"
+            myComputersError = String(localized: "交出账号的电脑「\(account.grantedByName)」没打开「通过 Alcove 服务从外网连接」")
             return
         }
         guard !account.groupSecrets.isEmpty else {
-            myComputersError = "这个账号暂时不能在外网找到其他电脑：在「\(account.grantedByName)」上收回再重新把账号交给这部手机试试"
+            myComputersError = String(localized: "这个账号暂时不能在外网找到其他电脑：在「\(account.grantedByName)」上收回再重新把账号交给这部手机试试")
             return
         }
         myComputersBusy = true
@@ -409,12 +702,10 @@ final class AppModel {
         defer { joining = nil }
         do {
             let (desk, s) = try await Connector.join(m, account: account, local: identity)
-            remember(desk)
-            select(desk.id, connect: false)
-            attach(s, desk: desk, generation: generation)
+            try acceptPairing(desk, s)
             return true
         } catch {
-            notice = "连接「\(m.name)」失败：\(error.localizedDescription)"
+            notice = String(localized: "连接「\(m.name)」失败：\(error.localizedDescription)")
             return false
         }
     }
@@ -430,8 +721,10 @@ final class AppModel {
 
     private func closed(_ err: Error?, generation gen: Int) {
         guard gen == generation else { return }
+        connectionIssue = ConnectionIssue(err, phase: .connected, transport: session?.transport)
         session = nil
-        link = .offline(err?.localizedDescription ?? "连接已断开", rejected: false)
+        synced = false
+        link = .offline(err?.localizedDescription ?? String(localized: "连接已断开"), rejected: false)
         generation += 1
         scheduleRetry(generation)
     }
@@ -442,9 +735,20 @@ final class AppModel {
         guard let s = session else { return }
         let mark = statuses.mark, asked = pending.mark, termMark = terminalInfoClock
         do {
-            let snap = try await s.snapshot()
+            let previous = snapshot?.taskAlerts.first?.id
+            var snap = try await s.snapshot()
             guard s === session else { return }
+            // Preserve alerts delivered while this snapshot was in flight.
+            let arrivals = (snapshot?.taskAlerts ?? []).prefix { $0.id != previous }
+            let ids = Set(snap.taskAlerts.map(\.id))
+            snap.taskAlerts = Array((arrivals.filter { !ids.contains($0.id) } + snap.taskAlerts).prefix(50))
             snapshot = snap
+            snapshotAt = Date()
+            synced = true
+            stale = false
+            partial = false
+            saveSnapshot()
+            mail.drain(self)
             // Hole punching follows the desktop's switch, which comes with
             // every snapshot.
             if let desk = active {
@@ -479,14 +783,16 @@ final class AppModel {
             }
         } catch {
             report(error)
+            // Until one arrives nothing can be sent.
+            if s === session, !synced { scheduleRefresh(after: .seconds(8)) }
         }
     }
 
     /// Coalesces refreshes asked for by a burst of notifications.
-    private func scheduleRefresh() {
+    private func scheduleRefresh(after delay: Duration = .milliseconds(400)) {
         refreshing?.cancel()
         refreshing = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(400))
+            try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
             await self?.refresh()
         }
@@ -526,7 +832,7 @@ final class AppModel {
 
     /// Where a conversation is, as the phone names it.
     func place(_ ws: String) -> String {
-        ws == scratchID ? "默认文件夹" : workspace(ws)?.name ?? ""
+        ws == scratchID ? String(localized: "默认文件夹") : workspace(ws)?.name ?? ""
     }
 
     /// Whether a conversation waits on the user (an approval, a question, or
@@ -548,7 +854,7 @@ final class AppModel {
     func terminalTitle(_ ws: String, _ sessionID: String) -> String {
         if let info = terminalInfos[sessionID] { return info.programTitle }
         if let meta = task(ws, sessionID)?.terminal { return meta.programTitle }
-        return "终端"
+        return String(localized: "终端")
     }
 
     var workspaces: [Workspace] {
@@ -607,11 +913,24 @@ final class AppModel {
             // snapshot no longer lists them running (refresh settles them).
             scheduleRefresh()
         case .approvalNew(let a):
-            if pending.opened(a) { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
+            if pending.opened(a) { nudge() }
         case .approvalResolved(let id), .questionResolved(let id):
             pending.resolved(id)
         case .questionNew(let q):
-            if pending.opened(q) { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
+            if pending.opened(q) { nudge() }
+        case .taskAlert(let alert):
+            guard snapshot?.taskAlerts.contains(where: { $0.id == alert.id }) != true else { return }
+            snapshot?.taskAlerts.insert(alert, at: 0)
+            if (snapshot?.taskAlerts.count ?? 0) > 50 { snapshot?.taskAlerts.removeLast() }
+            guard foregroundAlerts.show(alert, muted: mutedAlerts, quiet: quietInApp) else { return }
+            let message = String(alert.message.prefix(100))
+            alertTimer?.cancel()
+            taskAlert = message
+            UIAccessibility.post(notification: .announcement, argument: message)
+            alertTimer = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(7))
+                if !Task.isCancelled { self?.taskAlert = nil }
+            }
         case .stateChanged:
             scheduleRefresh()
         case .terminalUpdate(let u):
@@ -623,7 +942,7 @@ final class AppModel {
             terminalInfos[u.sessionId] = u.info
             statuses.note(u.sessionId, u.info.status)
             if u.info.needsTerminal == true && !wasNeeds {
-                UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                nudge()
             }
             // Desktop resumed an exited session with the same sessionId (继续):
             // the previous Mirror watcher ended on exit, so re-subscribe now.
@@ -738,7 +1057,7 @@ final class AppModel {
         let state = TerminalMirrorState(workspaceID: ws, sessionID: sid)
         terminalMirrors[sid] = state
         guard let s = session else {
-            state.fail("尚未连接到电脑")
+            state.fail(String(localized: "尚未连接到电脑"))
             return state
         }
         resubscribeTerminalMirror(state, on: s)
@@ -775,7 +1094,7 @@ final class AppModel {
 
     // MARK: actions
 
-    private func live() throws -> RemoteSession {
+    func live() throws -> RemoteSession {
         guard let s = session else { throw AlcoveError.notConnected }
         return s
     }
@@ -922,12 +1241,13 @@ final class AppModel {
 
     func loadBotHistory(_ botID: String) async {
         guard let s = session, !botLoading.contains(botID) else { return }
-        let gen = generation
+        let desk = activeID
         botLoading.insert(botID)
         defer { botLoading.remove(botID) }
         do {
             let res = try await s.botHistory(botID: botID)
-            guard gen == generation else { return }
+            // The same desktop's answer holds after its session was replaced.
+            guard desk == activeID else { return }
             var merged = res.messages
             for existing in botMessages[botID] ?? [] where !merged.contains(where: { $0.id == existing.id }) {
                 merged.append(existing)

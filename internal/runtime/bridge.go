@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/redact"
 	"github.com/yiyiSmallti/precinct-alcove/internal/hostipc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
 )
@@ -23,9 +24,20 @@ import (
 // here and are passed to the Answerer (the UI). Each decision is appended to
 // an audit log (PRD F3: every approval decision has a local record).
 type Bridge struct {
+	remote   sync.Map // runtime id to authenticated task owner
 	Answerer Answerer
+	// Review gives a delegated task's dispatcher first refusal. A zero result
+	// follows the normal local/remote path. Both paths share the audit log.
+	Review func(context.Context, string, string, *ApprovalRequest, *QuestionRequest) ReviewResult
+	// ChatGPTAccess resolves only the account bound to the authenticated Index process.
+	ChatGPTAccess func(runtimeID string) (string, error)
+	// ZCodeAccess resolves the short-lived ZCode 4.0 PAT bound to the authenticated Index process.
+	ZCodeAccess func(runtimeID string) (string, error)
 	// AuditLog is a JSONL file; empty disables the record.
 	AuditLog string
+	// Redact, when set, masks secret values in each audit record before it is
+	// written.
+	Redact func(string) string
 	// OnLive receives the bundle's session.live notifications (what a
 	// running command prints, the summary a compaction is writing) as
 	// runtime events of the runtime that sent them; nil drops them.
@@ -47,6 +59,12 @@ type Bridge struct {
 	// (requests are served on goroutines, notifications in order).
 	early map[string]time.Time
 	logMu sync.Mutex
+}
+
+type ReviewResult struct {
+	By      string
+	Outcome string
+	Answers []Answer
 }
 
 // Approval outcomes the bundle accepts.
@@ -220,6 +238,9 @@ func (b *Bridge) launchEnv(runtimeID string) []string {
 
 // Call sends runtimeID's bundle a request (e.g. session.cancel).
 func (b *Bridge) Call(ctx context.Context, runtimeID, method string, params, out any) error {
+	if v, ok := b.remote.Load(runtimeID); ok {
+		return v.(*taskClient).link().Call(ctx, "bridge."+method, params, out)
+	}
 	a := b.srv.Attachment(runtimeID)
 	if a == nil {
 		return fmt.Errorf("the bridge of runtime %s is not connected", runtimeID)
@@ -229,6 +250,9 @@ func (b *Bridge) Call(ctx context.Context, runtimeID, method string, params, out
 
 // SendNotify sends runtimeID's bundle a notification (e.g. pins.clear).
 func (b *Bridge) SendNotify(ctx context.Context, runtimeID, method string, params any) error {
+	if v, ok := b.remote.Load(runtimeID); ok {
+		return v.(*taskClient).link().Notify(ctx, "bridge."+method, params)
+	}
 	a := b.srv.Attachment(runtimeID)
 	if a == nil {
 		return fmt.Errorf("the bridge of runtime %s is not connected", runtimeID)
@@ -240,7 +264,12 @@ func (b *Bridge) SendNotify(ctx context.Context, runtimeID, method string, param
 func (b *Bridge) Endpoint() string { return b.srv.Endpoint() }
 
 // Attached reports whether runtimeID's bundle is connected.
-func (b *Bridge) Attached(runtimeID string) bool { return b.srv.Attachment(runtimeID) != nil }
+func (b *Bridge) Attached(runtimeID string) bool {
+	if v, ok := b.remote.Load(runtimeID); ok {
+		return v.(*taskClient).attached.Load() == bundleAttached
+	}
+	return b.srv.Attachment(runtimeID) != nil
+}
 
 // hostipc.Handler.
 
@@ -248,14 +277,47 @@ func (b *Bridge) OnAttach(a *hostipc.Attachment) {}
 
 func (b *Bridge) Request(ctx context.Context, a *hostipc.Attachment, method string, params json.RawMessage) (any, error) {
 	switch method {
+	case "model.chatgptAccess":
+		if b.ChatGPTAccess == nil {
+			return nil, errors.New("ChatGPT 登录不可用")
+		}
+		token, err := b.ChatGPTAccess(a.Target)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"access": token}, nil
+	case "model.zcodeAccess":
+		if b.ZCodeAccess == nil {
+			return nil, errors.New("ZCode 登录不可用")
+		}
+		token, err := b.ZCodeAccess(a.Target)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"access": token}, nil
 	case "approval.ask":
 		var req ApprovalRequest
 		if err := json.Unmarshal(params, &req); err != nil {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
 		}
+		link := ctx
 		ctx, done := b.track(ctx, a.Target, req.RequestID)
 		defer done()
-		outcome, err := b.Answerer.Approve(ctx, a.Target, req)
+		var review ReviewResult
+		if b.Review != nil {
+			review = b.Review(ctx, a.Target, req.SessionID, &req, nil)
+		}
+		outcome := review.Outcome
+		var err error
+		if review.By == "" && ctx.Err() == nil {
+			outcome, err = b.Answerer.Approve(ctx, a.Target, req)
+		}
+		if a.Conn == nil && link.Err() != nil {
+			// Only this window's connection to the background task is gone.
+			// The request is still open there and is asked again: nothing
+			// was decided, so nothing is recorded.
+			return nil, link.Err()
+		}
 		if ctx.Err() != nil {
 			outcome, err = Cancelled, nil
 		}
@@ -268,6 +330,9 @@ func (b *Bridge) Request(ctx context.Context, a *hostipc.Attachment, method stri
 		// No record, no grant (PRD F3): the bundle turns an error into
 		// "unavailable", which dsh treats as not allowed.
 		rec := map[string]any{"kind": "approval", "runtime": a.Target, "request": req, "outcome": outcome}
+		if review.By != "" {
+			rec["reviewedBy"] = review.By
+		}
 		if b.Annotate != nil {
 			for k, v := range b.Annotate(a.Target, req.SessionID) {
 				rec[k] = v
@@ -287,11 +352,25 @@ func (b *Bridge) Request(ctx context.Context, a *hostipc.Attachment, method stri
 		}
 		ctx, done := b.track(ctx, a.Target, req.RequestID)
 		defer done()
-		answers, err := b.Answerer.AnswerQuestions(ctx, a.Target, req)
+		var review ReviewResult
+		if b.Review != nil {
+			review = b.Review(ctx, a.Target, req.SessionID, nil, &req)
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		answers := review.Answers
+		var err error
+		if review.By == "" {
+			answers, err = b.Answerer.AnswerQuestions(ctx, a.Target, req)
+		}
 		if err != nil {
 			return nil, err
 		}
 		rec := map[string]any{"kind": "questions", "runtime": a.Target, "request": req, "answers": answers}
+		if review.By != "" {
+			rec["reviewedBy"] = review.By
+		}
 		if b.Annotate != nil {
 			for k, v := range b.Annotate(a.Target, req.SessionID) {
 				rec[k] = v
@@ -396,6 +475,7 @@ func (b *Bridge) OnDetach(a *hostipc.Attachment) {
 type pendingReq struct {
 	runtime string
 	cancel  context.CancelFunc
+	ctx     context.Context // which ask this is: an id may be asked again
 }
 
 func (b *Bridge) track(ctx context.Context, runtime, id string) (context.Context, func()) {
@@ -404,7 +484,7 @@ func (b *Bridge) track(ctx context.Context, runtime, id string) (context.Context
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	b.mu.Lock()
-	b.cancels[id] = pendingReq{runtime: runtime, cancel: cancel}
+	b.cancels[id] = pendingReq{runtime: runtime, cancel: cancel, ctx: ctx}
 	if _, ok := b.early[id]; ok {
 		delete(b.early, id)
 		cancel() // withdrawn before it got here
@@ -412,7 +492,9 @@ func (b *Bridge) track(ctx context.Context, runtime, id string) (context.Context
 	b.mu.Unlock()
 	return ctx, func() {
 		b.mu.Lock()
-		delete(b.cancels, id)
+		if b.cancels[id].ctx == ctx {
+			delete(b.cancels, id)
+		}
 		b.mu.Unlock()
 		cancel()
 	}
@@ -428,6 +510,9 @@ func (b *Bridge) audit(rec map[string]any) error {
 	line, err := json.Marshal(rec)
 	if err != nil {
 		return err
+	}
+	if b.Redact != nil {
+		line = redact.Bytes(line, b.Redact)
 	}
 	b.logMu.Lock()
 	defer b.logMu.Unlock()

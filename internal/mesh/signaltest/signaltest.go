@@ -246,7 +246,7 @@ func (s *Server) desktop(c *websocket.Conn) {
 			_ = d.send(s.joinGroup(rid, m))
 			continue
 		}
-		if json.Unmarshal([]byte(raw), &m) != nil || m.T != "answer" || len(m.SID) != 16 || len(m.Sealed) == 0 || len(m.Sealed) > 1024 {
+		if json.Unmarshal([]byte(raw), &m) != nil || m.T != "answer" || len(m.SID) != 16 || len(m.Sealed) == 0 || len(m.Sealed) > 8192 {
 			continue
 		}
 		s.mu.Lock()
@@ -288,7 +288,7 @@ func (s *Server) phone(c *websocket.Conn) {
 		s.relayRequest(c, rid, n, ip, p)
 		return
 	}
-	if p.T != "punch" || len(p.SID) != 16 || len(p.Proof) != 32 || len(p.Sealed) == 0 || len(p.Sealed) > 1024 {
+	if p.T != "punch" || len(p.SID) != 16 || len(p.Proof) != 32 || len(p.Sealed) == 0 || len(p.Sealed) > 8192 {
 		sendErr(c, "bad_request")
 		return
 	}
@@ -521,12 +521,14 @@ func (s *Server) relayEnd(sid string, sess *session, side int, c *websocket.Conn
 	both := sess.ends[0] != nil && sess.ends[1] != nil
 	s.mu.Unlock()
 	if both {
-		for _, e := range sess.ends {
-			_ = frames.Send(e, frame{data: []byte(`{"t":"ready"}`)})
-		}
+		// Counted before either end hears of it: a test reads the count as
+		// soon as its dial returns.
 		s.mu.Lock()
 		s.relays++
 		s.mu.Unlock()
+		for _, e := range sess.ends {
+			_ = frames.Send(e, frame{data: []byte(`{"t":"ready"}`)})
+		}
 		close(sess.ready)
 	}
 	select {

@@ -6,13 +6,13 @@ import SwiftUI
 struct PairView: View {
     var onboarding = false
     @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
     @State private var code = ""
     @State private var name = ""
     @State private var busy = false
     @State private var error: String?
-    @State private var paired: TrustedDesktop?
     @FocusState private var typing: Bool
+
+    private var paired: TrustedDesktop? { model.unverified }
 
     var body: some View {
         ScrollView {
@@ -25,7 +25,7 @@ struct PairView: View {
         .scrollDismissesKeyboard(.interactively)
         .pcGround()
         .safeAreaInset(edge: .bottom) { bottomBar }
-        .navigationTitle(onboarding ? "" : paired == nil ? "添加电脑" : "核对安全码")
+        .navigationTitle(onboarding ? "" : paired == nil ? String(localized: "添加电脑") : String(localized: "核对安全码"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(onboarding ? .hidden : .automatic, for: .navigationBar)
         .navigationBarBackButtonHidden(busy || paired != nil)
@@ -36,10 +36,18 @@ struct PairView: View {
     // MARK: the form
 
     private var form: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: 14) {
             hero
             DesktopPath()
-            QRScanBox(ratio: 1.2, paused: busy) { scanned in
+            HStack {
+                Text("2 · 用手机扫描二维码").font(.subheadline.weight(.semibold))
+                Spacer()
+                Button("改用配对码") { typing = true }
+                    .font(.subheadline)
+                    .frame(minHeight: 44)
+                    .disabled(busy)
+            }
+            QRScanBox(ratio: 1.2, paused: busy || typing) { scanned in
                 code = scanned
                 Task { await pair() }
             }
@@ -79,9 +87,6 @@ struct PairView: View {
                     .overlay(RoundedRectangle(cornerRadius: Pc.rCard, style: .continuous).strokeBorder(Pc.line, lineWidth: 1))
                 }
             }
-            if let error {
-                Banner(tone: .failed, text: error) {}
-            }
         }
         .padding(.horizontal, 20)
         .padding(.top, onboarding ? 28 : 12)
@@ -108,18 +113,19 @@ struct PairView: View {
     @ViewBuilder
     private var bottomBar: some View {
         VStack(spacing: 4) {
+            if let error { Banner(tone: .failed, text: error) {} }
             if let paired {
                 Button("一致，开始使用") {
-                    if !onboarding { dismiss() }
                     model.finishPairing()
                 }
                 .buttonStyle(.pcPrimary)
                 .accessibilityIdentifier("pair-confirm")
                 MismatchButton(desk: paired) {
+                    let done = String(localized: "已取消配对 · 也请在电脑上撤销这部手机")
                     model.forget(paired.id)
-                    self.paired = nil
                     code = ""
-                    error = "已取消配对 · 也请在电脑上撤销这部手机"
+                    // With other computers left, the tabs come back instead.
+                    if model.onboarding { error = done } else { model.notice = done }
                 }
             } else {
                 Button {
@@ -129,7 +135,7 @@ struct PairView: View {
                     if busy {
                         HStack(spacing: 8) { Spinner(size: 16, color: Pc.ink3); Text("正在建立加密连接…") }
                     } else {
-                        Text("配对")
+                        Text("使用配对码连接")
                     }
                 }
                 .buttonStyle(.pcPrimary)
@@ -152,9 +158,9 @@ struct PairView: View {
         error = nil
         model.rename(name)
         do {
-            paired = try await model.pair(code: code)
+            try await model.pair(code: code)
         } catch {
-            self.error = "配对失败：\(error.localizedDescription)"
+            self.error = String(localized: "配对失败：\(error.localizedDescription)")
         }
         busy = false
     }
@@ -169,9 +175,12 @@ private struct DesktopPath: View {
                 .foregroundStyle(Pc.accent)
                 .frame(width: 32, height: 32)
                 .background(Pc.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: Pc.rControl, style: .continuous))
-            Text("设置 › 设备 › 生成配对码")
-                .font(.subheadline)
-                .foregroundStyle(Pc.ink)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("1 · 在电脑上打开 Alcove").fontWeight(.semibold)
+                Text("设置 › 设备 › 生成配对码")
+            }
+            .font(.subheadline)
+            .foregroundStyle(Pc.ink)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 14)
@@ -238,8 +247,8 @@ private struct SafetyCheck: View {
                     HStack(alignment: .top, spacing: 10) {
                         Image(systemName: desk.reachableOutside ? "globe" : "wifi").font(.system(size: 14)).foregroundStyle(Pc.ink3).frame(width: 20)
                         Text(desk.reachableOutside
-                             ? "\(desk.reachNote)。"
-                             : "这台电脑只开了局域网连接：手机离开这个网络后一般连不上。要在外面也能连，在电脑上打开 设置 › 设备 ›「通过 Alcove 服务从外网连接」，或者设置中继，再重新配对。")
+                             ? NSLocalizedString(desk.reachNote, comment: "")
+                             : String(localized: "这台电脑只开了局域网连接：手机离开这个网络后一般连不上。要在外面也能连，在电脑上打开 设置 › 设备 ›「通过 Alcove 服务从外网连接」，或者设置中继，再重新配对。"))
                             .font(.footnote)
                             .foregroundStyle(Pc.ink2)
                             .fixedSize(horizontal: false, vertical: true)
@@ -263,8 +272,8 @@ private struct SafetyCheck: View {
                 .buttonStyle(.plain)
                 if showPrints {
                     VStack(alignment: .leading, spacing: 10) {
-                        fingerprint("电脑", desk.fingerprint)
-                        fingerprint("这部手机", phone)
+                        fingerprint(String(localized: "这台电脑"), desk.fingerprint)
+                        fingerprint(String(localized: "这部手机"), phone)
                     }
                 }
             }
@@ -300,7 +309,7 @@ private struct MismatchButton: View {
             .confirmationDialog("取消和「\(desk.deviceName)」的配对？", isPresented: $asking, titleVisibility: .visible) {
                 Button("取消配对", role: .destructive, action: cancel)
             } message: {
-                Text("也请在电脑上撤销这部手机")
+                Text("这会删除手机上与这台电脑相关的项目列表、草稿、待发送消息和附件，无法恢复。请同时在电脑上撤销这部手机。")
             }
     }
 }

@@ -87,7 +87,8 @@ type previewState struct {
 
 type storedPin struct {
 	alrt.SyncedPin
-	fileHash string
+	fileHash  string
+	imgDigest string // computed outside preview.mu
 }
 
 // ackedPin records only a compact digest of a consumed annotation (never raw
@@ -105,10 +106,15 @@ type ackedPin struct {
 	gen          uint64
 }
 
+type pinStage struct {
+	rev  int64
+	byID map[string]storedPin
+}
+
 type workspacePinBucket struct {
 	runtimeID string
 	rev       int64
-	inFlight  uint64
+	inFlight  *pinStage
 	items     []storedPin
 	acked     map[string]ackedPin
 	// seenAck is ackSeq as of the snapshot rev describes: acknowledgements
@@ -135,7 +141,7 @@ func makeAckedPin(p storedPin, gen uint64) ackedPin {
 		note:         p.Note,
 		mediaType:    p.MediaType,
 		imageOmitted: p.ImageOmitted,
-		imgDigest:    pinImageDigest(p.ImageBase64),
+		imgDigest:    p.imgDigest,
 		gen:          gen,
 	}
 }
@@ -149,19 +155,22 @@ func matchesAckedPin(p storedPin, a ackedPin) bool {
 		p.Note == a.note &&
 		p.MediaType == a.mediaType &&
 		p.ImageOmitted == a.imageOmitted &&
-		pinImageDigest(p.ImageBase64) == a.imgDigest
+		p.imgDigest == a.imgDigest
 }
 
-func samePinPayload(a, b storedPin) bool {
-	return a.ID == b.ID &&
-		a.Path == b.Path &&
-		a.Where == b.Where &&
-		a.Quote == b.Quote &&
-		a.Extra == b.Extra &&
-		a.Note == b.Note &&
-		a.ImageBase64 == b.ImageBase64 &&
-		a.MediaType == b.MediaType &&
-		a.ImageOmitted == b.ImageOmitted
+// A pending send may supersede the acknowledgement for the same pin.
+// Keep a revert to that earlier version until commit or abort tells us
+// which version was last delivered.
+func (b *workspacePinBucket) dropDelivered() {
+	b.items = slices.DeleteFunc(b.items, func(p storedPin) bool {
+		if b.inFlight != nil {
+			if _, staged := b.inFlight.byID[p.ID]; staged {
+				return false
+			}
+		}
+		ack, ok := b.acked[p.ID]
+		return ok && matchesAckedPin(p, ack)
+	})
 }
 
 // served is what the plugins of one runtime serve.
@@ -262,7 +271,7 @@ func (a *App) OpenPreview(ctx context.Context, wsID, path string) (string, error
 	}
 	kind := alrt.KindIndex
 	if w.OwnerName() == workspace.Personal {
-		kind = a.DefaultRuntimeFor("")
+		kind = a.DefaultRuntimeIn(w.ID)
 	}
 	p, err := a.OpenWorkspaceRuntime(ctx, wsID, kind)
 	if err != nil {
@@ -558,7 +567,6 @@ func (a *App) syncPins(ctx context.Context, runtimeID string, w *workspace.Works
 	}
 	entryAckSeq := h.a.preview.ackSeq
 	prevHash := map[string]string{}
-	prevAcked := map[string]ackedPin{}
 	if cur := h.a.preview.ownerBucket(w.ID, runtimeID); cur != nil {
 		if rev < cur.rev {
 			h.a.preview.mu.Unlock()
@@ -569,14 +577,10 @@ func (a *App) syncPins(ctx context.Context, runtimeID string, w *workspace.Works
 				prevHash[p.ID] = p.fileHash
 			}
 		}
-		for id, ap := range cur.acked {
-			prevAcked[id] = ap
-		}
 	}
 	h.a.preview.mu.Unlock()
 
 	stored := make([]storedPin, 0, len(items))
-	stillPresentAcked := map[string]ackedPin{}
 	for _, it := range items {
 		if it.Path == "" || it.Where == "" {
 			continue
@@ -595,13 +599,7 @@ func (a *App) syncPins(ctx context.Context, runtimeID string, w *workspace.Works
 				it.ImageOmitted = "单张截图超过传输上限"
 			}
 		}
-		sp := storedPin{SyncedPin: it}
-		if ack, ok := prevAcked[sp.ID]; ok && matchesAckedPin(sp, ack) {
-			// Retain acknowledgement only while the incoming snapshot still carries the unremoved pin;
-			// once a newer snapshot omits it, the acknowledgement is automatically pruned!
-			stillPresentAcked[sp.ID] = ack
-			continue
-		}
+		sp := storedPin{SyncedPin: it, imgDigest: pinImageDigest(it.ImageBase64)}
 		if !it.Moved {
 			if prev, ok := prevHash[it.ID]; ok {
 				sp.fileHash = prev
@@ -656,40 +654,35 @@ func (a *App) syncPins(ctx context.Context, runtimeID string, w *workspace.Works
 	if h.a.preview.pins == nil {
 		h.a.preview.pins = map[string]*workspacePinBucket{}
 	}
-	var prevInFlight uint64
-	seenAck := entryAckSeq
+	next := &workspacePinBucket{
+		runtimeID: runtimeID, rev: rev, items: stored,
+		acked: make(map[string]ackedPin), seenAck: entryAckSeq,
+	}
+	if prev := h.a.preview.ownerBucket(w.ID, runtimeID); prev != nil {
+		if rev < prev.rev {
+			h.a.preview.mu.Unlock()
+			return nil
+		}
+		if rev == prev.rev {
+			next.seenAck = prev.seenAck
+		}
+		// A repeated snapshot cannot retire acknowledgements made after
+		// its first arrival, including commits while we hashed the files.
+		for id, ack := range prev.acked {
+			if ack.gen > next.seenAck {
+				next.acked[id] = ack
+			}
+		}
+		for _, p := range stored {
+			if ack, ok := prev.acked[p.ID]; ok && matchesAckedPin(p, ack) {
+				next.acked[p.ID] = ack
+			}
+		}
+	}
 	if cur := h.a.preview.pins[w.ID]; cur != nil {
 		if cur.runtimeID == runtimeID {
-			if rev < cur.rev {
-				h.a.preview.mu.Unlock()
-				return nil
-			}
-			prevInFlight = cur.inFlight
-			// Merge ONLY acknowledgements committed while SyncPins was hashing (ap.gen > entryAckSeq),
-			// or, for a repeat of the stored rev, after that rev was first seen (ap.gen > cur.seenAck);
-			// acknowledgements older than the view this snapshot describes that have disappeared from
-			// items stay pruned!
-			if rev == cur.rev {
-				seenAck = cur.seenAck
-			}
-			var concurrentAck bool
-			for id, ap := range cur.acked {
-				if ap.gen > entryAckSeq || (rev == cur.rev && ap.gen > cur.seenAck) {
-					stillPresentAcked[id] = ap
-					concurrentAck = true
-				}
-			}
-			if concurrentAck {
-				filtered := stored[:0]
-				for _, sp := range stored {
-					if ack, ok := stillPresentAcked[sp.ID]; ok && matchesAckedPin(sp, ack) {
-						continue
-					}
-					filtered = append(filtered, sp)
-				}
-				stored = filtered
-			}
-		} else if !h.a.preview.gone[cur.runtimeID] && (cur.runtimeID != other || otherLive) && (len(cur.items) > 0 || cur.inFlight != 0) {
+			next.inFlight = cur.inFlight
+		} else if !h.a.preview.gone[cur.runtimeID] && (cur.runtimeID != other || otherLive) && (len(cur.items) > 0 || cur.inFlight != nil) {
 			// Do not overwrite unsent annotations of another live owner. An
 			// owner whose annotations all went out leaves the bucket free:
 			// a workspace has its runtime, sidecars and MCP servers taking
@@ -700,30 +693,6 @@ func (a *App) syncPins(ctx context.Context, runtimeID string, w *workspace.Works
 			}
 			return errors.New("这个工作区还有别处的标注没发出")
 		} else {
-			if old := h.a.preview.prior[w.ID][runtimeID]; old != nil {
-				if rev < old.rev {
-					h.a.preview.mu.Unlock()
-					return nil
-				}
-				if rev == old.rev {
-					// A repeat of the rev this owner last stored: keep what
-					// was acknowledged after that view.
-					seenAck = old.seenAck
-					for id, ap := range old.acked {
-						if ap.gen > old.seenAck {
-							stillPresentAcked[id] = ap
-						}
-					}
-					filtered := stored[:0]
-					for _, sp := range stored {
-						if ack, ok := stillPresentAcked[sp.ID]; ok && matchesAckedPin(sp, ack) {
-							continue
-						}
-						filtered = append(filtered, sp)
-					}
-					stored = filtered
-				}
-			}
 			// Taking over: remember the previous owner's acknowledgements.
 			if h.a.preview.prior == nil {
 				h.a.preview.prior = map[string]map[string]*workspacePinBucket{}
@@ -735,14 +704,8 @@ func (a *App) syncPins(ctx context.Context, runtimeID string, w *workspace.Works
 		}
 	}
 	delete(h.a.preview.prior[w.ID], runtimeID)
-	h.a.preview.pins[w.ID] = &workspacePinBucket{
-		runtimeID: runtimeID,
-		rev:       rev,
-		inFlight:  prevInFlight,
-		items:     stored,
-		acked:     stillPresentAcked,
-		seenAck:   seenAck,
-	}
+	next.dropDelivered()
+	h.a.preview.pins[w.ID] = next
 	h.a.preview.mu.Unlock()
 	return nil
 }
@@ -842,35 +805,33 @@ func pinImageExt(mediaType string) (string, bool) {
 // submissions in the same workspace do not consume the same annotations a
 // second time. Calling commit after PromptText succeeds consumes only items
 // whose content still matches the staged snapshot (retaining any edits or new
-// pins added while PromptText was in flight) and notifies pins.clear when none
-// remain; calling abort releases the reservation and cleans up staged files so
-// a retry resends them.
+// pins added while PromptText was in flight) and notifies pins.clear for the
+// delivered versions. Abort releases the reservation and removes staged files.
 func (a *App) StageWorkspacePins(wsID string) (prefix string, count int, commit func(), abort func()) {
 	nop := func() {}
 	a.preview.mu.Lock()
 	b := a.preview.pins[wsID]
-	if b == nil || len(b.items) == 0 || b.inFlight != 0 {
+	if b == nil || len(b.items) == 0 || b.inFlight != nil {
 		a.preview.mu.Unlock()
 		return "", 0, nop, nop
 	}
 	a.preview.stageSeq++
 	seq := a.preview.stageSeq
-	b.inFlight = seq
 	items := slices.Clone(b.items)
+	stage := &pinStage{rev: b.rev, byID: make(map[string]storedPin, len(items))}
+	for _, p := range items {
+		stage.byID[p.ID] = p
+	}
+	b.inFlight = stage
 	rtID := b.runtimeID
-	snapRev := b.rev
 	a.preview.mu.Unlock()
 
 	w, _ := a.Workspaces.Find(wsID)
 	pinsDir := filepath.Join(a.Layout.RunDir(), "pins")
 	pictured := 0
 	var writtenFiles []string
-	stagedByID := make(map[string]storedPin, len(items))
 	lines := make([]string, 0, len(items))
 	for i, p := range items {
-		if p.ID != "" {
-			stagedByID[p.ID] = p
-		}
 		hasImg := p.ImageBase64 != "" && p.MediaType != ""
 		where := p.Where
 		if hasImg || p.ImageOmitted != "" {
@@ -944,16 +905,11 @@ func (a *App) StageWorkspacePins(wsID string) (prefix string, count int, commit 
 		once.Do(func() {
 			var ackItems []map[string]string
 			a.preview.mu.Lock()
-			if cur := a.preview.pins[wsID]; cur != nil && cur.runtimeID == rtID {
-				if cur.inFlight == seq {
-					cur.inFlight = 0
-				}
-				if cur.acked == nil {
-					cur.acked = map[string]ackedPin{}
-				}
+			if cur := a.preview.pins[wsID]; cur != nil && cur.inFlight == stage {
+				cur.inFlight = nil
 				a.preview.ackSeq++
 				ackGen := a.preview.ackSeq
-				for id, st := range stagedByID {
+				for id, st := range stage.byID {
 					cur.acked[id] = makeAckedPin(st, ackGen)
 					ackItems = append(ackItems, map[string]string{
 						"id":    st.ID,
@@ -964,17 +920,10 @@ func (a *App) StageWorkspacePins(wsID string) (prefix string, count int, commit 
 						"note":  st.Note,
 					})
 				}
-				if cur.rev == snapRev {
+				if cur.rev == stage.rev {
 					cur.items = nil
 				} else {
-					kept := cur.items[:0]
-					for _, it := range cur.items {
-						staged, ok := stagedByID[it.ID]
-						if !ok || !samePinPayload(it, staged) {
-							kept = append(kept, it)
-						}
-					}
-					cur.items = kept
+					cur.dropDelivered()
 				}
 			}
 			a.preview.mu.Unlock()
@@ -987,8 +936,9 @@ func (a *App) StageWorkspacePins(wsID string) (prefix string, count int, commit 
 	abort = func() {
 		once.Do(func() {
 			a.preview.mu.Lock()
-			if cur := a.preview.pins[wsID]; cur != nil && cur.inFlight == seq {
-				cur.inFlight = 0
+			if cur := a.preview.pins[wsID]; cur != nil && cur.inFlight == stage {
+				cur.inFlight = nil
+				cur.dropDelivered()
 			}
 			a.preview.mu.Unlock()
 			for _, fp := range writtenFiles {

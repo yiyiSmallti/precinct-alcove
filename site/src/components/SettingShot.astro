@@ -1,0 +1,28 @@
+---
+import type { ImageMetadata } from 'astro';
+import type { Setting } from '../lib/settings';
+interface Props { name: string; title: string; rows: Setting[] }
+const { name, title, rows } = Astro.props;
+const images = import.meta.glob<{ default: ImageMetadata }>('../assets/manual/*.webp', { eager: true });
+const image = images['../assets/manual/'+name+'.webp'].default;
+if (image.width*9 !== image.height*16 || rows.some(row => row.slice(3).some(n => +n < 0 || +n > 100))) {
+  throw new Error('Invalid screenshot for '+name);
+}
+---
+<div class="shot">
+  <a href={image.src} class="enlarge" aria-label={'放大查看「'+title+'」截图'}>
+    <img loading="lazy" decoding="async" src={image.src} alt={'Alcove 客户端 · '+title} width={image.width} height={image.height} />
+  </a>
+  {rows.map(([key,label,,x,y], index) =>
+    <a href={'#'+key} class="pin" title={label} aria-label={`${index+1} · ${label}`} style={`left:${x}%;top:${y}%`}>{index+1}</a>
+  )}
+</div>
+<style>
+  .shot { display:block; position:relative; aspect-ratio:16/9; width:100%; box-shadow:0 0 0 1px var(--pc-line-strong),0 4px 12px #17233709; border-radius:9px; overflow:hidden; background:#f4f6f7; container-type:inline-size; }
+  .enlarge { display:block; cursor:zoom-in; }
+  img { display:block; width:100%; height:auto; }
+  .pin { position:absolute; transform:translate(-50%,-50%); width:clamp(12px,3.35cqw,34px); aspect-ratio:1; display:grid; place-items:center; background:#0759a0; color:white; border-radius:50%; box-shadow:0 0 0 1.5px white,0 1px 5px #00214166; font:700 clamp(10px,1.8cqw,18px)/1 system-ui; text-decoration:none; }
+  .pin:hover,.pin:focus-visible,.pin:target { background:#003467; outline:2px solid white; z-index:1; }
+  .pin[hidden] { display:none; }
+  :global(dialog) .enlarge { cursor:zoom-out; }
+</style>

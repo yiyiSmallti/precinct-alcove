@@ -16,15 +16,22 @@ import (
 )
 
 type fakeUpdater struct {
-	mu         sync.Mutex
-	source     string
-	release    *update.Release
-	installed  bool
-	relaunched bool
-	fail       int // Install fails this many times first
+	mu          sync.Mutex
+	source      string
+	prereleases bool
+	release     *update.Release
+	installed   bool
+	relaunched  bool
+	fail        int // Install fails this many times first
 }
 
 func (f *fakeUpdater) Enabled() bool { return true }
+
+func (f *fakeUpdater) SetPrereleases(on bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.prereleases = on
+}
 
 func (f *fakeUpdater) SetSource(base string) error {
 	if base != "" {
@@ -74,6 +81,20 @@ func TestUpdates(t *testing.T) {
 	s.mu.Lock()
 	s.page, s.prefs.tab = PageSettings, tabOther
 	s.mu.Unlock()
+	// Settings puts the sidebar away: its offer is looked for on 看板, and
+	// the window goes back to settings after.
+	inSidebar := func(fn func()) {
+		t.Helper()
+		s.mu.Lock()
+		s.page = PageTasks
+		s.mu.Unlock()
+		tt.Frame()
+		fn()
+		s.mu.Lock()
+		s.page = PageSettings
+		s.mu.Unlock()
+		tt.Frame()
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -87,6 +108,11 @@ func TestUpdates(t *testing.T) {
 	if tt.HasText("重启更新到") || hasExact(tt, "重启更新") {
 		t.Fatalf("restart offered with nothing downloaded: %q", tt.Texts())
 	}
+	inSidebar(func() {
+		if tt.HasText("重启更新到") {
+			t.Fatalf("restart offered with nothing downloaded: %q", tt.Texts())
+		}
+	})
 
 	// A new version found is downloaded on its own; the sidebar and the
 	// settings then offer the restart.
@@ -97,13 +123,15 @@ func TestUpdates(t *testing.T) {
 		t.Fatal(err)
 	}
 	until(t, tt, s, func() bool { return s.updates.installed == "0.2.0" })
-	if !tt.HasText("修了托盘图标") || !tt.HasText("重启更新到 0.2.0") || !hasExact(tt, "重启更新") {
+	if !tt.HasText("修了托盘图标") || !hasExact(tt, "重启更新") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
 	shot(t, tt, "update-ready")
-	if err := tt.Click("重启更新到 0.2.0"); err != nil {
-		t.Fatal(err)
-	}
+	inSidebar(func() {
+		if err := tt.Click("重启更新到 0.2.0"); err != nil {
+			t.Fatal(err)
+		}
+	})
 	f.mu.Lock()
 	ok := f.installed && f.relaunched
 	f.installed, f.relaunched = false, false
@@ -114,7 +142,7 @@ func TestUpdates(t *testing.T) {
 
 	// A download that fails says why, offers to try again, and tries again
 	// by itself after RetryAfter.
-	RetryAfter = 50 * time.Millisecond
+	RetryAfter = 2 * time.Second // long enough to see the failure first, on a busy machine too
 	defer func() { RetryAfter = 30 * time.Minute }()
 	f.mu.Lock()
 	f.release, f.fail = &update.Release{Version: "0.3.0"}, 1
@@ -127,20 +155,27 @@ func TestUpdates(t *testing.T) {
 		t.Fatalf("failure not shown: %q", tt.Texts())
 	}
 	// The 0.2.0 already downloaded stays restartable meanwhile.
-	if !tt.HasText("重启更新到 0.2.0") {
-		t.Fatalf("0.2.0 restart gone: %q", tt.Texts())
-	}
+	inSidebar(func() {
+		if !tt.HasText("重启更新到 0.2.0") {
+			t.Fatalf("0.2.0 restart gone: %q", tt.Texts())
+		}
+	})
 	until(t, tt, s, func() bool { return s.updates.installed == "0.3.0" })
-	if !tt.HasText("重启更新到 0.3.0") || tt.HasText("重新下载") {
+	if tt.HasText("重新下载") {
 		t.Fatalf("retry not done: %q", tt.Texts())
 	}
+	inSidebar(func() {
+		if !tt.HasText("重启更新到 0.3.0") {
+			t.Fatalf("retry not done: %q", tt.Texts())
+		}
+	})
 
-	// 自动下载更新 off: a new version waits for 下载, and the setting is
-	// saved; turned on again, the waiting version downloads.
-	if err := tt.Click("自动下载新版本"); err != nil {
+	// 更新方式 set to 仅提示: a new version waits for 下载, and the setting is
+	// saved; switched back to 自动下载, the waiting version downloads.
+	if err := tt.Click("仅提示"); err != nil {
 		t.Fatal(err)
 	}
-	until(t, tt, s, func() bool { st, _ := s.App.Settings(); return st.ManualUpdates })
+	until(t, tt, s, func() bool { st, _ := s.App.Settings(); return st.ManualUpdates && st.UpdateMode == update.ModeNotify })
 	f.mu.Lock()
 	f.release = &update.Release{Version: "0.4.0"}
 	f.mu.Unlock()
@@ -152,11 +187,11 @@ func TestUpdates(t *testing.T) {
 		t.Fatalf("downloaded with 自动下载更新 off: %q", tt.Texts())
 	}
 	shot(t, tt, "update-manual")
-	if err := tt.Click("自动下载新版本"); err != nil {
+	if err := tt.Click("自动下载"); err != nil {
 		t.Fatal(err)
 	}
 	until(t, tt, s, func() bool { return s.updates.installed == "0.4.0" })
-	until(t, tt, s, func() bool { st, _ := s.App.Settings(); return !st.ManualUpdates })
+	until(t, tt, s, func() bool { st, _ := s.App.Settings(); return !st.ManualUpdates && st.UpdateMode == update.ModeAuto })
 
 	// 更新源: a bad URL is refused and not saved; a mirror is saved and used.
 	s.mu.Lock()

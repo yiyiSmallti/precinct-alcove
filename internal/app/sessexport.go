@@ -230,6 +230,7 @@ func (a *App) exportFlush(v *expView, reason string) {
 			break // keep indexes stable: only the finished prefix
 		}
 		c := *e
+		c.AgentEntries, c.AgentSeq = nil, 0 // the export ledger contains the summary only
 		c.Key = ""
 		entries = append(entries, c)
 	}
@@ -385,7 +386,7 @@ func (a *App) exportDiff(w *workspace.Workspace, task *tasks.Task, why string) {
 	if _, ok := a.Export.Lookup(w.ID, task.ID, ""); !ok {
 		return
 	}
-	d, err := worktree.DiffWorktree(task.Worktree)
+	d, err := a.WorkspaceDiff(w.ID, task.Worktree)
 	if err != nil {
 		a.pluginLog("host", "warn", "session export diff: "+err.Error())
 		return
@@ -497,6 +498,9 @@ func (a *App) knownSecrets() []sessexport.Secret {
 	defer a.exp.secMu.Unlock()
 	for val, name := range a.exp.secrets {
 		out = append(out, sessexport.Secret{Name: name, Value: val})
+	}
+	for _, p := range a.projectSecretPairs() {
+		out = append(out, sessexport.Secret{Name: p.Name, Value: p.Value})
 	}
 	return out
 }

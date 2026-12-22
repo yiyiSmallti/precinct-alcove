@@ -29,26 +29,65 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/cli"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/paths"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/skillshare"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	"github.com/yiyiSmallti/precinct-alcove/internal/sandbox"
 	"github.com/yiyiSmallti/precinct-alcove/internal/shell"
-	"github.com/yiyiSmallti/precinct-alcove/internal/update"
 )
 
 // Version is the version of a build without mygo.json's (go run).
 var Version = "0.1.0-dev"
 
 func main() {
+	if runCodexAccount() || sshPrompt() {
+		return
+	}
+	if handled, err := app.RunGitNativeCLI(); handled {
+		if err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	// Inside a Linux bot sandbox this binary is the sandbox's init process.
 	if sandbox.IsInit(os.Args) {
 		sandbox.InitMain(os.Args)
 	}
+	if cli.Wanted(os.Args) {
+		os.Exit(runCLI(os.Args[1:]))
+	}
+	if queueWanted(os.Args) {
+		if err := runQueue(os.Args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if terminalDaemonMain() {
+		return
+	}
+	if runtime.GOOS == "darwin" {
+		if err := agents.RestoreDesktopPATH(); err != nil {
+			log.Printf("setting the login PATH: %v", err)
+		}
+	}
+	if len(os.Args) >= 2 && os.Args[1] == app.MCPBridgeFlag {
+		if len(os.Args) != 4 {
+			os.Exit(2)
+		}
+		if err := app.RunMCPBridge(os.Args[2], os.Args[3]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	// Without a window (ADR 0017 第 2 期): no MyGo app at all.
 	if hostWanted(os.Args) {
-		if err := runHost(); err != nil {
+		attachConsole()
+		if err := hostCommand(os.Args[1:]); err != nil {
 			log.Fatal(err)
 		}
 		return
@@ -131,13 +170,17 @@ func main() {
 		log.Fatal(err)
 	}
 	s := shell.New(nil)
-	s.Version, s.Updater = Version, &update.MyGo{}
+	s.LoadLanguage(data)
+	updater := &desktopUpdater{}
+	s.Version, s.Updater = Version, updater
 	cfg.Answerer, cfg.SidecarUI, cfg.Inbox, cfg.Browser, cfg.Pane = s, s, s.Inbox, s, s
 	cfg.ConfirmInstall, cfg.PluginsChanged = s.ConfirmInstall, s.PluginsChanged
 	cfg.RuntimesChanged = s.RuntimesChanged
 	cfg.TaskChanged = s.TaskChanged
 	cfg.SoulChanged = s.SoulChanged
+	connectNotices(&cfg, s)
 	cfg.ConfirmTask = s.ConfirmTask
+	cfg.ConfirmVault = s.ConfirmVault
 	// The plugin market ships with Alcove (installer/stage-market.sh).
 	// A window of a resident host runs no plugins of its own: the host's show.
 	if hostData == "" {
@@ -149,8 +192,16 @@ func main() {
 		log.Fatal(err)
 	}
 	s.App = a
+	tasksOwner := taskDaemon(data)
+	taskCtx, cancelTasks := context.WithCancel(context.Background())
+	defer cancelTasks()
+	if hostData == "" {
+		a.Runtimes.Background = tasksOwner.TaskConnection
+		s.EnableTerminalDaemon(data)
+	}
 	a.Terminals = s
 	a.OnEvent, a.OnRuntimeExit = s.OnEvent, s.OnExit
+	a.OnBackgroundNote = s.BackgroundNote
 	a.OnSessionNotice = func(string) {
 		if p := s.Post; p != nil {
 			p(func() {})
@@ -158,51 +209,200 @@ func main() {
 	}
 	a.OnSidecarState = s.OnSidecarState
 
-	// Quitting hangs up running terminal sessions (ADR 0014 决定 8) and
-	// interrupts running tasks: ask first. Closing the window does neither,
+	// Ask before interrupting work. Closing the window does neither,
 	// Alcove stays in the menu bar (ADR 0017). Dialog.Message waits for the
 	// main thread, so it runs aside and quits again once the user agrees.
-	var quitAgreed atomic.Bool
+	var quitAgreed, asking, updateAsking atomic.Bool
 	var bg *background
+	var editsAgreed atomic.Bool
+	updater.request = func() {
+		if !updateAsking.CompareAndSwap(false, true) {
+			return
+		}
+		go func() {
+			defer updateAsking.Store(false)
+			approved := false
+			defer func() {
+				if !approved {
+					editsAgreed.Store(false)
+				}
+			}()
+
+			// Do the same save check as a normal quit, before the update
+			// helper is started. A canceled confirmation must leave no helper
+			// behind waiting for this process.
+			if !editsAgreed.Load() && s.EditsUnsaved() {
+				if n := s.SaveEdits(); n > 0 {
+					where := "回到右栏的编辑器里可以保存它们。"
+					if s.EditsAside() {
+						where = "这些文件在这台电脑上：先从正在看的设备切回本机，再到右栏的编辑器里保存。"
+					}
+					if far := s.RemoteEdits(); far == n {
+						where = "这些文件在另一台设备上：切到那台设备，在右栏打开它们再保存。"
+					} else if far > 0 {
+						where += fmt.Sprintf("其中 %d 个在另一台设备上，要切到那台设备保存。", far)
+					}
+					r, err := mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning,
+						Title: "更新 Alcove", Message: fmt.Sprintf("有 %d 个文件还没保存，更新会丢掉这些修改。", n),
+						Detail: where, Buttons: []string{"不保存并更新", "取消更新"}, DefaultButton: 1, CancelButton: 1,
+						DestructiveButtons: []int{0}})
+					if err != nil || r.Button != 0 {
+						return
+					}
+				}
+				editsAgreed.Store(true)
+			}
+
+			local := s.WindowBoundTasks()
+			running, _ := s.Activity()
+			if hostData == "" {
+				running += a.PendingBackgroundTasks()
+			}
+			if running > 0 {
+				r, err := mygo.Dialog.Message(updateQuitOptions(running, local))
+				if err != nil || r.Button != 0 {
+					return
+				}
+				if err := endBeforeQuit(func() error {
+					if err := s.StopTerminalDaemon(); err != nil {
+						return err
+					}
+					if hostData == "" {
+						if err := a.StopBackgroundTasks(context.Background()); err != nil {
+							return err
+						}
+						return tasksOwner.Stop()
+					}
+					return nil
+				}, s.HangUpTerminals); err != nil {
+					mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning, Title: "更新未完成", Message: "无法确认后台任务已结束，Alcove 保持打开。", Detail: err.Error()})
+					return
+				}
+			}
+
+			approved = true
+			quitAgreed.Store(true)
+			updater.relaunchNow()
+		}()
+	}
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
-		terms := s.RunningTerminals()
+		// Files being edited are saved, or asked about, first.
+		if !editsAgreed.Load() && s.EditsUnsaved() {
+			e.PreventDefault()
+			go func() {
+				if n := s.SaveEdits(); n > 0 {
+					where := "回到右栏的编辑器里可以保存它们。"
+					if s.EditsAside() {
+						where = "这些文件在这台电脑上：先从正在看的设备切回本机，再到右栏的编辑器里保存。"
+					}
+					if far := s.RemoteEdits(); far == n {
+						where = "这些文件在另一台设备上：切到那台设备，在右栏打开它们再保存。"
+					} else if far > 0 {
+						where += fmt.Sprintf("其中 %d 个在另一台设备上，要切到那台设备保存。", far)
+					}
+					r, err := mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning,
+						Title: "退出 Alcove", Message: fmt.Sprintf("有 %d 个文件还没保存，退出会丢掉这些修改。", n),
+						Detail:  where,
+						Buttons: []string{"不保存并退出", "取消"}, DefaultButton: 1, CancelButton: 1, DestructiveButtons: []int{0}})
+					if err != nil || r.Button != 0 {
+						updater.restarting.Store(false)
+						return
+					}
+				}
+				editsAgreed.Store(true)
+				if updater.restarting.Load() {
+					mygo.App.Relaunch()
+				} else {
+					mygo.App.Quit()
+				}
+			}()
+			return
+		}
+		restarting := updater.restarting.Swap(false)
+		local := s.WindowBoundTasks()
 		running, _ := s.Activity()
-		if running == 0 || quitAgreed.Load() {
+		if hostData == "" {
+			running += a.PendingBackgroundTasks()
+		}
+		if quitAgreed.Load() || !asking.Load() && (running == 0 || restarting && local == 0) {
 			if bg != nil {
 				bg.quitting.Store(true)
 			}
 			return
 		}
 		e.PreventDefault()
+		if !asking.CompareAndSwap(false, true) {
+			return
+		}
 		go func() {
-			msg := fmt.Sprintf("有 %d 个任务在跑，退出会中断它们。", running)
-			detail := "任务的对话都已保存；重新打开 Alcove 后可以接着让它做。只想收起窗口的话，关掉窗口就行，Alcove 会留在菜单栏里继续跑。"
-			if terms > 0 {
-				msg = fmt.Sprintf("有 %d 个任务在跑，其中 %d 个是终端会话，退出会中断它们。", running, terms)
-				detail = "挂断前会保存终端内容和对话；重新打开 Alcove 后可以在会话里点「继续」接着用。只想收起窗口的话，关掉窗口就行。"
-			}
-			r, err := mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning,
-				Title: "退出 Alcove", Message: msg, Detail: detail,
-				Buttons: []string{"中断并退出", "取消"}, DefaultButton: 1, CancelButton: 1, DestructiveButtons: []int{0}})
-			if err != nil || r.Button != 0 {
+			defer asking.Store(false)
+			defer func() {
+				if !quitAgreed.Load() {
+					editsAgreed.Store(false) // staying open: files may change again
+				}
+			}()
+			r, err := mygo.Dialog.Message(quitOptions(running, local))
+			if err != nil || r.Button < 0 || r.Button > 1 {
 				return
 			}
-			s.HangUpTerminals()
+			if r.Button == 0 {
+				if s.WindowBoundTasks() > 0 {
+					if bg != nil {
+						mygo.RunOnMain(bg.win.Hide)
+					}
+					return
+				}
+				s.DetachTerminals()
+			} else {
+				if err := endBeforeQuit(func() error {
+					if err := s.StopTerminalDaemon(); err != nil {
+						return err
+					}
+					if hostData == "" {
+						if err := a.StopBackgroundTasks(context.Background()); err != nil {
+							return err
+						}
+						return tasksOwner.Stop()
+					}
+					return nil
+				}, s.HangUpTerminals); err != nil {
+					mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning, Title: "未能全部结束", Message: "无法确认后台任务已结束，Alcove 将保持打开。", Detail: err.Error() + "。请检查守护进程状态后重试。"})
+					return
+				}
+			}
 			quitAgreed.Store(true)
-			mygo.App.Quit()
+			if restarting {
+				mygo.App.Relaunch()
+			} else {
+				mygo.App.Quit()
+			}
 		}()
 	})
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
 		if !quitAgreed.Load() {
-			s.HangUpTerminals()
+			s.DetachTerminals()
 		}
+		s.StopRecovery()
+		s.CloseEdits()
+		cancelTasks()
+		a.Runtimes.DetachTasks()
 		s.ClosePreviewServer()
+		s.CloseFiles()
 		a.Close()
 	})
 	// alcove:// links: the one Alcove was started with, and those of later
 	// starts. They go to the plugins once their sidecars are up.
 	ready := make(chan struct{})
 	mygo.App.OnOpenURL(func(u string) {
+		// A skill share link is this window's: it shows what the link
+		// holds, and nothing is installed before it is confirmed.
+		if link, ok := skillshare.FromDeepLink(u); ok {
+			go func() {
+				<-ready
+				s.OpenSkillLink(link, bg.show)
+			}()
+			return
+		}
 		go func() {
 			<-ready
 			// Attached to a resident host: its plugins take the link.
@@ -231,15 +431,28 @@ func main() {
 		// The window's ground is the system's material, as the Precinct
 		// design system has it: Liquid Glass on the Mac, with the sidebar
 		// on it and the traffic lights over it; Mica on Windows 11.
+		material := mygo.VibrancyNone
 		switch runtime.GOOS {
 		case "darwin":
 			opts.TitleBarStyle = mygo.TitleBarHidden
-			opts.Vibrancy = mygo.VibrancySidebar
+			material = mygo.VibrancySidebar
 		case "windows":
-			opts.Vibrancy = mygo.VibrancyMica
+			material = mygo.VibrancyMica
 		}
+		opts.Vibrancy = material
 		win := mygo.NewWindow(opts)
+		s.MainWindow = win
 		s.Post = win.Update
+		s.EnableOpenUI(win)
+		s.UseSystemKeyboard()
+		s.SetWindowMaterial = func(on bool) {
+			if on {
+				win.SetVibrancy(material)
+				return
+			}
+			win.SetVibrancy(mygo.VibrancyNone)
+		}
+		s.EnableBrowser(win)
 		a.OnPanelTasks = func() { s.PanelTasksChanged(); win.Invalidate() }
 		a.OnLayers = s.OnLayers
 		// The browser's pages keep their sign-ins and site data apart from
@@ -249,10 +462,13 @@ func main() {
 			return win.NewWebView(mygo.WebViewOptions{URL: "about:blank", BackgroundColor: "#ffffff",
 				Page: mygo.PageOptions{Session: browsing, SwipeNavigation: true, PinchZoom: true}})
 		}
-		s.GrowWindow = func(dx int) int { return growWindow(win, dx, opts.MinWidth) }
+		s.ClearWebCache = func() error { return browsing.ClearData(mygo.SiteDataCaches) }
 		s.OpenPath = mygo.Shell.OpenPath
 		s.Reveal = mygo.Shell.ShowItemInFolder
 		s.CopyText = mygo.Clipboard.WriteText
+		s.Trash = mygo.Shell.TrashItem
+		a.TrashItem = mygo.Shell.TrashItem
+		s.WatchDir = shell.WatchDir
 		s.PickFolder = func() (string, error) {
 			dirs, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "选择工作区文件夹", Directory: true, CreateDirectories: true})
 			if err != nil || len(dirs) == 0 {
@@ -265,8 +481,14 @@ func main() {
 				s.Updater.Relaunch()
 			}
 		}, s.KeepAwake)
+		if st, err := a.Settings(); err == nil {
+			bg.apply(st.Interface.Presence()) // before the icon shows
+		}
 		bg.start()
+		s.ApplyPresence = bg.apply
+		s.Raise = bg.show
 		s.OnBackground = bg.set
+		watchNetwork(s.WakeHostLinks)
 		mygo.App.OnSecondInstance(func([]string, string) { bg.show() })
 		// The Dock icon brings back a window closed into the menu bar.
 		mygo.App.OnActivate(func(visible bool) {
@@ -274,25 +496,26 @@ func main() {
 				bg.show()
 			}
 		})
-		// New conversation items: a notification (needs a built app) and
-		// the unread total on the Dock icon. A click opens the conversation.
-		if mygo.NotificationsSupported() {
-			s.Notify = func(plugin, title, subtitle, body string) {
-				n := mygo.NewNotification(mygo.NotificationOptions{Title: title, Subtitle: subtitle, Body: body, Group: plugin})
-				n.OnClick(func() {
-					bg.show()
-					s.OpenInbox(plugin)
-				})
-				if err := n.Show(); err != nil && err != mygo.ErrNotificationsDenied {
-					log.Printf("notification: %v", err)
-				}
-			}
-		}
-		s.SetBadge = mygo.App.Dock.SetBadge
-		s.Active = mygo.App.IsActive
+		installNotifications(s, win, bg)
 		s.SaveFile = func(name string) (string, error) {
-			return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: "导出诊断包", DefaultPath: name,
+			return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: "导出 ZIP 文件", DefaultPath: name,
 				Filters: []mygo.FileFilter{{Name: "Zip", Extensions: []string{"zip"}}}})
+		}
+		s.SaveImage = func(name string) (string, error) {
+			return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: "保存截图", DefaultPath: name,
+				Filters: []mygo.FileFilter{{Name: "PNG 图片", Extensions: []string{"png"}}}})
+		}
+		s.SaveBotFile = func(name string) (string, error) {
+			return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: "导出 Bot", DefaultPath: name,
+				Filters: []mygo.FileFilter{{Name: "Alcove Bot", Extensions: []string{"alcovebot"}}}})
+		}
+		s.PickBotFile = func() (string, error) {
+			files, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "导入 Bot",
+				Filters: []mygo.FileFilter{{Name: "Alcove Bot", Extensions: []string{"alcovebot"}}}})
+			if err != nil || len(files) == 0 {
+				return "", err
+			}
+			return files[0], nil
 		}
 		s.PickFile = func() (string, error) {
 			files, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "选择插件包",
@@ -302,10 +525,33 @@ func main() {
 			}
 			return files[0], nil
 		}
+		s.PickThemeFile = func() (string, error) {
+			files, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "导入主题",
+				Filters: []mygo.FileFilter{{Name: "主题文件", Extensions: []string{"json", "jsonc", "yaml", "yml"}}}})
+			if err != nil || len(files) == 0 {
+				return "", err
+			}
+			return files[0], nil
+		}
+		s.PickCookies = func() (string, error) {
+			files, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "导入登录",
+				Filters: []mygo.FileFilter{{Name: "Cookie 文件", Extensions: []string{"json", "txt"}}}})
+			if err != nil || len(files) == 0 {
+				return "", err
+			}
+			return files[0], nil
+		}
+		s.SaveThemeFile = func(name string) (string, error) {
+			return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: "导出主题", DefaultPath: name,
+				Filters: []mygo.FileFilter{{Name: "Alcove 主题", Extensions: []string{"json"}}}})
+		}
 		s.PickImages = func() ([]string, error) {
 			return mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "选择图片", Multiple: true,
 				Filters: []mygo.FileFilter{{Name: "图片", Extensions: []string{"png", "jpg", "jpeg", "gif", "webp"}}}})
 		}
+		s.SetTerminalStore(hostData, func() ([]string, error) {
+			return mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "导入终端配置或主题", Multiple: true})
+		})
 		s.PickFiles = func() ([]string, error) {
 			return mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "添加附件", Multiple: true})
 		}
@@ -315,6 +561,11 @@ func main() {
 				s.StartFailed(err)
 			}
 			s.Load()
+			s.CheckStartupFlows()
+			if hostData == "" {
+				s.StartRecovery()
+				go a.RestoreBackgroundTasks(taskCtx)
+			}
 			if hostData != "" {
 				// The tasks run in the resident host: show it, and come
 				// back to it after it restarts.
@@ -322,7 +573,10 @@ func main() {
 					log.Printf("attach to the resident host: %v", err)
 				}
 			}
+			s.RestoreHostLinks()
 			close(ready)
+			s.StartPorts(context.Background())
+			s.StartHibernation()
 			s.StartUpdates(context.Background())
 		}()
 	})
@@ -355,37 +609,4 @@ func env(k, def string) string {
 		return v
 	}
 	return def
-}
-
-// growWindow widens win by dx (narrows it when dx < 0, down to minW), within
-// the work area of the display it is on: it moves left when its right edge
-// would leave the screen. A full-screen or maximized window keeps its size.
-// It returns the change in width.
-func growWindow(win *mygo.Window, dx, minW int) int {
-	if dx == 0 || win.IsFullScreen() || win.IsMaximized() {
-		return 0
-	}
-	b := win.Bounds()
-	area := mygo.Rectangle{}
-	cx, cy := b.X+b.Width/2, b.Y+b.Height/2
-	for _, d := range mygo.Screen.Displays() {
-		wa := d.WorkArea
-		if area.Width == 0 || cx >= wa.X && cx < wa.X+wa.Width && cy >= wa.Y && cy < wa.Y+wa.Height {
-			area = wa
-		}
-	}
-	w := max(minW, b.Width+dx)
-	if area.Width > 0 {
-		w = min(w, max(b.Width, area.Width))
-		if right := area.X + area.Width; b.X+w > right {
-			b.X = max(area.X, right-w)
-		}
-	}
-	got := w - b.Width
-	if got == 0 {
-		return 0
-	}
-	b.Width = w
-	win.SetBounds(b)
-	return got
 }

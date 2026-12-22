@@ -14,8 +14,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -30,9 +30,13 @@ const autoRuns = 7
 
 // Automation is one trigger as the page lists it.
 type Automation struct {
-	ID   string `json:"id"`
-	Bot  string `json:"bot"`
-	Name string `json:"name"`
+	Options AutomationOptions `json:"options"`
+	Problem string            `json:"problem,omitempty"`
+	HookURL string            `json:"hookUrl,omitempty"`
+	Check   AutoCheck         `json:"check,omitzero"`
+	ID      string            `json:"id"`
+	Bot     string            `json:"bot"`
+	Name    string            `json:"name"`
 	// BotName is the bot's name as its contact shows it; BotHome is where
 	// that bot lives, for its picture.
 	BotName string `json:"botName"`
@@ -57,10 +61,13 @@ type Automation struct {
 
 // AutoRun is one time a trigger made a card.
 type AutoRun struct {
-	CardID string    `json:"cardId"`
-	At     time.Time `json:"at"`
-	State  string    `json:"state"`
-	OK     bool      `json:"ok"`
+	Tokens   int           `json:"tokens,omitempty"`
+	Duration time.Duration `json:"duration,omitempty"`
+	Session  string        `json:"session,omitempty"`
+	CardID   string        `json:"cardId"`
+	At       time.Time     `json:"at"`
+	State    string        `json:"state"`
+	OK       bool          `json:"ok"`
 	// Remark is how far the run got and why it stopped (a failed card's
 	// note or question).
 	Remark string `json:"remark,omitempty"`
@@ -68,6 +75,10 @@ type AutoRun struct {
 
 // AutomationInput is a form's answer: which bot, what to do, when, where.
 type AutomationInput struct {
+	Options          AutomationOptions
+	Token, ResultURL string `json:"-"`
+	// Folder is the workspace folder the owner agreed to run a command in.
+	Folder string
 	// ID is the trigger being edited; "" makes a new one.
 	ID        string
 	Bot       string
@@ -98,21 +109,6 @@ func (a *App) folderlessTriggers() map[string][]bots.Trigger {
 // folderless is whether the bot keeps no triggers file of its own.
 func folderlessBot(id string) bool { return id == bots.IndexID }
 
-// setFolderlessTriggers writes one folderless bot's triggers (none removes
-// its entry).
-func (a *App) setFolderlessTriggers(bot string, trs []bots.Trigger) error {
-	all := a.folderlessTriggers()
-	if len(trs) == 0 {
-		delete(all, bot)
-	} else {
-		all[bot] = trs
-	}
-	if err := os.MkdirAll(filepath.Dir(a.automationsPath()), 0o700); err != nil {
-		return err
-	}
-	return fsutil.WriteJSON(a.automationsPath(), all, 0o600)
-}
-
 // botTriggers are a bot's triggers, wherever they are kept.
 func (a *App) botTriggers(bot string) ([]bots.Trigger, error) {
 	if folderlessBot(bot) {
@@ -126,21 +122,11 @@ func (a *App) botTriggers(bot string) ([]bots.Trigger, error) {
 }
 
 // setBotTriggers writes a bot's triggers back where they came from.
-func (a *App) setBotTriggers(bot string, trs []bots.Trigger) error {
+func (a *App) setBotTriggers(bot string, before, trs []bots.Trigger) error {
 	if folderlessBot(bot) {
-		return a.setFolderlessTriggers(bot, trs)
+		return bots.WriteSchedules(a.automationsPath(), bot, before, trs)
 	}
-	b, err := a.Bots.Get(bot)
-	if err != nil {
-		return bots.ErrNotFound
-	}
-	d := b.Def
-	d.Triggers = trs
-	// The SOUL stays as it is: Put only writes the one it is given.
-	if _, err := a.Bots.Put(d, ""); err != nil {
-		return err
-	}
-	return nil
+	return a.Bots.SetSchedules(bot, before, trs)
 }
 
 // ScheduleTriggers are a bot's schedule triggers as they are kept, for the
@@ -177,13 +163,13 @@ func (a *App) scheduleTriggers(bot string) []bots.Trigger {
 	return out
 }
 
-// automationBots are the bots the page may hand a trigger to: the owner's
+// AutomationContacts are the bots the page may hand a trigger to: the owner's
 // own bots here, and Index. An organisation's bots are left out: their
 // definition belongs to the organisation.
-func (a *App) automationBots() []Contact {
+func (a *App) AutomationContacts() []Contact {
 	var out []Contact
 	for _, c := range a.Contacts() {
-		if isOrgBot(c.ID) {
+		if isOrgBot(c.ID) || c.Home != a.Identity.ID {
 			continue
 		}
 		out = append(out, c)
@@ -195,7 +181,7 @@ func (a *App) automationBots() []Contact {
 // ones needing attention first (a failure, then the paused), each group by
 // bot and name.
 func (a *App) Automations() []Automation {
-	list := a.automationBots()
+	list := a.AutomationContacts()
 	wsName := map[string]string{}
 	if a.Workspaces != nil {
 		if list, err := a.Workspaces.All(); err == nil {
@@ -212,6 +198,7 @@ func (a *App) Automations() []Automation {
 			at := Automation{ID: triggerID(b.ID, tr, i), Bot: b.ID, BotName: b.Name, BotHome: b.Home,
 				Name: tr.Card, Prompt: tr.Prompt, Workspace: tr.Workspace, Cron: tr.Cron, TZ: tr.TZ, Paused: tr.Paused}
 			at.WorkspaceName = wsName[at.Workspace]
+			a.describeRule(&at, tr)
 			if cr, err := bots.ParseCron(tr.Cron, tr.TZ); err == nil && !at.Paused {
 				at.Next = cr.Next(now)
 			}
@@ -219,7 +206,7 @@ func (a *App) Automations() []Automation {
 				if !cardOfTrigger(c, at.ID, at.Name) {
 					continue
 				}
-				r := AutoRun{CardID: c.ID, At: c.CreatedAt, State: c.State, OK: c.State == board.Done, Remark: runRemark(c)}
+				r := automationRun(c)
 				at.Runs = append(at.Runs, r)
 			}
 			if n := len(at.Runs); n > autoRuns {
@@ -274,7 +261,12 @@ func (a *App) scheduleRuns() map[string][]board.Card {
 		out[c.Assignee] = append(out[c.Assignee], c)
 	}
 	for _, list := range out {
-		sort.Slice(list, func(i, j int) bool { return list[i].CreatedAt.Before(list[j].CreatedAt) })
+		sort.Slice(list, func(i, j int) bool {
+			if list[i].CreatedAt.Equal(list[j].CreatedAt) {
+				return list[i].ID < list[j].ID
+			}
+			return list[i].CreatedAt.Before(list[j].CreatedAt)
+		})
 	}
 	return out
 }
@@ -299,13 +291,17 @@ func runRemark(c board.Card) string {
 // one the input names, changed. The schedule is checked first, so a rule
 // that would fire too often is refused with the interval still allowed.
 func (a *App) SaveAutomation(in AutomationInput) (Automation, error) {
+	a.bots.auto.edit.Lock()
+	defer a.bots.auto.edit.Unlock()
+
 	in.Bot = strings.TrimSpace(in.Bot)
 	in.Prompt = strings.TrimSpace(in.Prompt)
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Bot == "" {
 		return Automation{}, errors.New("先选交给哪个 bot")
 	}
-	if !foundBot(a.automationBots(), in.Bot) {
+	defer a.useBot(in.Bot)()
+	if !foundBot(a.AutomationContacts(), in.Bot) {
 		return Automation{}, fmt.Errorf("bot %q 不在本机", in.Bot)
 	}
 	if in.Prompt == "" {
@@ -316,10 +312,10 @@ func (a *App) SaveAutomation(in AutomationInput) (Automation, error) {
 	}
 	cron := strings.TrimSpace(in.Cron)
 	tz := strings.TrimSpace(in.TZ)
-	if cron == "" {
+	if cron == "" && in.Options.Event == "" && in.Options.Once.IsZero() {
 		return Automation{}, errors.New("还没选什么时候跑")
 	}
-	if _, err := bots.ParseCron(cron, tz); err != nil {
+	if _, err := bots.ParseCron(cron, tz); cron != "" && err != nil {
 		return Automation{}, scheduleError(err, cron)
 	}
 	if err := a.checkWorkspace(in.Workspace); err != nil {
@@ -334,7 +330,9 @@ func (a *App) SaveAutomation(in AutomationInput) (Automation, error) {
 	if next.ID == "" {
 		next.ID = board.NewID()
 	}
-	replaced := false
+	before := slices.Clone(trs)
+	var old bots.Trigger
+	idx := len(trs)
 	for i, tr := range trs {
 		if tr.Kind != "schedule" {
 			continue
@@ -342,18 +340,26 @@ func (a *App) SaveAutomation(in AutomationInput) (Automation, error) {
 		if triggerID(in.Bot, tr, scheduleIndex(trs, i)) != next.ID {
 			continue
 		}
-		trs[i], replaced = next, true
+		old = tr
+		idx = i
 		break
 	}
-	if !replaced {
+	if idx == len(trs) {
 		if in.ID != "" {
 			return Automation{}, ErrNoSuchAutomation
 		}
 		trs = append(trs, next)
 	}
-	if err := a.setBotTriggers(in.Bot, trs); err != nil {
+	defer a.sweepRules()
+	rule, err := a.prepareRule(in, next, old, false)
+	if err != nil {
 		return Automation{}, err
 	}
+	trs[idx] = rule.Trigger
+	if err := a.setBotTriggers(in.Bot, before, trs); err != nil {
+		return Automation{}, err
+	}
+	a.kickBots()
 	a.botsChanged()
 	for _, at := range a.Automations() {
 		if at.ID == next.ID && at.Bot == in.Bot {
@@ -421,14 +427,41 @@ func scheduleError(err error, spec string) error {
 
 // SetAutomationPaused turns one automation's schedule on or off.
 func (a *App) SetAutomationPaused(bot, id string, paused bool) error {
+	a.bots.auto.edit.Lock()
+	defer a.bots.auto.edit.Unlock()
+	defer a.useBot(bot)()
+	return a.pauseAutomation(bot, id, paused)
+}
+func (a *App) pauseAutomation(bot, id string, paused bool) error {
 	trs, err := a.botTriggers(bot)
 	if err != nil {
 		return err
 	}
+	defer a.sweepRules()
+	before := slices.Clone(trs)
 	changed := false
 	for i, tr := range trs {
 		if tr.Kind != "schedule" || triggerID(bot, tr, scheduleIndex(trs, i)) != id {
 			continue
+		}
+		if !paused && tr.Paused && tr.LocalRule != "" {
+			r, err := a.loadRule(bot, tr)
+			if err != nil {
+				return err
+			}
+			if !r.Once.IsZero() && !r.Once.After(a.now()) {
+				return errors.New("请先编辑并设置新的未来时间")
+			}
+			// Resuming creates a new baseline, invalidating requests that started
+			// before the pause. Keep the hook replay window intact.
+			if r.Event != "webhook" {
+				r.Revision, r.Created = shortRandHex(16), a.now()
+				r.Trigger.LocalRule = r.Revision
+				if err := fsutil.WriteJSON(a.autoPath("rules", r.Revision), r, 0600); err != nil {
+					return err
+				}
+				trs[i].LocalRule = r.Revision
+			}
 		}
 		trs[i].Paused, changed = paused, true
 		break
@@ -436,9 +469,10 @@ func (a *App) SetAutomationPaused(bot, id string, paused bool) error {
 	if !changed {
 		return ErrNoSuchAutomation
 	}
-	if err := a.setBotTriggers(bot, trs); err != nil {
+	if err := a.setBotTriggers(bot, before, trs); err != nil {
 		return err
 	}
+	a.kickBots()
 	a.botsChanged()
 	return nil
 }
@@ -446,6 +480,10 @@ func (a *App) SetAutomationPaused(bot, id string, paused bool) error {
 // RemoveAutomation deletes one automation from its bot's triggers; the
 // cards it already made stay.
 func (a *App) RemoveAutomation(bot, id string) error {
+	a.bots.auto.edit.Lock()
+	defer a.bots.auto.edit.Unlock()
+	defer a.useBot(bot)()
+
 	trs, err := a.botTriggers(bot)
 	if err != nil {
 		return err
@@ -462,9 +500,11 @@ func (a *App) RemoveAutomation(bot, id string) error {
 	if !removed {
 		return ErrNoSuchAutomation
 	}
-	if err := a.setBotTriggers(bot, out); err != nil {
+	if err := a.setBotTriggers(bot, trs, out); err != nil {
 		return err
 	}
+	a.sweepRules()
+	a.kickBots()
 	a.botsChanged()
 	return nil
 }
@@ -481,7 +521,8 @@ func (a *App) TryAutomation(ctx context.Context, in AutomationInput) (board.Card
 	if in.Bot == "" {
 		return board.Card{}, errors.New("先选交给哪个 bot")
 	}
-	if !foundBot(a.automationBots(), in.Bot) {
+	defer a.useBot(in.Bot)()
+	if !foundBot(a.AutomationContacts(), in.Bot) {
 		return board.Card{}, fmt.Errorf("bot %q 不在本机", in.Bot)
 	}
 	if in.Prompt == "" {
@@ -493,9 +534,19 @@ func (a *App) TryAutomation(ctx context.Context, in AutomationInput) (board.Card
 	if err := a.checkWorkspace(in.Workspace); err != nil {
 		return board.Card{}, err
 	}
+	a.bots.auto.edit.Lock()
+	defer a.bots.auto.edit.Unlock()
 	tr := bots.Trigger{Kind: "schedule", ID: in.ID, Cron: in.Cron, TZ: in.TZ, Card: in.Name, Prompt: in.Prompt, Workspace: in.Workspace}
-	c := scheduleCard(in.Bot, tr, "试跑一次")
-	return a.storeCard(ctx, c)
+	old, _ := a.findRuleTrigger(in.Bot, in.ID)
+	rule, err := a.prepareRule(in, tr, old, true)
+	if err != nil {
+		return board.Card{}, err
+	}
+	c, err := a.startAutomation(ctx, rule, scheduleCard(in.Bot, tr, "试跑一次"), false)
+	if err != nil {
+		a.forgetAutoTrial(rule.URLKey)
+	}
+	return c, err
 }
 
 // scheduleCard is the card a trigger makes when it fires: the bot's own, in
@@ -503,7 +554,9 @@ func (a *App) TryAutomation(ctx context.Context, in AutomationInput) (board.Card
 func scheduleCard(bot string, tr bots.Trigger, when string) board.Card {
 	body := tr.Prompt
 	note := "定时触发：" + tr.Cron
-	if tr.TZ != "" {
+	if tr.Cron == "" {
+		note = "自动化触发"
+	} else if tr.TZ != "" {
 		note += " " + tr.TZ
 	}
 	if when != "" {

@@ -10,6 +10,7 @@
 // (host:port) points the punch's STUN queries elsewhere; ALCOVE_RELAY_ONLY=1
 // skips the punch, so the signaling service's relay carries the connection.
 //   alcove-mobile-probe --state DIR snapshot
+//   alcove-mobile-probe --state DIR go-direct             (a relayed session, replaced by a direct one)
 //   alcove-mobile-probe --state DIR link CODE              (pair, no snapshot)
 //   alcove-mobile-probe --state DIR account                (fetch the account grant from the first desktop)
 //   alcove-mobile-probe --state DIR group                  (list the account's desktops online)
@@ -92,6 +93,7 @@ if let s = ProcessInfo.processInfo.environment["ALCOVE_STUN_SERVER"], let colon 
 if ProcessInfo.processInfo.environment["ALCOVE_RELAY_ONLY"] == "1" {
     Signal.punchDisabled = true
     Signal.relayAfter = 0
+    Signal.relayLimit = 0
 }
 
 /// code without its direct addresses (--no-direct).
@@ -285,6 +287,20 @@ do {
         saveDesktops(list)
         emit(["ok": true, "deviceId": desk.deviceID, "deviceName": desk.deviceName, "transport": transportJSON(session.transport)])
 
+    case "go-direct":
+        // With ALCOVE_RELAY_ONLY=1: a relayed session, then a direct one
+        // beside it, which carries on after the relayed one is retired.
+        let relayed = try await connectFirst(local)
+        guard relayed.transport.isRelayed else { throw ProbeError(message: "not relayed: \(relayed.transport)") }
+        var desk = loadDesktops()[0]
+        if noDirect { desk.directAddrs = [] }
+        let direct = try await Connector.connectDirectOnly(local: local, to: desk)
+        _ = try await relayed.snapshot()
+        relayed.retire(grace: 0)
+        while relayed.isOpen { try await Task.sleep(nanoseconds: 20_000_000) }
+        let after = try await direct.snapshot()
+        direct.close()
+        emit(["ok": true, "transport": transportJSON(direct.transport), "role": after.role, "device": after.device.deviceName])
     case "snapshot":
         let session = try await connectFirst(local)
         let snap = try await session.snapshot()

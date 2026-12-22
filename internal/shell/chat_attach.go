@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -23,10 +24,119 @@ var composerAttach = map[*string][]string{}
 // reads the list back to show them.
 const attachHead = "[附件：已复制到下面的路径，用读取文件工具查看]"
 
-// canAttach reports whether a task's composer offers files: they are copied
-// on this device, so a window showing another device's tasks does not.
+// Older peers must never receive a controller-local file path.
 func (s *Shell) canAttach() bool {
-	return s.PickFiles != nil && s.App != nil && !s.isRemote()
+	return s.PickFiles != nil && s.App != nil && (!s.isRemote() || s.canControlDesktop() && s.remote.activeSnap != nil && s.remote.activeSnap.DesktopEpoch != "")
+}
+
+func (s *Shell) draftFiles(input *string) composerFiles {
+	if !s.canAttach() {
+		return composerFiles{}
+	}
+	return s.imageFiles(func() int { return len(composerAttach[input]) }, 0, func(path string, _ int64) {
+		if !slices.Contains(composerAttach[input], path) {
+			composerAttach[input] = append(composerAttach[input], path)
+		}
+	})
+}
+
+// imageFiles accepts Finder image files or a screenshot. Only files we
+// create are disposable. Picked files must survive removal and sending.
+func (s *Shell) imageFiles(count func() int, limit int, add func(string, int64)) composerFiles {
+	return composerFiles{
+		pending: func() bool { return count() != 0 },
+		paste: func(svc ui.Services) bool {
+			if s.App == nil || s.isRemote() && !s.canAttach() {
+				return false
+			}
+			data := svc.ReadClipboardData(transfer.FileList, transfer.PNG)
+			if len(data.Items()) == 0 {
+				return false
+			}
+			paths, _ := data.Files()
+			if limit > 0 && count()+max(1, len(paths)) > limit {
+				s.notice = fmt.Sprintf(tx("一条消息最多添加 %d 个附件"), limit)
+				return true
+			}
+			if len(paths) > 0 {
+				var sizes []int64
+				for _, path := range paths {
+					if !isImagePath(path) {
+						return false
+					}
+					info, err := os.Stat(path)
+					if err != nil || !info.Mode().IsRegular() {
+						s.notice = tx("无法读取图片：") + filepath.Base(path)
+						return true
+					}
+					sizes = append(sizes, info.Size())
+				}
+				for i, path := range paths {
+					add(path, sizes[i])
+				}
+				return true
+			}
+			img, err := data.Read(transfer.PNG)
+			if err != nil || len(img) == 0 {
+				return false
+			}
+			path, err := s.stageImage(img)
+			if err != nil {
+				s.notice = tx("粘贴图片失败：") + describe(err)
+				return true
+			}
+			add(path, int64(len(img)))
+			return true
+		},
+	}
+}
+
+func (s *Shell) stageImage(img []byte) (string, error) {
+	dir := filepath.Join(s.App.Layout.Root, "draft-images")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	f, err := os.CreateTemp(dir, "粘贴-*.png")
+	if err != nil {
+		return "", err
+	}
+	_, err = f.Write(img)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		os.Remove(f.Name())
+		return "", err
+	}
+	if s.pasted == nil {
+		s.pasted = make(map[string]bool)
+	}
+	s.pasted[f.Name()] = true
+	return f.Name(), nil
+}
+
+// Only our private staging directory contains disposable screenshots.
+// A file selected from a user's folder never becomes ours on restore.
+func (s *Shell) restoreImages(files []string) {
+	for _, path := range files {
+		if filepath.Dir(path) == filepath.Join(s.App.Layout.Root, "draft-images") && strings.HasPrefix(filepath.Base(path), "粘贴-") && filepath.Ext(path) == ".png" {
+			if s.pasted == nil {
+				s.pasted = make(map[string]bool)
+			}
+			s.pasted[path] = true
+		}
+	}
+}
+
+func (s *Shell) releaseImage(path string) {
+	if s.pasted[path] {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			s.notice = tx("清理粘贴图片失败：") + describe(err)
+			return
+		}
+		delete(s.thumbs, path)
+		delete(s.pasted, path)
+	}
 }
 
 // pickAttachments asks for files to go with input's next message.
@@ -49,31 +159,29 @@ func (s *Shell) pickAttachments(input *string) {
 	}()
 }
 
-// addToMessage is the ＋ of a task's composer: the files that go with the
-// message, and the choice to run the new task in a copy of the folder. The
-// copy is no chip of its own — worktreeMark says it is on.
+// The composer's ＋ offers attachments, visual reply formats and the
+// new task's worktree status.
 func (s *Shell) addToMessage(c *ui.Context, pal *palette, v *wsView, tk *taskView, input *string) {
 	hasFiles, newTask := s.canAttach(), tk == nil
-	if !hasFiles && !newTask {
-		return
-	}
-	b := composerSquare(c, pal, icPlus, "加到这条消息")
+	b := composerSquare(c, pal, icPlus, tx("加到这条消息"))
 	b.PopoverMenuButton(func(mn *ui.Menu) {
 		if hasFiles {
-			if mn.Item("添加附件…").Chosen() {
+			if mn.Item(tx("添加附件…")).Chosen() {
 				s.pickAttachments(input)
 			}
 		}
+		if s.canVault(v, tk) && mn.Item(tx("保险库…")).Chosen() {
+			s.openVault(v, input)
+		}
+		visualMenu(mn, input)
 		if newTask {
-			if hasFiles {
-				mn.Separator()
-			}
+			mn.Separator()
 			// Every new task runs in its own worktree where the folder can
 			// grow one; the menu only says which it will be.
 			if why := s.worktreeReason(v); why != "" {
-				mn.Item("不能用独立副本：" + why).Disabled(true)
+				mn.Item(tx("不能用独立副本：") + why).Disabled(true)
 			} else {
-				mn.Item("在自己的独立副本里做").Checked(true).Disabled(true)
+				mn.Item(tx("在自己的独立副本里做")).Checked(true).Disabled(true)
 			}
 		}
 	})
@@ -93,12 +201,13 @@ func (s *Shell) pendingAttachments(c *ui.Context, pal *palette, input *string) {
 		chipButton(c, pal, "attach:"+p, name, false).MinWidth(0).Shrink(1).Padding(2, 8, 2, 4).Children(func() {
 			s.fileThumb(c, pal, p, 22)
 			ui.Text(c, name).FontSize(12).TextColor(c.Theme().TextMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).MaxWidth(160).Tooltip(p)
-			if smallIconButton(c, pal, icX, "移除 "+name).Clicked() {
+			if smallIconButton(c, pal, icX, tx("移除 ")+name).Clicked() {
 				drop = i
 			}
 		})
 	}
 	if drop >= 0 {
+		s.releaseImage(files[drop])
 		composerAttach[input] = slices.Delete(files, drop, drop+1)
 		if len(composerAttach[input]) == 0 {
 			delete(composerAttach, input)
@@ -134,9 +243,12 @@ func (s *Shell) withAttachments(input *string, text string) (string, error) {
 		used[name] = true
 		dst := filepath.Join(dir, name)
 		if err := copyFile(p, dst); err != nil {
-			return "", fmt.Errorf("复制不了附件 %s：%w", filepath.Base(p), err)
+			return "", fmt.Errorf(tx("复制不了附件 %s：%w"), filepath.Base(p), err)
 		}
 		b.WriteString("\n- " + dst)
+	}
+	for _, p := range files {
+		s.releaseImage(p)
 	}
 	delete(composerAttach, input)
 	return b.String(), nil
@@ -151,7 +263,7 @@ func copyFile(src, dst string) error {
 	if fi, err := in.Stat(); err != nil {
 		return err
 	} else if fi.IsDir() {
-		return fmt.Errorf("是文件夹，不是文件")
+		return fmt.Errorf("%s", tx("是文件夹，不是文件"))
 	}
 	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
@@ -173,7 +285,7 @@ func splitAttachments(text string) (body string, files []string) {
 	}
 	for _, line := range strings.Split(text[i+len(attachHead)+3:], "\n") {
 		p, ok := strings.CutPrefix(strings.TrimSpace(line), "- ")
-		if !ok || !filepath.IsAbs(p) {
+		if !ok || !(filepath.IsAbs(p) || strings.HasPrefix(p, "/") || len(p) > 2 && p[1:3] == ":\\") {
 			return text, nil
 		}
 		files = append(files, p)
@@ -190,6 +302,10 @@ func (s *Shell) userAttachments(c *ui.Context, pal *palette, v *wsView, files []
 	ui.Row(c).Key("attached").Gap(4).Wrap().Justify(ui.End).Children(func() {
 		for _, p := range files {
 			name := filepath.Base(p)
+			if s.isRemote() {
+				ui.Text(c, filepath.Base(strings.ReplaceAll(p, "\\", "/"))).FontSize(12.5).Tooltip(p).Selectable()
+				continue
+			}
 			if isImagePath(p) {
 				if img := s.thumbFile(p); img != nil {
 					b := ui.Box(c).Key(p).Size(120, 120).Radius(radL).Clip().Shrink(0).Label(name).Tooltip(name).Cursor(ui.CursorPointer).Focusable()
@@ -291,7 +407,7 @@ func fileTypeIcon(c *ui.Context, pal *palette, p string, size float32) ui.Elemen
 	if !ok {
 		col = pal.subtle
 	}
-	return ui.Icon(c, fileIcon(p)).Size(size, size).TextColor(col).Shrink(0)
+	return ui.Icon(c, pal.fileIcon(p)).Size(size, size).TextColor(col).Shrink(0)
 }
 
 // fileNames are the types of files known by their whole name.
@@ -325,5 +441,5 @@ func fileTypeTag(c *ui.Context, pal *palette, p string) {
 		col = c.Theme().TextMuted
 	}
 	ui.Text(c, typ).FontSize(10.5).FontWeight(600).Font(pal.mono).Padding(1, 4).Radius(radS).Shrink(0).SingleLine().
-		TextColor(tagInk(c.Theme(), pal, col)).Background(col.Alpha(0.12)).Label("类型 " + typ)
+		TextColor(tagInk(c.Theme(), pal, col)).Background(col.Alpha(0.12)).Label(tx("类型 ") + typ)
 }

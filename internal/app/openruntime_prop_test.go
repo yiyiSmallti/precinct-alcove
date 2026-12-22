@@ -12,7 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,18 +25,28 @@ import (
 // with ALCOVE_PROP_FAKE_RUNTIME=1 it speaks just enough of the runtime
 // protocol (initialize after FAKE_INIT_MS, shutdown).
 func TestMain(m *testing.M) {
+	if log := os.Getenv("ALCOVE_FAKE_HOOK_LOG"); log != "" {
+		fakeHookSidecar(log)
+		os.Exit(0)
+	}
 	if os.Getenv("ALCOVE_PROP_FAKE_RUNTIME") == "1" {
 		fakeRuntime()
 		os.Exit(0)
 	}
+	// A busy test machine must not pause task starts (TestScheduledPressure
+	// covers the pressure rules themselves).
+	hostPressure = func() (map[int][]int, bool) { return nil, false }
 	os.Exit(m.Run())
 }
 
 func fakeRuntime() {
 	initMS, _ := strconv.Atoi(os.Getenv("FAKE_INIT_MS"))
 	out := bufio.NewWriter(os.Stdout)
+	var mu sync.Mutex
 	send := func(v any) {
 		b, _ := json.Marshal(v)
+		mu.Lock()
+		defer mu.Unlock()
 		out.Write(append(b, '\n'))
 		out.Flush()
 	}
@@ -68,6 +78,32 @@ func fakeRuntime() {
 			}
 			time.Sleep(time.Duration(initMS) * time.Millisecond)
 			send(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"serverInfo": map[string]string{"name": "fake", "version": "0"}}})
+		case "session/prompt":
+			// The turn says "reply" and ends once the file FAKE_REPLY exists.
+			file := os.Getenv("FAKE_REPLY")
+			if file == "" {
+				send(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32601, "message": "no"}})
+				continue
+			}
+			var p struct {
+				SessionID string `json:"sessionId"`
+			}
+			json.Unmarshal(req.Params, &p)
+			notify := func(method, key, value string) {
+				send(map[string]any{"jsonrpc": "2.0", "method": method, "params": map[string]string{"sessionId": p.SessionID, key: value}})
+			}
+			notify("session.status", "status", "running")
+			send(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{}})
+			go func() {
+				for {
+					if _, err := os.Stat(file); err == nil {
+						break
+					}
+					time.Sleep(5 * time.Millisecond)
+				}
+				notify("session.event", "say", "reply")
+				notify("session.status", "status", "idle")
+			}()
 		case "shutdown":
 			send(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": nil})
 			return
@@ -183,7 +219,7 @@ func TestProp_OpenRuntimeSurvivesOwnerFlips(t *testing.T) {
 		}
 		r = <-ch
 		if r.err != nil {
-			if strings.Contains(r.err.Error(), "belongs to") {
+			if refusal := orgRefusal(""); errors.As(r.err, &refusal) {
 				return // it read the workspace while the plugin owned it
 			}
 			t.Fatalf("open failed (flip=%v after %v, owned %v): %v (restarted: %v)", flip, attachAfter, heldFor, r.err, errors.Is(r.err, alrt.ErrRestarted))

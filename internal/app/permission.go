@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -45,8 +46,9 @@ const pstackPlugin = "@precinct/pstack"
 
 type codingTaskKey struct{}
 
-// withCodingTask marks a launch as a coding task's executor's, which gets
-// pstack's skills whatever the workspace's profile.
+// withCodingTask marks a launch as a coding task's executor's, or the brain
+// of a bot that gives out coding work (givesOutCode), which gets pstack's
+// skills whatever the profile.
 func withCodingTask(ctx context.Context) context.Context {
 	return context.WithValue(ctx, codingTaskKey{}, true)
 }
@@ -56,13 +58,39 @@ func codingTask(ctx context.Context) bool {
 	return v
 }
 
+// givesOutCode reports whether the bot whose folder dir is gives out coding
+// work: its hands run executors (each a coding task, see withTask) or it
+// may give cards to 编码. Its brain then gets pstack as those executors do,
+// so the owner can ask it for /poteto-mode; the organisation's bots count
+// too, 编码's instance there among them.
+func (a *App) givesOutCode(dir string) bool {
+	if a.Bots == nil {
+		return false
+	}
+	list, _ := a.Bots.List()
+	list = append(list, a.orgLocalBots(a.botPolicy())...)
+	dir = filepath.Clean(dir)
+	for _, b := range list {
+		if b.Dir != "" && filepath.Clean(b.Dir) == dir {
+			return len(b.Hands.Executors) > 0 || b.CanAssign("code")
+		}
+	}
+	return false
+}
+
 // withTask carries a task's permission tier and coding-task flag onto the
 // runtime launch context.
 func withTask(ctx context.Context, task *tasks.Task) context.Context {
 	if task == nil {
 		return ctx
 	}
-	ctx = withPermission(ctx, task.Permission)
+	ctx = withModelPick(withPermission(ctx, task.Permission), task.Model)
+	if task.GitAction != "" {
+		ctx = context.WithValue(ctx, gitModelKey{}, BotModel{Credential: task.GitCredential, Model: task.GitModel})
+	}
+	if task.Source == dailyBrain || strings.HasPrefix(task.Source, "bot:") || strings.HasPrefix(task.Source, handPluginPrefix) {
+		ctx = context.WithValue(ctx, botExecutorKey{}, true)
+	}
 	if strings.HasPrefix(task.Source, handPluginPrefix) || task.Source == "bot:code" {
 		ctx = withCodingTask(ctx)
 	}
@@ -132,7 +160,24 @@ func (a *App) taskMode(p *alrt.Process, wsID, sid string) string {
 // for an Index session: the runtime always has the mode the task has now,
 // whoever sends the prompt.
 func (a *App) promptTask(ctx context.Context, p *alrt.Process, wsID, sid, text string) (string, error) {
-	return p.PromptMode(ctx, sid, text, a.taskMode(p, wsID, sid))
+	return a.promptTaskFrom(ctx, p, wsID, sid, text, "")
+}
+
+// promptTaskFrom is promptTask for text plugin sends ("" for the user's):
+// its message comes back as the plugin's (plugin_sends.go).
+func (a *App) promptTaskFrom(ctx context.Context, p *alrt.Process, wsID, sid, text, plugin string) (string, error) {
+	prompt, sent := a.RebuiltPrompt(wsID, sid, text)
+	forget := func() {}
+	if plugin != "" {
+		forget = a.sends.expect(sid, prompt, plugin)
+	}
+	id, err := p.PromptMode(ctx, sid, prompt, a.taskMode(p, wsID, sid))
+	if err != nil {
+		forget()
+		return id, err
+	}
+	sent()
+	return id, nil
 }
 
 // taskModeEvent keeps an Index task's saved mode in step with a switch
@@ -213,6 +258,12 @@ func permissionOfKey(k alrt.Key) string { return permission.Norm(k.Permission) }
 func (a *App) DefaultPermission() string {
 	st, _ := a.Settings()
 	return permission.Norm(st.DefaultPermission)
+}
+
+// DefaultPermissionIn is the tier a new task in workspace id gets.
+func (a *App) DefaultPermissionIn(id string) string {
+	st, _ := a.Settings()
+	return st.ProjectPermission(id)
 }
 
 // taskPermission is the tier of a plugin's task.start asking for want: the

@@ -58,7 +58,7 @@ func TestBotWorkInTheSidebarAndItsPage(t *testing.T) {
 	if line := sidebarBotLine(s, "maker"); !strings.Contains(line, "正在做「整理 12 月的周报素材」") {
 		t.Fatalf("Loom's picture does not say what it is doing: %q", line)
 	}
-	if line := sidebarBotLine(s, "code"); !strings.Contains(line, "件事等你点头") {
+	if line := sidebarBotLine(s, "code"); !strings.Contains(line, "件"+wordWaits) {
 		t.Fatalf("Mason's picture does not say it waits: %q", line)
 	}
 
@@ -99,7 +99,7 @@ func TestBotWithNothingGoingStaysQuiet(t *testing.T) {
 	tt.Frame()
 
 	for _, txt := range tt.Texts() {
-		if txt == "等你" || strings.HasSuffix(txt, " 在跑") {
+		if txt == wordWaits || strings.HasSuffix(txt, " 在跑") {
 			t.Fatalf("a bot with nothing going says %q; texts: %v", txt, tt.Texts())
 		}
 	}

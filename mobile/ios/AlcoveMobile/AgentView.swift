@@ -8,6 +8,7 @@ import SwiftUI
 struct ChatTab: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
+    @State private var recent = false
     @State private var query = ""
     @State private var draft = ""
     @FocusState private var focused: Bool
@@ -20,11 +21,17 @@ struct ChatTab: View {
                     LinkStatus { nav.push(.pair) }
                     if query.trimmingCharacters(in: .whitespaces).isEmpty {
                         if model.waitingCount > 0 {
-                            WaitingLine(count: model.waitingCount) { nav.tab = .inbox }
+                            WaitingLine(count: model.waitingCount) { nav.showWaiting() }
                                 .padding(.top, 8)
                                 .padding(.bottom, 4)
                         }
-                        threads
+                        Picker("消息列表", selection: $recent) {
+                            Text("按助手").tag(false)
+                            Text("最近会话").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                        .padding(.vertical, 8)
+                        if recent { results } else { threads }
                     } else {
                         results
                     }
@@ -36,14 +43,15 @@ struct ChatTab: View {
             .background(Pc.paper.ignoresSafeArea())
             .navigationTitle("消息")
             .navigationBarTitleDisplayMode(.large)
-            .searchable(text: $query, prompt: "搜索会话")
+            .searchable(text: $query, prompt: "搜索会话、项目或助手")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { MeButton() }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { nav.startNew(in: nil, kind: nav.target.kind) } label: {
-                        Image(systemName: "square.and.pencil").font(.system(size: 17, weight: .medium))
+                    Button { nav.startNew(in: nav.target.workspace, kind: nav.target.kind) } label: {
+                        Text("新会话").font(.subheadline.weight(.semibold))
                     }
-                    .tint(Pc.ink)
+                    .disabled(!model.canCompose)
+                    .tint(Pc.accent)
                     .accessibilityLabel("新会话")
                     .accessibilityIdentifier("new-task")
                 }
@@ -84,14 +92,20 @@ struct ChatTab: View {
     @ViewBuilder
     private var results: some View {
         let q = query.trimmingCharacters(in: .whitespaces)
-        let foundBots = model.bots.filter {
+        let foundBots = q.isEmpty ? [] : model.bots.filter {
             $0.name.localizedCaseInsensitiveContains(q) || ($0.signature ?? "").localizedCaseInsensitiveContains(q)
         }
-        let found = model.recentConversations(limit: .max).filter {
+        let all = model.recentConversations(limit: .max)
+        let found = q.isEmpty ? all : all.filter {
             $0.task.title.localizedCaseInsensitiveContains(q) || model.place($0.workspace).localizedCaseInsensitiveContains(q)
                 || model.agentTitle($0.workspace, $0.task).localizedCaseInsensitiveContains(q)
         }
-        if found.isEmpty && foundBots.isEmpty {
+        if q.isEmpty && found.isEmpty {
+            EmptyState(symbol: "bubble.left.and.bubble.right", title: "还没有会话",
+                       text: model.readOnly ? "电脑上的会话会同步到这里。" : "在下方输入任务，或点右上角「新会话」。") {}
+                .frame(maxWidth: .infinity)
+                .padding(.top, 40)
+        } else if found.isEmpty && foundBots.isEmpty {
             VStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").font(.system(size: 24)).foregroundStyle(Pc.ink3)
                 Text("没有含「\(q)」的会话或助手").font(.footnote).foregroundStyle(Pc.ink3)
@@ -144,7 +158,7 @@ private struct AgentThreadRow: View {
                         Text(agent.title).font(.body.weight(.semibold)).foregroundStyle(Pc.ink).lineLimit(1)
                         Spacer(minLength: 4)
                         if let latest {
-                            Text(model.isRunning(latest.task.id) ? "进行中" : When.ago(latest.task.updatedAt))
+                            Text(model.isRunning(latest.task.id) ? String(localized: "进行中") : When.ago(latest.task.updatedAt))
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(model.isRunning(latest.task.id) ? Pc.accent : Pc.ink3)
                         }
@@ -153,9 +167,9 @@ private struct AgentThreadRow: View {
                         Text(preview(latest)).font(.subheadline).foregroundStyle(Pc.ink3).lineLimit(1)
                         Spacer(minLength: 4)
                         if waiting > 0 {
-                            StatusChip(text: "\(waiting) 待处理", tone: .waiting)
+                            StatusChip(text: String(localized: "\(waiting) 待处理"), tone: .waiting)
                         } else if running > 1 {
-                            StatusChip(text: "\(running) 个进行中", tone: .running)
+                            StatusChip(text: String(localized: "\(running) 个进行中"), tone: .running)
                         } else if running == 1 {
                             StatusMark(tone: .running, size: 12)
                         }
@@ -175,7 +189,7 @@ private struct AgentThreadRow: View {
         }
     }
 
-    private var canStart: Bool { agent.runtime != nil && !model.readOnly && model.online }
+    private var canStart: Bool { agent.runtime != nil && model.canCompose }
 
     private func startNew() {
         guard canStart else { nav.push(.agent(agent.kind)); return }
@@ -185,12 +199,12 @@ private struct AgentThreadRow: View {
     private func preview(_ c: (workspace: String, task: TaskMeta)?) -> String {
         guard let c else {
             switch agent.kind {
-            case Permission.indexKind: return "随时吩咐，在电脑上替你做事"
-            case "shell": return "电脑终端里的会话"
-            default: return "还没有会话，点开开始"
+            case Permission.indexKind: return String(localized: "随时吩咐，在电脑上替你做事")
+            case "shell": return String(localized: "电脑终端里的会话")
+            default: return String(localized: "还没有会话，点开开始")
             }
         }
-        let title = c.task.title.isEmpty ? "新会话" : c.task.title
+        let title = c.task.title.isEmpty ? String(localized: "新会话") : c.task.title
         return c.workspace == model.scratchID ? title : "\(model.place(c.workspace)) · \(title)"
     }
 }
@@ -227,7 +241,7 @@ struct ConversationPage: View {
     @Environment(Navigator.self) private var nav
     var conversation: OpenConversation
     @Binding var path: [Route]
-    @State private var showTerminal = false
+    @State private var showTerminal = UserDefaults.standard.string(forKey: PhoneSetting.sessionView) == SessionView.terminal.rawValue
     @State private var info = false
 
     var body: some View {
@@ -248,9 +262,10 @@ struct ConversationPage: View {
                     .accessibilityHint("会话信息")
                     .accessibilityIdentifier("conversation-header")
                 }
-                // Only when there is a button: an empty item still draws
-                // an empty glass circle. No new conversation here: an agent
-                // keeps one window; new ones start from 消息 or a project.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("会话设置与改动", systemImage: "slider.horizontal.3") { info = true }
+                        .accessibilityIdentifier("conversation-options")
+                }
                 if canToggleTerminal {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button { showTerminal.toggle() } label: {
@@ -304,7 +319,7 @@ struct ConversationPage: View {
 
     private var title: String {
         if let t = model.task(conversation.workspace, conversation.session)?.title, !t.isEmpty { return t }
-        return "新会话"
+        return String(localized: "新会话")
     }
 }
 
@@ -383,6 +398,7 @@ struct MeSheet: View {
                     .frame(maxWidth: .infinity)
                     .padding(.bottom, 8)
 
+                    ComputerTools()
                     ListSection(title: "电脑")
                     ForEach(model.desktops) { d in
                         Button { model.select(d.id) } label: {
@@ -428,7 +444,7 @@ struct MeSheet: View {
                                 nav.remoteDesktop = true
                             }
                         } label: {
-                            ContactRow(title: "远程桌面", subtitle: "纯直连投屏 + 同步音频 + 键鼠控制（不走中继）") {
+                            ContactRow(title: "远程桌面", subtitle: String(localized: "直连优先，支持中继流量测试")) {
                                 Image(systemName: "macwindow.on.rectangle")
                                     .font(.system(size: 17))
                                     .foregroundStyle(Pc.accent)
@@ -441,7 +457,7 @@ struct MeSheet: View {
                         RowDivider(inset: 54)
                     }
                     Button { path.append(.settings) } label: {
-                        ContactRow(title: "设置", subtitle: "模型、自动压缩、项目、手机名字和加密") {
+                        ContactRow(title: "设置", subtitle: "外观、聊天、通知、语音、电脑和项目") {
                             Image(systemName: "gearshape")
                                 .font(.system(size: 17))
                                 .foregroundStyle(Pc.ink2)
@@ -466,6 +482,7 @@ struct MeSheet: View {
             .navigationDestination(for: Route.self) { r in
                 switch r {
                 case .settings: SettingsView(path: $path)
+                case .settingsPage(let page): SettingsPageView(page: page, path: $path)
                 default: PairView()
                 }
             }
@@ -474,13 +491,13 @@ struct MeSheet: View {
     }
 
     private var linkLine: String {
-        var parts = [model.active?.deviceName ?? "电脑"]
+        var parts = [model.active?.deviceName ?? String(localized: "this.computer", defaultValue: "电脑")]
         switch model.link {
-        case .online(let t): parts.append(t.label)
-        case .connecting: parts.append("连接中…")
-        case .offline, .idle: parts.append("未连接")
+        case .online(let t): parts.append(NSLocalizedString(t.label, comment: ""))
+        case .connecting: parts.append(String(localized: "连接中…"))
+        case .offline, .idle: parts.append(String(localized: "未连接"))
         }
-        if model.readOnly { parts.append("只读") }
+        if model.readOnly { parts.append(String(localized: "只读")) }
         return parts.joined(separator: " · ")
     }
 }
@@ -576,7 +593,7 @@ private struct BotThreadRow: View {
         let preview: String = {
             if let t = last?.text?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty { return t }
             if let sig = bot.signature, !sig.isEmpty { return sig }
-            return "电脑上的助手"
+            return String(localized: "电脑上的助手")
         }()
         Button { nav.push(.bot(bot.id)) } label: {
             HStack(spacing: 12) {
@@ -593,7 +610,7 @@ private struct BotThreadRow: View {
                         Text(preview).font(.subheadline).foregroundStyle(Pc.ink3).lineLimit(1)
                         Spacer(minLength: 4)
                         if bot.status == "busy" {
-                            StatusChip(text: bot.busy.map { "\($0) 进行中" } ?? "忙碌", tone: .running)
+                            StatusChip(text: bot.busy.map { String(localized: "\($0) 进行中") } ?? String(localized: "忙碌"), tone: .running)
                         } else if bot.status == "disabled" {
                             StatusChip(text: "已停用", tone: .quiet)
                         }
@@ -616,6 +633,20 @@ struct BotChatPage: View {
     @State private var draft = ""
     @State private var sending = false
     @FocusState private var focused: Bool
+    private var style = ChatStyle()
+
+    init(botID: String) { self.botID = botID }
+
+    private func send() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !sending else { return }
+        draft = ""
+        sending = true
+        Task {
+            _ = await model.sendToBot(botID, text: text)
+            sending = false
+        }
+    }
 
     var body: some View {
         let bot = model.bot(id: botID)
@@ -669,23 +700,16 @@ struct BotChatPage: View {
         .safeAreaInset(edge: .bottom) {
             if !model.readOnly {
                 HStack(alignment: .bottom, spacing: 8) {
-                    TextField(bot?.status == "disabled" ? "这个助手已停用" : "给 \(bot?.name ?? "助手") 发消息…", text: $draft, axis: .vertical)
+                    TextField(bot?.status == "disabled" ? String(localized: "这个助手已停用") : String(localized: "给 \(bot?.name ?? String(localized: "助手")) 发消息…"), text: $draft, axis: .vertical)
+                        .font(style.body)
                         .lineLimit(1...5)
                         .focused($focused)
+                        .sendsOnReturn($draft, focused: focused, send: send)
                         .disabled(disabled)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .background(Pc.well, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    Button {
-                        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !text.isEmpty, !sending else { return }
-                        draft = ""
-                        sending = true
-                        Task {
-                            _ = await model.sendToBot(botID, text: text)
-                            sending = false
-                        }
-                    } label: {
+                    Button(action: send) {
                         Image(systemName: "arrow.up")
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(Pc.onAccent)
@@ -707,7 +731,10 @@ struct BotChatPage: View {
 }
 
 private struct BotMessageBubble: View {
-    var message: BotMessage
+    let message: BotMessage
+    private let style = ChatStyle()
+
+    init(message: BotMessage) { self.message = message }
 
     var body: some View {
         let isMe = message.from == "me"
@@ -715,8 +742,9 @@ private struct BotMessageBubble: View {
         HStack {
             if isMe { Spacer(minLength: 44) }
             VStack(alignment: isMe ? .trailing : .leading, spacing: 4) {
-                Text(text.isEmpty ? "（卡片消息）" : text)
-                    .font(.body)
+                Text(text.isEmpty ? String(localized: "（卡片消息）") : text)
+                    .font(style.body)
+                    .lineSpacing(style.bubbleLine)
                     .foregroundStyle(isMe ? Pc.onAccent : Pc.ink)
                     .textSelection(.enabled)
                     .padding(.horizontal, 14)

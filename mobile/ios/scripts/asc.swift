@@ -132,7 +132,7 @@ func distribute(_ bundle: String, _ version: String, _ build: String, _ groupNam
     for groupName in groupNames {
         let groups = items(try await call("GET", "betaGroups", [
             "filter[app]": app, "filter[name]": groupName,
-            "fields[betaGroups]": "name,isInternalGroup,hasAccessToAllBuilds",
+            "fields[betaGroups]": "name,isInternalGroup,hasAccessToAllBuilds,publicLinkEnabled,publicLink",
         ]))
         guard let group = groups.first(where: { attrs($0)["name"] as? String == groupName }), let groupID = group["id"] as? String else {
             throw Failure("AlcoveGO has no tester group named \(groupName)")
@@ -163,7 +163,13 @@ func distribute(_ bundle: String, _ version: String, _ build: String, _ groupNam
         }
         if added {
             print("added to \(groupName)")
-            if !internalGroup { anyExternal = true }
+            if !internalGroup {
+                anyExternal = true
+                if groupName == "公测", attrs(group)["publicLinkEnabled"] as? Bool == true,
+                   let link = attrs(group)["publicLink"] as? String, link.hasPrefix("https://testflight.apple.com/join/") {
+                    print("AlcoveGO 公测：\(link)")
+                }
+            }
         } else {
             missed.append(groupName)
             print("::warning::Build \(build) is in TestFlight but \(groupName) still did not see it after 30 minutes: add it to \(groupName) by hand")

@@ -16,6 +16,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/stoneface"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
@@ -89,6 +91,10 @@ func (s *Shell) setPluginSecret(plugin, name string, value []byte) (string, erro
 // hostPreparePlugin has the resident host check the package at path; the
 // token names the snapshot it keeps.
 func (s *Shell) hostPreparePlugin(path string) (*host.Plan, string, error) {
+	return s.hostPrepare(mesh.PluginPrepareRequest{Path: path})
+}
+
+func (s *Shell) hostPrepare(req mesh.PluginPrepareRequest) (*host.Plan, string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	rc, err := s.App.Mesh.Connect(ctx, s.HostID())
@@ -96,7 +102,7 @@ func (s *Shell) hostPreparePlugin(path string) (*host.Plan, string, error) {
 		return nil, "", err
 	}
 	var res mesh.PluginPrepared
-	if err := rc.Call(ctx, mesh.MethodPluginPrepareFile, map[string]string{"path": path}, &res); err != nil {
+	if err := rc.Call(ctx, mesh.MethodPluginPrepareFile, req, &res); err != nil {
 		return nil, "", err
 	}
 	return &res.Plan, res.Token, nil
@@ -111,6 +117,7 @@ func (s *Shell) calls() sidecarCalls {
 
 // pluginsState is the plugin part of the shell's state.
 type pluginsState struct {
+	ext      extensionState
 	plugins  []host.Installed
 	sidecars map[string]sidecar.Status
 	plan     *host.Plan // checked package waiting for the user's yes
@@ -141,6 +148,12 @@ type pluginsState struct {
 	pluginBackName string
 	// pluginFilter filters the unified 插件 page: 0=全部, 1=已安装, 2=未安装.
 	pluginFilter int
+	// marketSrc shows the market page's index source, behind its gear.
+	marketSrc   bool
+	pluginCheck *pluginUpdateCheck
+	// flowMenu holds a flow page's ⋯ open: its sections placed "menu" (改派、
+	// 关闭 Issue) wait there rather than in the page's aside.
+	flowMenu bool
 }
 
 func (s *Shell) openPluginFrom(name, backPage string, backTab int, backLabel string) {
@@ -158,6 +171,9 @@ type contribCard struct {
 // chat is one plugin's conversation view: what the plugin posted and what
 // the user typed, in arrival order.
 type chat struct {
+	reader  chatReader
+	editor  chatEditor
+	doc     *chatDocument
 	input   string
 	entries []*chatEntry
 	byID    map[string]*chatEntry // plugin items by id
@@ -191,14 +207,31 @@ type inboxItem struct {
 	TS      string `json:"ts"`
 	ReplyTo string `json:"replyTo"`
 	Card    *card  `json:"card"`
-	busy    string // action id being sent
-	err     string
+	// Issue is the organisation's Issue the item is about, if any.
+	Issue *sidecar.IssueRef `json:"issue,omitempty"`
+	busy  string            // action id being sent
+	err   string
 }
 
 type card struct {
 	Title   string       `json:"title"`
 	Body    string       `json:"body"`
 	Actions []cardAction `json:"actions"`
+}
+
+// reminder reports whether a card is a reminder: the ways to put it off are
+// its own actions. The window draws the clock for it, so the words of the
+// card carry no picture of their own.
+func (c *card) reminder() bool {
+	if c == nil {
+		return false
+	}
+	for _, a := range c.Actions {
+		if strings.HasPrefix(a.ID, "snooze:") {
+			return true
+		}
+	}
+	return false
 }
 
 type cardAction struct {
@@ -285,6 +318,7 @@ func (c *chat) restore(data []byte) {
 
 // save hands the view to the app to store (under mu).
 func (s *Shell) saveChat(plugin string, c *chat) {
+	c.doc = nil
 	if s.App == nil {
 		return
 	}
@@ -353,14 +387,61 @@ func (s *Shell) noteNew(plugin string, c *chat, it *inboxItem) {
 		c.unread++
 		s.badge()
 	}
-	if s.Notify == nil || (shown && (s.Active == nil || s.Active())) {
-		return
-	}
+	cat := notifCategoryGeneral
 	subtitle, body := "", it.Text
 	if it.Card != nil {
 		subtitle, body = it.Card.Title, it.Card.Body
+		if len(it.Card.Actions) > 0 {
+			cat = notifCategoryWaiting
+		}
 	}
-	go s.Notify(plugin, s.pluginTitle(plugin), plainText(subtitle, 60), plainText(body, 200))
+	tell := func(shown bool) {
+		s.deliverPluginNotification(cat, plugin, s.pluginTitle(plugin), plainText(subtitle, 60), plainText(body, 200), shown)
+	}
+	issue := it.Issue
+	if s.App == nil || issue == nil || issue.ID == "" {
+		tell(shown)
+		return
+	}
+	tellIssue := func(shown bool) {
+		s.App.IssueTold(issue.ID, issue.Step)
+		tell(shown)
+	}
+	// Index on an organisation's Issue: what its bot's card tells, or what
+	// was told a moment ago, is not told again (app.IssueHeard). Buttons to
+	// press are always told.
+	switch {
+	case cat == notifCategoryWaiting:
+		tellIssue(shown)
+	case s.App.IssueHeard(*issue):
+	case issue.Step == "" && s.issueCard(issue.ID):
+		time.AfterFunc(issueHold, func() {
+			s.post(func() {
+				shown := s.page == pageInbox+plugin
+				if read := !shown && c.unread == 0; !read && !s.App.IssueHeard(*issue) {
+					tellIssue(shown)
+				}
+			})
+		})
+	default:
+		tellIssue(shown)
+	}
+}
+
+// issueHold is app.IssueHold, shorter in tests.
+var issueHold = app.IssueHold
+
+// issueCard reports whether a bot's card, here or on another of the user's
+// devices, works on the organisation's Issue, or did until a moment ago.
+func (s *Shell) issueCard(issue string) bool {
+	for i := range s.bots.board {
+		it := &s.bots.board[i]
+		if it.Plugin == "" && it.Project != nil && it.Project.IssueID == issue && !strings.HasPrefix(it.Assignee, "org:") &&
+			(!board.Terminal(it.State) || s.nowTime().Sub(it.UpdatedAt) < issueHold) {
+			return true
+		}
+	}
+	return false
 }
 
 // markRead clears plugin's unread count; its view is shown.
@@ -380,18 +461,7 @@ func (s *Shell) unread(plugin string) int {
 
 // badge shows the unread total on the app icon.
 func (s *Shell) badge() {
-	if s.SetBadge == nil {
-		return
-	}
-	n := 0
-	for _, c := range s.chats {
-		n += c.unread
-	}
-	text := ""
-	if n > 0 {
-		text = fmt.Sprint(min(n, 99))
-	}
-	go s.SetBadge(text)
+	s.syncDockBadge(true)
 }
 
 // OpenPlugin shows plugin's page (an alcove:// link for it was opened),
@@ -407,17 +477,34 @@ func (s *Shell) OpenPlugin(plugin string, raise func()) {
 	})
 }
 
-// OpenInbox shows plugin's conversation view (a notification was clicked).
+// OpenInbox shows plugin's conversation view (a notification was clicked),
+// or the bot's conversation a bot page names.
 func (s *Shell) OpenInbox(plugin string) {
-	s.post(func() {
-		if plugin == waitingNote {
-			s.page = PageWaiting
-			return
+	s.post(func() { s.openInboxLocked(plugin) })
+}
+
+// openInboxLocked is OpenInbox on the UI thread, s.mu held.
+func (s *Shell) openInboxLocked(plugin string) {
+	if plugin == waitingNote {
+		s.page = PageWaiting
+		return
+	}
+	if plugin == trialNote {
+		s.openNotificationSettings()
+		return
+	}
+	if strings.HasPrefix(plugin, pageBot) {
+		if ct, ok := s.contact(plugin); ok {
+			s.openBot(ct)
+		} else {
+			s.page = plugin
+			s.loadContacts()
 		}
-		if _, ok := s.installed(plugin); ok {
-			s.page = pageInbox + plugin
-		}
-	})
+		return
+	}
+	if _, ok := s.installed(plugin); ok {
+		s.page = pageInbox + plugin
+	}
 }
 
 // plainText is markdown as one line of text, at most n runes.
@@ -486,6 +573,9 @@ func (s *Shell) deliver(plugin string, o *outgoing) {
 				return
 			}
 			o.state = outDelivered
+			for _, f := range o.files {
+				s.releaseImage(f.Path)
+			}
 			s.saveChat(plugin, ch)
 			ch.waiting = time.Now()
 			// Redraw when the wait runs out, to drop the indicator.
@@ -531,9 +621,9 @@ func (s *Shell) reloadPlugins() {
 			st[r.Name] = v
 		}
 	}
-	s.post(func() {
+	s.postLocalWindow(func() {
 		if err != nil {
-			s.notice = "无法读取插件列表：" + describe(err)
+			s.notice = fmt.Sprintf(tx("无法读取插件列表：%s"), describe(err))
 			return
 		}
 		s.plugins, s.avatars = recs, avatars
@@ -557,6 +647,12 @@ func (s *Shell) reloadPlugins() {
 // most this many.
 const maxAttached = 5
 
+func (c *chat) addFile(f sidecar.InboxFile) {
+	if len(c.attached) < maxAttached && !slices.ContainsFunc(c.attached, func(a sidecar.InboxFile) bool { return a.Path == f.Path }) {
+		c.attached = append(c.attached, f)
+	}
+}
+
 // attachFiles asks for files to send with the next input of plugin's view.
 func (s *Shell) attachFiles(plugin string) {
 	if s.PickFiles == nil {
@@ -576,9 +672,7 @@ func (s *Shell) attachFiles(plugin string) {
 		s.post(func() {
 			c := s.chat(plugin)
 			for _, f := range files {
-				if len(c.attached) < maxAttached && !slices.ContainsFunc(c.attached, func(a sidecar.InboxFile) bool { return a.Path == f.Path }) {
-					c.attached = append(c.attached, f)
-				}
+				c.addFile(f)
 			}
 		})
 	}()
@@ -630,18 +724,21 @@ func (s *Shell) dropPlan() {
 		s.planAnswer <- false
 	case s.plan != nil && s.planHost != "":
 		// The host keeps the snapshot it checked: it lets it go.
-		token, hostID := s.planToken, s.planHost
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			if rc, err := s.App.Mesh.Connect(ctx, hostID); err == nil {
-				rc.Call(ctx, mesh.MethodPluginDiscard, map[string]string{"token": token}, nil)
-			}
-		}()
+		s.discardHostPlan(s.planHost, s.planToken)
 	case s.plan != nil:
 		s.App.DiscardPlugin(s.plan)
 	}
 	s.plan, s.planFrom, s.planAnswer, s.planHost, s.planToken = nil, "", nil, "", ""
+}
+
+func (s *Shell) discardHostPlan(hostID, token string) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if rc, err := s.App.Mesh.Connect(ctx, hostID); err == nil {
+			rc.Call(ctx, mesh.MethodPluginDiscard, map[string]string{"token": token}, nil)
+		}
+	}()
 }
 
 // ConfirmInstall shows a package a plugin market asks to install or update
@@ -750,7 +847,7 @@ func (s *Shell) uninstall(name string) {
 			s.post(func() {
 				delete(s.busy, name)
 				if err != nil {
-					s.notice = "远程卸载失败：" + describe(err)
+					s.notice = fmt.Sprintf(tx("远程卸载失败：%s"), describe(err))
 					return
 				}
 				s.refreshActiveRemote()
@@ -764,7 +861,7 @@ func (s *Shell) uninstall(name string) {
 		s.post(func() {
 			delete(s.busy, name)
 			if err != nil {
-				s.notice = "卸载失败：" + describeInstall(err)
+				s.notice = fmt.Sprintf(tx("卸载失败：%s"), describeInstall(err))
 				return
 			}
 			delete(s.sidecars, name)
@@ -801,7 +898,7 @@ func (s *Shell) restart(name string) {
 			s.post(func() {
 				delete(s.busy, name)
 				if err != nil {
-					s.notice = "远程重启 " + displayName(name) + " 失败：" + describe(err)
+					s.notice = fmt.Sprintf(tx("远程重启 %s 失败：%s"), s.packageTitle(name), describe(err))
 					return
 				}
 				s.refreshActiveRemote()
@@ -814,7 +911,7 @@ func (s *Shell) restart(name string) {
 		s.post(func() {
 			delete(s.busy, name)
 			if err != nil {
-				s.notice = "无法启动 " + displayName(name) + "：" + describe(err)
+				s.notice = fmt.Sprintf(tx("无法启动 %s：%s"), s.packageTitle(name), describe(err))
 			}
 		})
 	}()
@@ -827,15 +924,14 @@ func describeInstall(err error) string {
 		return describe(err)
 	}
 	step := map[string]string{
-		"signature": "签名校验", "inspect": "读取插件包", "check": "兼容性检查", "store": "保存插件包",
+		"signature": tx("签名校验"), "inspect": tx("读取插件包"), "check": tx("兼容性检查"), "store": tx("保存插件包"),
 	}[se.Step]
 	if step == "" {
 		step = se.Step
 	}
-	msg := step + "失败"
-	msg += "：" + fmt.Sprint(se.Err)
+	msg := fmt.Sprintf(tx("%s失败：%s"), step, fmt.Sprint(se.Err))
 	if se.RolledBack {
-		msg += "。已回滚，没有留下改动"
+		msg += tx("。已回滚，没有留下改动")
 	}
 	return msg
 }
@@ -851,12 +947,32 @@ func (s *Shell) pluginTitle(name string) string {
 	return s.packageTitle(name)
 }
 
-// packageTitle is alcove.title, what the plugin page lists a plugin as.
+// packageTitle is alcove.title, what the plugin page lists a plugin as; a
+// first-party plugin without a title goes by the name people know it by
+// rather than its package name. Index's assistant is titled by her own name
+// alone, the one her conversation, her row in the sidebar and her pages
+// carry: the plugin behind her is no second name (Index · 日常助手) for her.
 func (s *Shell) packageTitle(name string) string {
+	if name != "" && name == s.assistantPlugin() {
+		return s.agentName()
+	}
 	if r, ok := s.installed(name); ok && r.Title != "" {
 		return r.Title
 	}
+	if title := knownPluginNames[name]; title != "" {
+		return tx(title)
+	}
 	return displayName(name)
+}
+
+// knownPluginNames are the names first-party plugins go by in the interface,
+// for the ones whose package name means nothing to read (dovetail is the
+// plugin market to everyone but its package).
+var knownPluginNames = map[string]string{
+	"@precinct/pstack":   "编码方法", // ui-word: 第一方插件的包名，界面上显示的是编码方法
+	"@precinct/cloister": "组织",
+	"@precinct/daily":    "日常助手",
+	"@precinct/dovetail": "插件市场",
 }
 
 // assistantPlugin is the plugin that is Index's assistant side, "" when
@@ -893,6 +1009,15 @@ func (s *Shell) SoulChanged() {
 	})
 }
 
+// knownPluginTitle is packageTitle where there is no shell at hand: a
+// first-party plugin's name in the interface, else its package name.
+func knownPluginTitle(pkg string) string {
+	if title := knownPluginNames[pkg]; title != "" {
+		return tx(title)
+	}
+	return displayName(pkg)
+}
+
 // displayName is a package name without its scope.
 func displayName(pkg string) string {
 	if i := strings.LastIndex(pkg, "/"); i >= 0 {
@@ -903,32 +1028,32 @@ func displayName(pkg string) string {
 
 // capNames says in words what each capability lets a plugin do.
 var capNames = map[string]string{
-	"settings_page":       "添加设置页",
-	"sidebar_item":        "在侧栏添加入口",
-	"inbox":               "在对话视图里给你发消息",
-	"background":          "在后台运行，并按需启动自己的运行时",
-	"runtime_launch_hook": "在运行时启动前设置环境变量",
-	"workspace_hook":      "知道工作区的创建、打开与移除",
-	"provider_endpoint":   "提供模型服务地址",
-	"workspace_session":   "在自己管理的工作区里运行任务",
-	"workspace_task":      "请你选一个工作区来运行它的任务（每次都由你确认）",
-	"task_source":         "把任务推进任务面板，并接收你在面板上的改动",
-	"session_export":      "读取它管理的组织工作区里的会话（已在本机脱敏），上传到组织的会话仓库",
-	"code_delivery":       "替编码任务把它管理的组织工作区里的提交，用你本机的 git 凭据推到组织 Issue 的分支，并读 Issue 的交付状态",
-	"deep_link":           "处理 alcove:// 链接",
-	"policy_write":        "修改策略设置（例如关闭本地执行）",
-	"plugin_install":      "从插件市场安装和更新插件（每次都由你确认）",
-	"browser":             "在 Alcove 的浏览器里打开、阅读和操作网页（你能看到并随时接手）",
-	"personal_history":    "读取你个人工作区里的对话（只读你自己发起的，不含组织工作区），在本机用来了解你的习惯",
-	"personal_context":    "改写个人工作区共用的「关于我」和全局技能（只有个人工作区读取）",
-	"runtime_provider":    "在个人工作区提供可选的运行时",
-	"bots":                "作为联系人里各个 bot 的大脑：替它们收发消息、接看板上派给它们的卡片",
-	"mesh":                "和你其他已完全信任的设备上的同一插件互通消息（不含只读设备和手机）",
+	"settings_page":       "在设置里加自己的页面",
+	"sidebar_item":        "在左边栏加一个入口",
+	"inbox":               "在对话里给你发消息",
+	"background":          "在你不用它的时候也在后台跑",
+	"runtime_launch_hook": "在执行者启动前准备好环境变量",
+	"workspace_hook":      "知道你新建、打开和删掉了哪些工作区",
+	"provider_endpoint":   "接入一个模型服务",
+	"workspace_session":   "在它自己管的工作区里跑任务",
+	"workspace_task":      "请你挑一个工作区跑它的任务，每次都问你",
+	"task_source":         "往任务面板里加卡片，也读你在面板上的改动",
+	"session_export":      "读它管的组织工作区里的对话，传到组织的会话仓库（本机先去掉敏感信息）",
+	"code_delivery":       "用你本机的 git 凭据把组织的提交推到 Issue 的分支，并读交付状态",
+	"deep_link":           "打开 alcove:// 链接",
+	"policy_write":        "改策略设置，比如关掉本地执行",
+	"plugin_install":      "装和更新插件，每次都问你",
+	"browser":             "在 Alcove 的浏览器里开网页、读网页、替你点，你能看到也能随时接手",
+	"personal_history":    "读你在个人工作区里的对话，了解你的习惯，只在本机用",
+	"personal_context":    "改写个人工作区共用的「关于我」和全局技能",
+	"runtime_provider":    "在个人工作区里提供一个执行者",
+	"bots":                "当联系人里 bot 的大脑：替它们收发消息，接交给它们的卡片",
+	"mesh":                "和你其他已完全信任的设备上的同一个插件互通消息",
 }
 
 func capName(c string) string {
 	if n := capNames[c]; n != "" {
-		return n
+		return tx(n)
 	}
 	return c
 }
@@ -988,7 +1113,7 @@ var navIcons = map[string]*ui.SVG{
 // contributions, and a conversation view for each plugin holding inbox that
 // has no sidebar_item leading there.
 func (s *Shell) pluginNav() []navItem {
-	var out []navItem
+	out := s.extensionNav()
 	seen := map[string]bool{}
 	for _, r := range s.plugins {
 		toInbox := false
@@ -1000,7 +1125,7 @@ func (s *Shell) pluginNav() []navItem {
 			}
 			json.Unmarshal(c.Raw, &it)
 			if it.Title == "" {
-				it.Title = displayName(r.Name)
+				it.Title = s.packageTitle(r.Name)
 			}
 			page := pagePlugin + r.Name
 			switch {

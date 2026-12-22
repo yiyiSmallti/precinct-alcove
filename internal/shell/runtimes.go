@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
@@ -59,21 +60,56 @@ func (s *Shell) isRuntimeReady(kind string) bool {
 func (s *Shell) runtimeUnavailableSuffix(kind string) string {
 	for _, rt := range s.runtimeList() {
 		if rt.Kind == kind {
-			return "（未就绪）"
+			return tx("（未就绪）")
 		}
 	}
 	for _, rec := range s.plugins {
 		if rec.Name == "@precinct/"+kind && !rec.Incomplete {
-			return "（未就绪）"
+			return tx("（未就绪）")
 		}
 	}
-	return "（未安装）"
+	return tx("（未安装）")
+}
+
+// A command can be reused in managed mode or run with its own login.
+// Only the managed mode takes the workspace's model selection.
+func (s *Shell) nativeModel(v *wsView, tk *taskView) bool {
+	kind := v.draftRuntime
+	if tk != nil {
+		kind = tk.meta.RuntimeKind()
+	} else if kind == "" {
+		kind = s.settings.ProjectRuntime(v.ws.ID)
+	}
+	for _, r := range s.runtimeList() {
+		if r.Kind == kind {
+			return r.Mode == "native" || strings.HasSuffix(kind, "-native")
+		}
+	}
+	return strings.HasSuffix(kind, "-native")
+}
+
+// runtimeGoneTitle names a configured runtime that cannot run now, and why.
+// The older executor is 旧版 Index, as its tasks' card has it
+// (legacyEnvName): 「Index（未安装）」 would be read as Index herself being
+// gone while she is there.
+func (s *Shell) runtimeGoneTitle(kind string) string {
+	name := s.runtimeTitle(kind)
+	if kind == "dsh" {
+		name = s.legacyEnvName()
+	}
+	return name + s.runtimeUnavailableSuffix(kind)
 }
 
 func (s *Shell) runtimeTitle(kind string) string {
 	kind = alrt.NormalizeKind(kind)
 	for _, r := range s.runtimeList() {
 		if r.Kind == kind && r.Title != "" {
+			if r.Mode == "native" {
+				return strings.TrimSuffix(r.Title, "（本机）") + runtimeModeSuffix(r.Mode)
+			}
+			if r.Kind == "codex" && r.Mode == "" {
+				return r.Title + runtimeModeSuffix("managed")
+			}
 			return r.Title + runtimeModeSuffix(r.Mode)
 		}
 	}
@@ -81,16 +117,27 @@ func (s *Shell) runtimeTitle(kind string) string {
 	case alrt.KindIndex:
 		return "Index"
 	case "dsh":
-		return "内置执行者"
+		// The built-in executor is Index, as she is everywhere else: one
+		// name for her, whoever reads the page.
+		return "Index"
 	case "pi":
 		return "Pi"
 	case "codex":
-		return "Codex"
+		return tx("Codex · 托管")
+	case "codex-native":
+		return tx("Codex · 本机")
 	case "terminal":
-		return "终端会话"
+		return tx("终端会话")
+	}
+	// A coding agent is named the way its own page names it (claude-code is
+	// Claude Code), never by the kind the code passes around.
+	for _, a := range agents.Catalog {
+		if runtimeKindOf(a.ID) == kind {
+			return tx(a.Title)
+		}
 	}
 	if p, ok := strings.CutPrefix(kind, draftTerminal); ok {
-		return termsess.Title(p) + "（我的账号）"
+		return termsess.Title(p) + tx("（我的账号）")
 	}
 	return kind
 }
@@ -115,7 +162,7 @@ func (s *Shell) defaultRuntimeOptions(cur string, followLabel string) ([]rtOptio
 	for _, r := range s.readyRuntimes() {
 		lbl := r.Title
 		if followLabel == "" && r.Kind == alrt.KindIndex {
-			lbl += "（内置默认）"
+			lbl += tx("（内置）")
 		}
 		if r.Kind == normCur {
 			foundCur = true
@@ -123,7 +170,7 @@ func (s *Shell) defaultRuntimeOptions(cur string, followLabel string) ([]rtOptio
 		opts = append(opts, rtOption{kind: r.Kind, label: lbl})
 	}
 	if !foundCur && normCur != "" {
-		opts = append(opts, rtOption{kind: normCur, label: s.runtimeTitle(normCur) + s.runtimeUnavailableSuffix(normCur)})
+		opts = append(opts, rtOption{kind: normCur, label: s.runtimeGoneTitle(normCur)})
 	}
 	picked := opts[0].label
 	for _, o := range opts {
@@ -135,107 +182,80 @@ func (s *Shell) defaultRuntimeOptions(cur string, followLabel string) ([]rtOptio
 	return opts, picked
 }
 
-func (s *Shell) primaryRuntimeSettings(c *ui.Context, pal *palette) {
-	t := c.Theme()
-	hint := ""
-	if pending := s.pendingRuntimePlugins(); len(pending) > 0 && !s.isRemote() {
-		hint = strings.Join(pending, "、") + " 的运行时就绪后才能选，见下方 Agent 列表"
+// runtimeChooser is one executor to choose: the settings' one control for
+// a pick among several, the drop-down field every such setting uses.
+func (s *Shell) runtimeChooser(c *ui.Context, pal *palette, label string, opts []rtOption, pick string, onPick func(kind string)) {
+	labels := make([]string, len(opts))
+	for i, o := range opts {
+		labels[i] = o.label
 	}
-	hasTaskOverride := s.settings.DailyTaskRuntime != "" || s.settings.ScheduledTaskRuntime != ""
-	taskOpen := s.isSectionOpen("agents:task-defaults", hasTaskOverride)
-	settingsGroup(c, pal, "默认运行时", func() {
-		prefRow(c, pal, "新建会话", hint, func() {
-			opts, pick := s.defaultRuntimeOptions(s.settings.DefaultRuntime, "")
-			labels := make([]string, len(opts))
-			for i, o := range opts {
-				labels[i] = o.label
-			}
-			if ui.Select(c, &pick, labels).Label("新建会话默认运行时").Width(220).Changed() {
-				for _, o := range opts {
-					if o.label == pick {
-						st := s.settings
-						st.DefaultRuntime = o.kind
-						s.saveSettings(st)
-						break
-					}
+	ui.Row(c).Key("chooser:" + label).Shrink(0).Children(func() {
+		cur := pick
+		if ui.Select(c, &cur, labels).Label(label).Width(260).MaxWidthPercent(100).Changed() {
+			for _, o := range opts {
+				if o.label == cur {
+					onPick(o.kind)
 				}
 			}
-		})
-		head := ui.Row(c).Key("fold:agents:task-defaults").Padding(12, 16).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Cursor(ui.CursorPointer).Focusable().Label("任务与定时任务默认运行时")
-		if head.Hovered() {
-			head.Background(pal.hover)
-		}
-		head.Children(func() {
-			ui.Text(c, "任务与定时任务").FontSize(12.5).TextColor(t.TextMuted).Shrink(0)
-			ui.Spacer(c)
-			if !taskOpen {
-				ui.Text(c, "跟随新建会话").FontSize(12).TextColor(pal.subtle).SingleLine()
-			}
-			arrow := ui.Icon(c, icChevron).Size(11, 11).TextColor(pal.subtle).Shrink(0)
-			target := float32(0)
-			if !taskOpen {
-				target = -90
-			}
-			arrow.Rotate(arrow.AnimateTo("turn", target, ui.Snappy))
-		})
-		if head.Clicked() {
-			s.setSectionOpen("agents:task-defaults", !taskOpen)
-		}
-		if taskOpen {
-			prefRow(c, pal, s.agentName()+" 派的任务", "", func() {
-				opts, pick := s.defaultRuntimeOptions(s.settings.DailyTaskRuntime, "跟随新建会话")
-				labels := make([]string, len(opts))
-				for i, o := range opts {
-					labels[i] = o.label
-				}
-				if ui.Select(c, &pick, labels).Label(s.agentName() + " 派的任务默认运行时").Width(220).Changed() {
-					for _, o := range opts {
-						if o.label == pick {
-							st := s.settings
-							st.DailyTaskRuntime = o.kind
-							s.saveSettings(st)
-							break
-						}
-					}
-				}
-			})
-			prefRow(c, pal, "定时任务", "", func() {
-				opts, pick := s.defaultRuntimeOptions(s.settings.ScheduledTaskRuntime, "跟随日常任务")
-				labels := make([]string, len(opts))
-				for i, o := range opts {
-					labels[i] = o.label
-				}
-				if ui.Select(c, &pick, labels).Label("定时任务默认运行时").Width(220).Changed() {
-					for _, o := range opts {
-						if o.label == pick {
-							st := s.settings
-							st.ScheduledTaskRuntime = o.kind
-							s.saveSettings(st)
-							break
-						}
-					}
-				}
-			})
 		}
 	})
 }
 
+func (s *Shell) primaryRuntimeSettings(c *ui.Context, pal *palette) {
+	hint := ""
+	if pending := s.pendingRuntimePlugins(); len(pending) > 0 && !s.isRemote() {
+		hint = strings.Join(pending, "、") + tx(" 就绪后才能选，见下方执行者列表")
+	}
+	hasTaskOverride := s.settings.DailyTaskRuntime != "" || s.settings.ScheduledTaskRuntime != ""
+	settingsGroup(c, pal, tx("默认执行者"), func() {
+		prefRow(c, pal, tx("新任务默认用"), hint, func() {
+			opts, pick := s.defaultRuntimeOptions(s.settings.DefaultRuntime, "")
+			s.runtimeChooser(c, pal, tx("新任务默认用的执行者"), opts, pick, func(kind string) {
+				st := s.settings
+				st.DefaultRuntime = kind
+				s.saveSettings(st)
+			})
+		})
+		s.foldRows = true
+		s.collapsibleGroup(c, pal, "agents:task-defaults", tx("自动化默认用的执行者"), tx("跟随新任务"), hasTaskOverride, func() {
+			prefRow(c, pal, s.agentName()+tx(" 派的任务"), "", func() {
+				opts, pick := s.defaultRuntimeOptions(s.settings.DailyTaskRuntime, tx("跟随新任务"))
+				s.runtimeChooser(c, pal, s.agentName()+tx(" 派的任务默认执行者"), opts, pick, func(kind string) {
+					st := s.settings
+					st.DailyTaskRuntime = kind
+					s.saveSettings(st)
+				})
+			})
+			prefRow(c, pal, tx("定时任务"), "", func() {
+				opts, pick := s.defaultRuntimeOptions(s.settings.ScheduledTaskRuntime, tx("跟随 ")+s.agentName()+tx(" 派的任务"))
+				s.runtimeChooser(c, pal, tx("定时任务默认执行者"), opts, pick, func(kind string) {
+					st := s.settings
+					st.ScheduledTaskRuntime = kind
+					s.saveSettings(st)
+				})
+			})
+		})
+		s.foldRows = false
+	})
+	s.recoverySettings(c, pal)
+}
+
 func (s *Shell) runtimeAdvancedSettings(c *ui.Context, pal *palette) {
-	t := c.Theme()
+	s.daemonSettings(c, pal)
 	var list []alrt.Info
 	if s.isRemote() {
 		list = s.remote.remoteRuntimes
 	} else {
 		list = s.App.RunningRuntimes()
 	}
-	summary := "暂无"
-	if len(list) > 0 {
-		summary = fmt.Sprintf("%d 个运行中", len(list))
+	// Nothing running is no news: the section shows only while it lists
+	// something to watch or stop.
+	if len(list) == 0 {
+		return
 	}
-	s.collapsibleGroup(c, pal, "agents:running", "正在运行的执行者", summary, false, func() {
-		if len(list) == 0 {
-			ui.Text(c, "现在没有在跑的执行者").FontSize(12.5).TextColor(t.TextMuted).Padding(12, 16).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
-		} else {
+	summary := fmt.Sprintf(tx("%d 个运行中"), len(list))
+	s.collapsibleGroup(c, pal, "agents:running", tx("正在运行的执行者"), summary, false, func() {
+		{
 			for _, info := range list {
 				s.runtimeRow(c, pal, info)
 			}
@@ -262,13 +282,13 @@ func (s *Shell) runtimeRow(c *ui.Context, pal *palette, info alrt.Info) {
 	name, owned := s.runtimeName(info.Key)
 	st := &s.runtimes
 	stopping := st.stopping[key]
-	ui.Row(c).Key(key).Padding(12, 16).Gap(16).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+	ui.Row(c).Key(key).Padding(12, 0).Gap(16).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, name).FontSize(13).SingleLine().Shrink(1).MinWidth(0)
 				tag(c, pal, s.runtimeTitle(info.Kind))
 				if !owned {
-					tag(c, pal, "插件")
+					tag(c, pal, tx("插件"))
 				}
 			})
 			ui.Text(c, shortDir(info.Cwd)).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Selectable()
@@ -279,25 +299,25 @@ func (s *Shell) runtimeRow(c *ui.Context, pal *palette, info alrt.Info) {
 		ui.Column(c).Width(150).Shrink(0).Gap(2).Children(func() {
 			switch {
 			case stopping:
-				status(c, pal, markRest, "正在停止")
+				status(c, pal, markRest, tx("正在停止"))
 			case info.Busy:
-				status(c, pal, markRun, "运行中")
+				status(c, pal, markRun, tx("运行中"))
 			case info.Held:
 				// The pane shows a page a plugin serves from it (a preview).
-				status(c, pal, markDone, "空闲 · 预览中")
+				status(c, pal, markDone, tx("空闲 · 预览中"))
 			case info.Pinned:
-				status(c, pal, markDone, "空闲 · 已钉住")
+				status(c, pal, markDone, tx("空闲 · 已钉住"))
 			default:
-				status(c, pal, markDone, "空闲")
+				status(c, pal, markDone, tx("空闲"))
 			}
-			sub := "启动于 " + when(info.Started)
+			sub := tx("启动于 ") + when(info.Started)
 			if !info.IdleExit.IsZero() && !stopping {
-				sub = info.IdleExit.Local().Format("15:04") + " 空闲退出"
+				sub = info.IdleExit.Local().Format("15:04") + tx(" 空闲退出")
 			}
 			ui.Text(c, sub).FontSize(11).TextColor(pal.subtle).SingleLine()
 		})
 		pinned := info.Pinned
-		if toggle(c, &pinned).Label("钉住").Disabled(stopping).Changed() && !stopping {
+		if toggle(c, &pinned).Label(tx("钉住")).Disabled(stopping).Changed() && !stopping {
 			if s.isRemote() {
 				if rc := s.remote.activeClient; rc != nil {
 					k, p := info.Key, pinned
@@ -312,12 +332,12 @@ func (s *Shell) runtimeRow(c *ui.Context, pal *palette, info alrt.Info) {
 				s.App.PinRuntime(info.Key, pinned)
 			}
 		}
-		label, level := "停止", btnSecondary
+		label, level := tx("停止"), btnSecondary
 		if st.confirm == key {
-			label, level = "确认停止", btnDanger
+			label, level = tx("确认停止"), btnDanger
 		}
 		if b := smallUsableButton(c, level, label, !stopping); b.Clicked() && !stopping {
-			if info.Busy && st.confirm != key {
+			if info.Busy && st.confirm != key && !s.confirms().SkipEndSession {
 				st.confirm = key
 				return
 			}
@@ -331,7 +351,7 @@ func (s *Shell) runtimeRow(c *ui.Context, pal *palette, info alrt.Info) {
 func (s *Shell) runtimeName(k alrt.Key) (string, bool) {
 	for _, w := range s.workspaces {
 		if w.Profile == k.Profile && w.Dir == k.Cwd {
-			return w.Name, true
+			return s.wsName(w), true
 		}
 	}
 	return k.Profile, false
@@ -359,7 +379,7 @@ func (s *Shell) stopRuntime(k alrt.Key) {
 		s.post(func() {
 			delete(st.stopping, key)
 			if err != nil {
-				st.errs[key] = "停止时出错：" + err.Error()
+				st.errs[key] = tx("停止时出错：") + err.Error()
 			} else if s.isRemote() {
 				s.refreshActiveRemote()
 			}
@@ -372,9 +392,9 @@ func (s *Shell) stopRuntime(k alrt.Key) {
 func runtimeModeSuffix(mode string) string {
 	switch mode {
 	case "native":
-		return " · 本机"
+		return tx(" · 本机")
 	case "managed":
-		return " · 托管"
+		return tx(" · 托管")
 	}
 	return ""
 }

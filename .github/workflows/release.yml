@@ -29,7 +29,8 @@ name: release
 #
 # Secrets:
 #   MYGO_UPDATER_PRIVATE_KEY  the update key of `go tool mygo keygen`; without
-#                             it installed apps cannot verify the update
+#                             it installed apps cannot verify the update. It
+#                             signs the Linux host packages too
 #   PRECINCT_SIGNING_KEY      the first-party plugin key (the key file's
 #                             content), which signs the preinstalled plugins
 #   ALCOVE_SIGN_P12           the Developer ID Application certificate and
@@ -124,6 +125,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     # Apple's notarization usually takes minutes, now and then much longer.
     timeout-minutes: 90
+    # A release goes out without a Linux host package that failed to build,
+    # rather than hold the desktop's back; a dry run fails.
+    continue-on-error: ${{ github.event_name == 'push' && startsWith(matrix.target, 'linux-') }}
     permissions:
       contents: write
     strategy:
@@ -132,6 +136,8 @@ jobs:
           - { target: darwin-arm64, os: macos-15 }
           - { target: darwin-amd64, os: macos-15 }
           - { target: windows-amd64, os: ubuntu-latest }
+          - { target: linux-amd64, os: ubuntu-latest }
+          - { target: linux-arm64, os: ubuntu-latest }
     env:
       PRECINCT_INDEX_DIR: ${{ github.workspace }}/.deps/precinct-index
       DOVETAIL_DIR: ${{ github.workspace }}/.deps/precinct-dovetail
@@ -205,10 +211,43 @@ jobs:
           team=${identity##*(} team=${team%)}
           echo "ALCOVE_NOTARY_TEAM_ID=$team" >> "$GITHUB_ENV"
           echo "ALCOVE_SIGN=$identity" >> "$GITHUB_ENV"
+      # A plugin that comes out the same as in the last version ships as it
+      # was signed then, which keeps it out of the delta updates
+      # (installer/stage-plugins.sh). Each CPU has its own, so that a plugin
+      # both signed anew does not change again for one of them.
+      - name: Restore the plugins signed before
+        id: plugins
+        if: runner.os == 'macOS'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/signed-plugins
+          key: signed-plugins-${{ matrix.target }}-none
+          restore-keys: signed-plugins-${{ matrix.target }}-
+      # The runner's own sources (packages.microsoft.com) answered 403 once,
+      # which fails apt-get update though Ubuntu's lists came in; the install
+      # still fails when nsis is really missing.
       - name: Install NSIS
-        if: runner.os == 'Linux'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq nsis >/dev/null
+        if: matrix.target == 'windows-amd64'
+        run: |
+          sudo apt-get update -qq || echo "::warning::apt-get update failed; installing from the lists it got"
+          sudo apt-get install -y -qq nsis >/dev/null
+      - name: Build Linux host
+        if: startsWith(matrix.target, 'linux-')
+        timeout-minutes: 40
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          SIGNING_KEY: ${{ secrets.PRECINCT_SIGNING_KEY }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          : "${MYGO_UPDATER_PRIVATE_KEY:?Missing the MYGO_UPDATER_PRIVATE_KEY secret}"
+          : "${SIGNING_KEY:?Missing the PRECINCT_SIGNING_KEY secret}"
+          export PRECINCT_SIGNING_KEY="$RUNNER_TEMP/precinct-first-party.key"
+          printf '%s\n' "$SIGNING_KEY" > "$PRECINCT_SIGNING_KEY"
+          installer/build-linux-host.sh "$TARGET"
+          rm -f "$PRECINCT_SIGNING_KEY"
       - name: Build ${{ matrix.target }}
+        if: "!startsWith(matrix.target, 'linux-')"
         env:
           # mygo finds the published versions to make delta updates from.
           GH_TOKEN: ${{ github.token }}
@@ -219,6 +258,7 @@ jobs:
           # installer/build.sh notarizes the macOS app and .dmg with these.
           ALCOVE_NOTARY_APPLE_ID: ${{ runner.os == 'macOS' && secrets.ALCOVE_NOTARY_APPLE_ID || '' }}
           ALCOVE_NOTARY_PASSWORD: ${{ runner.os == 'macOS' && secrets.ALCOVE_NOTARY_PASSWORD || '' }}
+          ALCOVE_PLUGIN_CACHE: ${{ runner.os == 'macOS' && format('{0}/signed-plugins', runner.temp) || '' }}
         run: |
           set -euo pipefail
           : "${MYGO_UPDATER_PRIVATE_KEY:?Missing the MYGO_UPDATER_PRIVATE_KEY secret}"
@@ -231,6 +271,26 @@ jobs:
           printf '%s\n' "$SIGNING_KEY" > "$PRECINCT_SIGNING_KEY"
           installer/build.sh "$TARGET"
           rm -f "$PRECINCT_SIGNING_KEY"
+      - name: See whether a plugin was signed anew
+        id: signed
+        if: runner.os == 'macOS'
+        env:
+          RESTORED: ${{ steps.plugins.outputs.cache-matched-key }}
+          PREFIX: signed-plugins-${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          sum=$(cd "$RUNNER_TEMP/signed-plugins" && ls | shasum -a 256 | cut -c1-16)
+          # A restore takes the newest, so a set seen before is saved again.
+          if [[ $RESTORED != "$PREFIX-$sum-"* ]]; then
+            echo "key=$PREFIX-$sum-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Keep them for the next version
+        if: steps.signed.outputs.key != ''
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/signed-plugins
+          key: ${{ steps.signed.outputs.key }}
       # What mygo build -upload would upload: the files SHA256SUMS lists and
       # the update manifests. This build's own files go to the draft now;
       # SHA256SUMS, the manifests and the install scripts, which the builds
@@ -245,7 +305,10 @@ jobs:
           set -euo pipefail
           shared=$RUNNER_TEMP/shared
           mkdir -p "$shared"
-          cp build/SHA256SUMS build/"$TARGET"/update-*.json "$shared/"
+          cp build/SHA256SUMS "$shared/"
+          if [[ "$TARGET" != linux-* ]]; then
+            cp build/"$TARGET"/update-*.json "$shared/"
+          fi
           own=()
           while read -r sum name; do
             f=build/$TARGET/$name
@@ -267,8 +330,98 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  # The Android app ships with every version: AlcoveGO-<version>.apk, signed
+  # with the preview key (not the key of the original 0.1.x releases, so it
+  # does not install over those). The app finds it on this release. A failed
+  # APK build does not hold the desktop's back; a dry run fails.
+  android:
+    needs: gate
+    if: needs.gate.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    # Usually 3–4 minutes; publish waits for it, so a stuck one is cut short.
+    timeout-minutes: 20
+    continue-on-error: ${{ github.event_name == 'push' }}
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: mobile/android
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: mobile/android/package-lock.json
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+          log-accepted-android-sdk-licenses: false
+      # Usually under half a minute, but Google's mirror once took 30
+      # minutes for 23% of the NDK: a slow download is started over.
+      - name: Install the SDK packages
+        timeout-minutes: 13
+        run: |
+          for attempt in 1 2; do
+            timeout 6m sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358' && exit 0
+            echo "::warning::sdkmanager attempt $attempt failed or took over 6 minutes"
+          done
+          exit 1
+      - run: npm ci --ignore-scripts --no-audit
+      - name: Build and sign the APK
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_PREVIEW_KEYSTORE }}
+          ALCOVE_STORE_PASS: ${{ secrets.ANDROID_PREVIEW_STORE_PASS }}
+          VERSION: ${{ needs.gate.outputs.version }}
+        run: |
+          set -euo pipefail
+          : "${KEYSTORE:?Missing the ANDROID_PREVIEW_KEYSTORE secret}"
+          : "${ALCOVE_STORE_PASS:?Missing the ANDROID_PREVIEW_STORE_PASS secret}"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          export ALCOVE_KEYSTORE="$RUNNER_TEMP/preview.p12" ALCOVE_ALIAS=alcovego-preview ALCOVE_KEY_PASS="$ALCOVE_STORE_PASS"
+          printf '%s' "$KEYSTORE" | base64 --decode > "$ALCOVE_KEYSTORE"
+          # 1.2.3 is version code 1002003; a prerelease shares its release's.
+          IFS=. read -r major minor patch <<<"${VERSION%%-*}"
+          export ALCOVE_VERSION_NAME=$VERSION ALCOVE_VERSION_CODE=$((major * 1000000 + minor * 1000 + patch))
+          ./build.sh
+          rm -f "$ALCOVE_KEYSTORE"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs build/AlcoveGO.apk | grep -F 'CN=AlcoveGO Preview'
+          mkdir -p "$RUNNER_TEMP/android"
+          mv build/AlcoveGO.apk "$RUNNER_TEMP/android/AlcoveGO-$VERSION.apk"
+          (cd "$RUNNER_TEMP/android" && sha256sum "AlcoveGO-$VERSION.apk" > SHA256SUMS)
+      - name: Upload it to the draft
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.gate.outputs.version }}
+        run: gh release upload "v$VERSION" --clobber "$RUNNER_TEMP/android/AlcoveGO-$VERSION.apk"
+      # Only its line of SHA256SUMS: publish merges it with the desktop's.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: ${{ runner.temp }}/android/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 3
+
   publish:
-    needs: [gate, build]
+    needs: [gate, build, android]
+    # A release goes out without the APK when the Android job failed or timed
+    # out: continue-on-error covers a failure, not a timeout, which would
+    # otherwise skip publish and leave the version a draft. A dry run needs
+    # all of it.
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      (needs.android.result == 'success' || github.event_name == 'push')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -311,6 +464,16 @@ jobs:
           done
           for name in "alcove-$VERSION-arm64.dmg" "alcove-$VERSION-amd64.dmg" "alcove-setup-$VERSION-amd64.exe"; do
             awk '{print $2}' "$out/SHA256SUMS" | grep -qxF "$name" || { echo "::error::No build made $name"; exit 1; }
+          done
+          # A Linux build that failed is left out whole.
+          for target in linux-amd64 linux-arm64; do
+            if [ ! -d "$builds/release-$target" ] && [ "$GITHUB_EVENT_NAME" = push ]; then
+              echo "::warning::v$VERSION goes out without the $target host package: its build failed"
+              continue
+            fi
+            for name in "alcove-host-$VERSION-$target.tar.gz" "alcove-host-$VERSION-$target.tar.gz.sig"; do
+              awk '{print $2}' "$out/SHA256SUMS" | grep -qxF "$name" || { echo "::error::No build made $name"; exit 1; }
+            done
           done
           for name in update-darwin-arm64.json update-darwin-amd64.json update-windows-amd64.json; do
             [ -f "$out/$name" ] || { echo "::error::No build made $name"; exit 1; }

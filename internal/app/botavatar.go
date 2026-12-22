@@ -21,11 +21,8 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/stoneface"
 )
 
-// A bot's picture: a stone Alcove draws, of a shape and colour bot.json's
-// avatar names ("stone:<shape>/<colour>", see stoneface), or an image the
-// owner uploads, kept as avatar.png in the bot's folder (where an exported
-// package carries it too). The upload wins over the stone; with neither,
-// the window picks a stone by id.
+// PlushNexoAvatar is the bot.json identifier for the bundled Plush character.
+const PlushNexoAvatar = "bloub:plush/nexo"
 
 // AvatarSize is the side of an uploaded avatar as it is kept.
 const AvatarSize = 256
@@ -38,9 +35,8 @@ func (a *App) avatarFile(id string) string {
 	return filepath.Join(a.Bots.Dir, id, "avatar.png")
 }
 
-// SetBotAvatar sets the picture of a bot whose home is here: a stone face
-// ("stone:<shape>/<colour>"), or the image at file (cropped to a square,
-// kept at AvatarSize), or with both empty the default again.
+// SetBotAvatar sets a local bot's built-in face or uploaded image.
+// Leaving both inputs empty restores its default.
 func (a *App) SetBotAvatar(id, face, file string) error {
 	if strings.HasPrefix(id, orgKey) {
 		return errors.New("组织下发的 bot 用组织给的头像")
@@ -54,7 +50,7 @@ func (a *App) SetBotAvatar(id, face, file string) error {
 			if _, found := agents.Get(agentID); !found {
 				return fmt.Errorf("没有叫 %q 的头像", face)
 			}
-		} else {
+		} else if face != PlushNexoAvatar {
 			f, ok := stoneface.Parse(face)
 			if !ok {
 				return fmt.Errorf("没有叫 %q 的头像", face)

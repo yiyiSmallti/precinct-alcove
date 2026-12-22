@@ -1,0 +1,38 @@
+# time.Sleep calls older than the rule: file, count, line. Do not add to it;
+# give a new one a // sleep: <reason> comment instead.
+cmd/alcove/host_service_windows.go	1	time.Sleep(500 * time.Millisecond)
+internal/app/bot_remove.go	1	time.Sleep(2 * time.Millisecond)
+internal/app/botmaker.go	1	time.Sleep(2 * time.Second)
+internal/app/botmodel.go	1	time.Sleep(100 * time.Millisecond)
+internal/app/hands.go	1	time.Sleep(200 * time.Millisecond)
+internal/app/hostterm.go	1	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+internal/app/hostterm.go	1	time.Sleep(40 * time.Millisecond)
+internal/app/hostterm.go	1	time.Sleep(e2eDelay("ALCOVE_E2E_FOLLOW_END_DELAY"))
+internal/app/mcp_bridge.go	1	time.Sleep(3 * time.Second)
+internal/app/mcp_project.go	1	time.Sleep(time.Duration(20*(try+1)) * time.Millisecond)
+internal/app/scheduler_exec.go	1	for end := time.Now().Add(a.handStopWait()); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+internal/app/scheduler_exec.go	1	for end := time.Now().Add(wait); ; time.Sleep(20 * time.Millisecond) {
+internal/app/sessions.go	1	for ; time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+internal/core/emulator/ioshelper.go	1	time.Sleep(100 * time.Millisecond)
+internal/core/emulator/ioshelper.go	1	time.Sleep(50 * time.Millisecond)
+internal/core/hostlink/link.go	1	time.Sleep(200 * time.Millisecond) // stderr is read on the side
+internal/core/worktree/worktree.go	1	time.Sleep(200 * time.Millisecond)
+internal/mesh/cfrelay.go	1	time.Sleep(5 * time.Millisecond)
+internal/plugins/sidecar/hooks.go	1	for deadline := time.Now().Add(startWait); ; time.Sleep(20 * time.Millisecond) {
+internal/shell/chat_index.go	1	time.Sleep(chatRefresh)
+internal/shell/devices.go	1	time.Sleep(2 * time.Second)
+internal/shell/fileedit_save.go	1	for until := time.Now().Add(formatTimeout + 5*time.Second); ; time.Sleep(20 * time.Millisecond) {
+internal/shell/filewatch.go	1	time.Sleep(wait)
+internal/shell/switch.go	2	time.Sleep(200 * time.Millisecond)
+internal/shell/terminal_remote.go	1	time.Sleep(e2eDelay("ALCOVE_E2E_CLOSE_CLEANUP_DELAY"))
+internal/shell/terminal_remote.go	1	time.Sleep(e2eDelay("ALCOVE_E2E_UNWATCH_DELAY"))
+internal/shell/terminal_remote.go	1	time.Sleep(e2eDelay("ALCOVE_E2E_WATCH_DELAY"))
+internal/shell/terminals.go	1	time.Sleep(300 * time.Millisecond)
+internal/shell/terminals.go	1	time.Sleep(40 * time.Millisecond)
+internal/shell/terminals.go	1	time.Sleep(delay)
+internal/shell/terminals.go	1	time.Sleep(e2eDelay("ALCOVE_E2E_FOLLOW_END_DELAY"))
+internal/speech/recorder_darwin.go	1	time.Sleep(200 * time.Millisecond)
+internal/speech/recorder_other.go	1	time.Sleep(200 * time.Millisecond)
+internal/speech/recorder_windows.go	1	time.Sleep(200 * time.Millisecond)
+internal/termdaemon/client.go	1	time.Sleep(20 * time.Millisecond)
+internal/webnative/input_darwin.go	1	time.Sleep(60 * time.Millisecond)

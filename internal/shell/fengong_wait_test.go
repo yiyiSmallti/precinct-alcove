@@ -7,7 +7,7 @@ package shell
 //   - a subagent's confirmation shows on whatever task the user has open,
 //     instead of the task that started the subagent;
 //   - the task's row, the workspace's count and the 分工 rail still say
-//     运行中 while a subagent waits on the user;
+//     进行中 while a subagent waits on the user;
 //   - the card says nothing about which subagent stopped;
 //   - 等你处理 names no task for a subagent's request, so the user cannot
 //     tell which one to open.
@@ -24,7 +24,7 @@ import (
 // else.
 func TestSubagentWaitsOnItsTask(t *testing.T) {
 	s, tt := newShell(t)
-	tt.SetSize(1280, 900)
+	tt.SetSize(1120, 900)
 	v := taskPage(t, s, t.TempDir())
 	taskWithSubagents(t, s, v, "chat-fg", []struct{ child, task string }{
 		{"sub-a", "改 build.sh 的路径解析"},
@@ -71,12 +71,24 @@ func TestSubagentWaitsOnItsTask(t *testing.T) {
 	if !tt.HasText("子代理 · 写更新说明") {
 		t.Fatalf("the card does not name its subagent; texts: %v", tt.Texts())
 	}
-	// v2 has no 分工 tab: the wait shows in the conversation's card and in the
-	// task's row, and the card's source line opens the subagent in full.
-	// Where the card says it comes from opens that subagent's card on the
-	// rail, its task in full.
+	if !tt.HasText(wordWaits + " 1 · 进行中 1") {
+		t.Fatalf("waiting child was counted as running: %v", tt.Texts())
+	}
+	clickLine(t, tt, "交给 2 个子代理")
+	s.mu.Lock()
+	v.tasks["chat-fg"].sideAgents.folded = true // the sidebar names it too
+	s.mu.Unlock()
+	tt.Frame()
+	if tt.HasText("子代理 sub-b") {
+		t.Fatalf("manual fold did not hide child: %v", tt.Texts())
+	}
 	if err := tt.Click("子代理 · 写更新说明"); err != nil {
 		t.Fatal(err)
+	}
+
+	tt.Frame()
+	if !tt.HasText("写更新说明\n这是交给它的完整任务。") || tt.HasText("改 build.sh 的路径解析\n") {
+		t.Fatalf("source did not reveal just the waiting child: %v", tt.Texts())
 	}
 
 	// 等你处理 names the task and the subagent it waits on.
@@ -101,7 +113,7 @@ func TestSubagentWaitsOnItsTask(t *testing.T) {
 	until(t, tt, s, func() bool { return len(v.approvals) == 0 })
 	openPage(s, v, "chat-fg")
 	tt.Frame()
-	if tt.HasText("要把更新说明写到工作区外") {
+	if tt.HasText("拒绝") {
 		t.Fatalf("the card stays after it was answered; texts: %v", tt.Texts())
 	}
 	if tt.HasText("等你确认") {

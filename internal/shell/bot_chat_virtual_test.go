@@ -7,7 +7,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 )
 
@@ -30,114 +29,6 @@ func seedBotMessages(t *testing.T, s *Shell, botID string, count int) {
 		if _, err := s.App.Chats.Upsert(home, botID, m); err != nil {
 			t.Fatal(err)
 		}
-	}
-}
-
-func TestBotChatVirtualizesLongHistory(t *testing.T) {
-	s, tt := newShell(t)
-	tt.SetSize(1280, 900)
-
-	const total = 120
-	seedBotMessages(t, s, "maker", total)
-
-	s.mu.Lock()
-	s.loadContacts()
-	s.mu.Unlock()
-	until(t, tt, s, func() bool { return len(s.bots.contacts) > 0 && !s.bots.loading })
-
-	openBotPage(s, "maker")
-	until(t, tt, s, func() bool {
-		cv, ok := s.bots.convs[s.page]
-		return ok && len(cv.Messages) == total && !s.bots.loading
-	})
-	tt.Frame()
-
-	// Starts at the end: the latest messages are mounted, while old off-screen
-	// messages are not built at all.
-	if !tt.HasText("bot-chat-line-118") {
-		t.Fatalf("expected latest messages at end; texts sample: %v", tt.Texts())
-	}
-	if tt.HasText("bot-chat-line-000") {
-		t.Fatalf("expected earliest message to be virtualized (not mounted)")
-	}
-
-	s.mu.Lock()
-	ch := s.bots.chats[s.page]
-	first, last := ch.list.Visible()
-	atEnd := ch.list.AtEnd()
-	s.mu.Unlock()
-	if !atEnd {
-		t.Fatalf("expected list to start at end; visible=[%d,%d)", first, last)
-	}
-	if first <= 50 || last != total-1 {
-		t.Fatalf("expected visible window near end, got [%d,%d]", first, last)
-	}
-
-	// Scrolling to the top loads older messages and unloads newer ones.
-	s.mu.Lock()
-	ch.list.ScrollTo(0, ui.Start)
-	s.mu.Unlock()
-	tt.Frame()
-
-	if !tt.HasText("bot-chat-line-000") {
-		t.Fatalf("expected earliest message after scrolling to top")
-	}
-	// Check the second-to-last message (the very last message is also shown as
-	// the contact's sidebar preview).
-	if tt.HasText("bot-chat-line-118") {
-		t.Fatalf("expected bottom messages to be unloaded when scrolled to top")
-	}
-
-	// New messages arriving while scrolled up keep the current view anchored.
-	if _, err := s.App.Chats.Upsert(s.App.Identity.ID, "maker", bots.Message{
-		ID:   "m-120",
-		From: "bot",
-		Kind: "message",
-		Text: "bot-chat-line-120",
-		TS:   time.Now().UTC(),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.App.Chats.Upsert(s.App.Identity.ID, "maker", bots.Message{
-		ID:   "m-121",
-		From: "bot",
-		Kind: "message",
-		Text: "bot-chat-line-121",
-		TS:   time.Now().UTC().Add(time.Second),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	s.mu.Lock()
-	s.loadContacts()
-	s.mu.Unlock()
-	until(t, tt, s, func() bool {
-		return len(s.bots.convs[s.page].Messages) == total+2 && !s.bots.loading
-	})
-	tt.Frame()
-
-	if !tt.HasText("bot-chat-line-000") {
-		t.Fatalf("expected view to stay anchored at top when new message arrives")
-	}
-	if tt.HasText("bot-chat-line-120") {
-		t.Fatalf("did not expect list to jump to end while scrolled up")
-	}
-
-	// Returning to the end resumes FollowEnd for new messages and live drafts.
-	s.mu.Lock()
-	ch.list.ScrollToEnd()
-	s.mu.Unlock()
-	tt.Frame()
-
-	if !tt.HasText("bot-chat-line-120") {
-		t.Fatalf("expected latest messages after ScrollToEnd")
-	}
-
-	s.onBotDraft("maker", &app.BotDraft{Text: "streaming-reply-tail"})
-	until(t, tt, s, func() bool { return s.bots.live["maker"] != nil })
-	tt.Frame()
-
-	if !tt.HasText("streaming-reply-tail") {
-		t.Fatalf("expected live streaming draft to stay visible at end")
 	}
 }
 

@@ -14,7 +14,7 @@ import (
 // never told by a color the words can be lost in.
 func TestTagContrast(t *testing.T) {
 	tones := []string{"running", "waiting", "done", "danger", "accent", ""}
-	marks := []mark{markRun, markWait, markDone, markFail, markRest}
+	marks := []mark{markRun, markWait, markDone, markFail, markRest, markStop}
 	for _, in := range institutions {
 		for _, dark := range []bool{false, true} {
 			l := lookFor(app.Appearance{Accent: in.hex}, dark)

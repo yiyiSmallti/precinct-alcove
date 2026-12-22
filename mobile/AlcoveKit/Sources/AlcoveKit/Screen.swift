@@ -104,36 +104,23 @@ public struct ScreenStatePush: Codable, Sendable, Equatable {
 }
 
 public extension RemoteSession {
-    /// Ensures the active transport is strictly direct or P2P-punched.
-    /// Remote desktop never falls back to a relay.
-    private func requireDirectTransport() throws {
-        guard transport.isDirectOrPunched else {
-            throw AlcoveError.refused("远程桌面仅支持直连（局域网或 P2P 打洞），不支持中继连接")
-        }
-    }
-
     func screenList() async throws -> ScreenListResponse {
-        try requireDirectTransport()
         return try await rpc.call(RemoteMethod.screenList, RPCConnection.Empty(), as: ScreenListResponse.self)
     }
 
     func screenStart(_ req: ScreenStartRequest = ScreenStartRequest()) async throws -> ScreenStartResponse {
-        try requireDirectTransport()
         return try await rpc.call(RemoteMethod.screenStart, req, as: ScreenStartResponse.self)
     }
 
     func screenStop() async throws {
-        try requireDirectTransport()
         _ = try await rpc.call(RemoteMethod.screenStop, RPCConnection.Empty(), as: OKResponse.self)
     }
 
     func screenKeyframe() async throws {
-        try requireDirectTransport()
         _ = try await rpc.call(RemoteMethod.screenKeyframe, RPCConnection.Empty(), as: OKResponse.self)
     }
 
     func screenInput(_ req: ScreenInputRequest) async throws {
-        try requireDirectTransport()
         _ = try await rpc.call(RemoteMethod.screenInput, req, as: OKResponse.self)
     }
 }

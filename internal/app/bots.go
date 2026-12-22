@@ -36,7 +36,10 @@ const BoardPlugin = "alcove/board"
 const DefaultBotRetry = 15 * time.Second
 
 type botsState struct {
-	mu sync.Mutex
+	manager   botManager
+	auto      automationState
+	lifecycle sync.Map // bot ID -> *sync.RWMutex, see botLifecycle
+	mu        sync.Mutex
 	// peers is what each other device last reported (snapshot).
 	peers map[string]*peerBots
 	// online is whether a home device answered last time.
@@ -254,6 +257,7 @@ func (a *App) boardChanged() {
 	a.panelChanged()
 	a.botsChanged()
 	a.broadcastStateChanged("cards")
+	go a.reportChatTasks()
 }
 
 // runBots is the pump: it delivers what waits, refreshes what other devices
@@ -280,8 +284,9 @@ func (a *App) pumpBots(ctx context.Context) {
 	a.flushHandIdle(ctx)
 	a.deliverHandIdleIn()
 	a.syncOrgBots()
-	a.fireSchedules()
+	a.fireSchedules(ctx)
 	a.deliverLocal(ctx)
+	a.reportChatTasks()
 	a.syncPeers(ctx)
 	a.flushOutbox(ctx)
 }
@@ -384,7 +389,7 @@ func (a *App) myOrg() string {
 }
 
 // disabledWhy is what a contact the organisation's policy turned off says.
-const disabledWhy = "组织策略停用了主人自建和导入的 bot（alcove_bots.enabled: false）"
+const disabledWhy = "组织策略停用了自建和导入的 bot（alcove_bots.enabled: false）"
 
 // boardFor is the store cards of assignee are kept in: the
 // organisation's bots' under bot-org/.
@@ -419,6 +424,7 @@ func botInfo(b bots.Bot) sidecar.BotInfo {
 	info := sidecar.BotInfo{ID: b.ID, Name: b.SoulName, Signature: b.Signature, Source: b.Source, Home: b.Home, Dir: b.Dir, Persona: b.Persona(), Triggers: b.Triggers}
 	info.Permissions.Assign = append([]string{}, b.Permissions.Assign...)
 	info.Tools = append([]string{}, b.Tools...)
+	info.Executors = append([]string{}, b.Hands.Executors...)
 	return info
 }
 
@@ -437,7 +443,9 @@ func (a *App) BotInfos() ([]sidecar.BotInfo, error) {
 			continue
 		}
 		info := botInfo(b)
+		info.Persona += a.botContext(b)
 		info.Coding = b.ID == "code" && b.Source == bots.SourceFirstParty
+		info.OrgIssueRepos = a.orgIssueRepos(pol, b)
 		out = append(out, info)
 	}
 	for _, b := range a.orgLocalBots(pol) {
@@ -453,6 +461,7 @@ func (a *App) BotInfos() ([]sidecar.BotInfo, error) {
 
 // PutBot adds or changes a bot whose home is here.
 func (a *App) PutBot(d bots.Def, soul string) (bots.Bot, error) {
+	defer a.useBot(d.ID)()
 	b, err := a.Bots.Put(d, soul)
 	if err != nil {
 		return b, err
@@ -463,7 +472,29 @@ func (a *App) PutBot(d bots.Def, soul string) (bots.Bot, error) {
 
 // RemoveBot deletes a contact; withMemory deletes its memory too.
 func (a *App) RemoveBot(id string, withMemory bool) error {
-	if err := a.Bots.Remove(id, withMemory); err != nil {
+	if err := a.removeBot(id, withMemory); err != nil {
+		return err
+	}
+	// After the bot's lock is let go: whoever edits automations holds their
+	// lock first and then the bot's.
+	a.sweepAutomations()
+	return nil
+}
+
+func (a *App) removeBot(id string, withMemory bool) error {
+	unlock, err := a.lockBotForRemoval(id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	b, err := a.Bots.Get(id)
+	if err != nil {
+		return err
+	}
+	if !a.CanRemoveBot(b.Home, b.Source) {
+		return errors.New("只能删除本机自建或导入的助手")
+	}
+	if err := a.removeBotData(b, withMemory); err != nil {
 		return err
 	}
 	a.registryChanged()
@@ -500,6 +531,9 @@ type Contact struct {
 	// AvatarFile is the picture the owner uploaded for a bot whose home is
 	// here, "" without one.
 	AvatarFile string `json:"-"`
+	// Local task-start receipts, in conversation order. Do not publish
+	// personal execution identifiers in device or organisation snapshots.
+	DispatchRuns []string `json:"-"`
 }
 
 // localSummaries are this device's own bots as other devices see them (the
@@ -588,6 +622,11 @@ func (a *App) Contacts() []Contact {
 		if conv, err := a.conversation(s.Home, s.ID); err == nil {
 			c.Last, c.Unread = conv.Last(), conv.Unread()
 			for _, m := range conv.Messages {
+				if s.Home == a.Identity.ID && !isOrgBot(s.ID) && s.Source != bots.SourceLocalAgent && m.From == "bot" && len(m.Card) == 0 {
+					if run, ok := strings.CutPrefix(m.ID, "task-started-"); ok && run != "" {
+						c.DispatchRuns = append(c.DispatchRuns, run)
+					}
+				}
 				if m.From == "me" && m.Status == "queued" {
 					c.Queued++
 				}
@@ -699,6 +738,7 @@ func (a *App) MarkBotRead(home, bot string) error {
 // whose home is offline gets it when the home is back: the message stays
 // queued here (排队). It returns the message id.
 func (a *App) SendToBot(ctx context.Context, home, bot, text string) (string, error) {
+	defer a.useBot(bot)()
 	if strings.TrimSpace(text) == "" {
 		return "", errors.New("消息是空的")
 	}
@@ -732,6 +772,41 @@ func (a *App) SendToBot(ctx context.Context, home, bot, text string) (string, er
 	return id, nil
 }
 
+// botAttachments copies the files text lists (a line each, "- <path>")
+// from Alcove's attachments folder into the bot's own folder and lists those
+// instead: its brain is sealed off from the rest of Alcove's data
+// (sealBrain), where the owner's uploads for everyone else lie too.
+func (a *App) botAttachments(bot, text string) string {
+	b, ok := a.localBot(bot)
+	if !ok || b.Dir == "" || !strings.Contains(text, "\n- ") {
+		return text
+	}
+	inbox := filepath.Join(a.Layout.Root, "attachments")
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		p, ok := strings.CutPrefix(strings.TrimSpace(line), "- ")
+		if !ok || !filepath.IsAbs(p) || !within(p, inbox) || p == inbox {
+			continue
+		}
+		if fi, err := os.Stat(p); err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		rel, _ := filepath.Rel(inbox, p)
+		dst := filepath.Join(b.Dir, "attachments", rel)
+		if _, err := os.Stat(dst); err != nil {
+			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+				continue
+			}
+			if err := copyFile(p, dst); err != nil {
+				_ = os.Remove(dst)
+				continue
+			}
+		}
+		lines[i] = strings.Replace(line, p, dst, 1)
+	}
+	return strings.Join(lines, "\n")
+}
+
 // deliverInput hands a message to the local brain; on failure it stays
 // queued for the pump.
 func (a *App) deliverInput(ctx context.Context, bot, id, text string, ts time.Time) {
@@ -756,7 +831,7 @@ func (a *App) deliverInput(ctx context.Context, bot, id, text string, ts time.Ti
 	a.refreshBotRuntime(bot)
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if err := a.Sidecars.BotInput(cctx, bot, id, text, ts); err != nil {
+	if err := a.Sidecars.BotInput(cctx, bot, id, a.botAttachments(bot, text), ts); err != nil {
 		return
 	}
 	_ = a.setMessageStatus(a.Identity.ID, bot, id, "sent")
@@ -779,7 +854,7 @@ func (a *App) BotCardAction(ctx context.Context, home, bot, msgID, action string
 		rc, err := a.Mesh.Connect(cctx, home)
 		if err != nil {
 			a.setOnline(home, false)
-			return fmt.Errorf("「%s」的住处离线，这张卡片等它上线后再点：%w", bot, err)
+			return fmt.Errorf("「%s」所在的设备离线，这张卡片等它上线后再点：%w", bot, err)
 		}
 		return rc.Call(cctx, mesh.MethodBotAction, mesh.BotActionRequest{BotID: bot, MessageID: msgID, Action: action, OrgID: a.orgFor(bot), OrgClaim: a.claimFor(bot)}, nil)
 	}
@@ -793,7 +868,7 @@ func (a *App) remoteBotAction(ctx context.Context, peer string, req mesh.BotActi
 		return nil, errCard("组织的 bot 只在同一个组织的设备之间操作")
 	}
 	if _, ok := a.localBot(req.BotID); !ok {
-		return nil, errCard("bot %q 的住处不是这台设备", req.BotID)
+		return nil, errCard("bot %q 不在这台设备上", req.BotID)
 	}
 	return map[string]bool{"ok": true}, a.botCardActionHere(ctx, req.BotID, req.MessageID, req.Action)
 }
@@ -826,10 +901,12 @@ func (a *App) botCardActionHere(ctx context.Context, bot, msgID, action string) 
 // botPost is the brain's bots.post: a line of the bot's conversation,
 // shown here and pushed to every connected device.
 func (a *App) botPost(bot string, item json.RawMessage) error {
+	defer a.useBot(bot)()
 	if a.trialPost(bot, item) {
 		return nil // a trial bot speaks only to its trial (botmaker.go)
 	}
-	if _, ok := a.localBot(bot); !ok {
+	b, ok := a.localBot(bot)
+	if !ok {
 		return fmt.Errorf("bot %q is not at home here", bot)
 	}
 	var it struct {
@@ -838,6 +915,8 @@ func (a *App) botPost(bot string, item json.RawMessage) error {
 		Text string          `json:"text"`
 		TS   string          `json:"ts"`
 		Card json.RawMessage `json:"card"`
+		// Issue is the organisation's Issue the line is about, if any.
+		Issue *sidecar.IssueRef `json:"issue"`
 	}
 	if err := json.Unmarshal(item, &it); err != nil {
 		return invalidParams("bots.post item: %v", err)
@@ -847,8 +926,17 @@ func (a *App) botPost(bot string, item json.RawMessage) error {
 		ts = a.now()
 	}
 	m := bots.Message{ID: it.ID, From: "bot", Kind: it.Kind, Text: it.Text, Card: it.Card, TS: ts.UTC()}
-	if _, err := a.upsertMessage(a.Identity.ID, bot, m); err != nil {
+	fresh, err := a.upsertMessage(a.Identity.ID, bot, m)
+	if err != nil {
 		return err
+	}
+	if fresh && !isOrgBot(bot) {
+		// Named after the bot, as its row in the sidebar is.
+		name := b.SoulName
+		if name == "" {
+			name = b.ID
+		}
+		a.alertBotPost(bot, name, it.ID, it.Issue)
 	}
 	// The reply being written is this message now.
 	a.dropBotDraft(bot)
@@ -1091,7 +1179,7 @@ func (a *App) flushHome(ctx context.Context, home string) {
 			_ = a.boardFor(o.Create.Assignee).Delete(o.Create.ID) // the home keeps it now
 		case o.Create != nil:
 			_, _ = a.boardFor(o.Create.Assignee).Update(o.Create.ID, func(c *board.Card) error {
-				c.Pending, c.State, c.Note = false, board.Failed, "住处拒收："+callErr.Error()
+				c.Pending, c.State, c.Note = false, board.Failed, "设备拒收："+callErr.Error()
 				return nil
 			})
 		}
@@ -1117,15 +1205,9 @@ func (a *App) deliverLocal(ctx context.Context) {
 		if s.Status == "disabled" {
 			continue // queued until the policy turns it on again
 		}
-		conv, err := a.conversation(a.Identity.ID, s.ID)
-		if err != nil {
-			continue
-		}
-		for _, m := range conv.Messages {
-			if m.From == "me" && m.Status == "queued" {
-				a.deliverInput(ctx, s.ID, m.ID, m.Text, m.TS)
-			}
-		}
+		a.forQueuedMessages(s.ID, func(m bots.Message) {
+			a.deliverInput(ctx, s.ID, m.ID, m.Text, m.TS)
+		})
 	}
 	for _, c := range a.allLocalCards() {
 		if c.Pending || c.Home != a.Identity.ID {
@@ -1135,33 +1217,10 @@ func (a *App) deliverLocal(ctx context.Context) {
 			a.deliverCard(ctx, c)
 		}
 		for _, an := range c.Answers {
-			if !an.Delivered && c.Delivered {
+			if !an.Delivered && c.Delivered && c.State != board.Cancelled {
 				a.deliverAnswer(ctx, c.ID, an)
 			}
 		}
-	}
-}
-
-func (a *App) deliverCard(ctx context.Context, c board.Card) {
-	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	if err := a.Sidecars.CardAssigned(cctx, c); err != nil {
-		return
-	}
-	// The owner may have cancelled or reassigned the card while it was on its
-	// way: its cancel or reassign saw it undelivered and sent no stop, so the
-	// brain that now has it is told to stop here.
-	stale := false
-	_, _ = a.boardFor(c.Assignee).Update(c.ID, func(x *board.Card) error {
-		if x.Assignee == c.Assignee && !board.Terminal(x.State) {
-			x.Delivered = true
-		} else {
-			stale = true
-		}
-		return nil
-	})
-	if stale {
-		_ = a.Sidecars.CardStopped(cctx, c.ID, c.Assignee, "卡片已改派或取消")
 	}
 }
 
@@ -1189,6 +1248,7 @@ func (a *App) deliverAnswer(ctx context.Context, cardID string, an board.Answer)
 
 // CardInput is a card the owner makes.
 type CardInput struct {
+	DoneMeans   string         `json:"doneMeans,omitempty"`
 	Title       string         `json:"title"`
 	Body        string         `json:"body,omitempty"`
 	Assignee    string         `json:"assignee"`
@@ -1231,6 +1291,7 @@ func (a *App) CreateCard(ctx context.Context, in CardInput) (board.Card, error) 
 // createCard applies the board's rules (design 3): who may give whom a
 // card, proposals of bots, depth, and where it is kept.
 func (a *App) createCard(ctx context.Context, in CardInput, origin string) (board.Card, error) {
+	defer a.useBot(in.Assignee)()
 	if err := board.CheckText(in.Title, in.Body); err != nil {
 		return board.Card{}, errCard("%v", err)
 	}
@@ -1257,9 +1318,11 @@ func (a *App) createCard(ctx context.Context, in CardInput, origin string) (boar
 	}
 	// The organisation's bots get cards from the owner and the
 	// organisation's Index only: the personal brains' cards carry personal
-	// context, and organisation cards never go to a personal bot.
-	if isOrgBot(to.ID) != (origin == orgIndex) && origin != "me" {
-		return board.Card{}, errCard("组织的 bot 只接主人和组织 Index 派的卡，组织 Index 也只派给组织的 bot")
+	// context, and organisation cards never go to a personal bot, except a
+	// code Issue to a member's own bot the policy lets take it (orgissues.go).
+	memberIssue := origin == orgIndex && !isOrgBot(to.ID) && in.Project != nil && a.orgIssueBot(to.ID, in.Project.Repo)
+	if isOrgBot(to.ID) != (origin == orgIndex) && origin != "me" && !memberIssue {
+		return board.Card{}, errCard("组织的 bot 只接手动派的卡和组织 Index 派的卡，组织 Index 也只派给组织的 bot")
 	}
 	state := board.Queued
 	if by, isBot := strings.CutPrefix(origin, "bot:"); isBot {
@@ -1270,13 +1333,17 @@ func (a *App) createCard(ctx context.Context, in CardInput, origin string) (boar
 		if !b.CanAssign(to.ID) {
 			return board.Card{}, errCard("assign: 「%s」不能给「%s」派卡（permissions.assign 里没有它）", b.SoulName, to.ID)
 		}
-		state = board.Proposed // the owner dispatches it
+		state = board.Proposed // owner review unless the parent dispatcher approves below
 	}
+	var parent board.Card
 	depth := 1
 	if in.ParentID != "" {
-		parent, ok := a.findCard(in.ParentID)
+		parent, ok = a.findCard(in.ParentID)
 		if !ok {
 			return board.Card{}, errCard("父卡片 %q 不在看板上", in.ParentID)
+		}
+		if parent.Project != nil {
+			return board.Card{}, errCard("%s", noIssueChild)
 		}
 		depth = max(parent.Depth, 1) + 1
 	}
@@ -1287,13 +1354,25 @@ func (a *App) createCard(ctx context.Context, in CardInput, origin string) (boar
 		ID: board.NewID(), Title: strings.TrimSpace(in.Title), Body: in.Body, Assignee: to.ID, Home: to.Home, Origin: origin,
 		WorkspaceID: in.WorkspaceID, Device: in.Device, State: state, ParentID: in.ParentID, Depth: depth, Due: in.Due, Project: in.Project,
 	}
+	if in.DoneMeans != "" {
+		if to.Home != a.Identity.ID {
+			return board.Card{}, errCard("请在任务所在设备设置完成标准")
+		}
+		if err := c.Discuss("criteria", "", in.DoneMeans, a.now()); err != nil {
+			return board.Card{}, err
+		}
+	}
 	if c.Device == "" {
 		c.Device = "auto"
 	}
 	if to.Home == a.Identity.ID {
+		if c.State == board.Proposed && c.ParentID != "" {
+			c.State, c.Note = a.reviewProposal(ctx, parent, c)
+			c.ReviewedChild = c.State == board.Queued
+		}
 		return a.storeCard(ctx, c)
 	}
-	req := &mesh.CardCreateRequest{ID: c.ID, Title: c.Title, Body: c.Body, Assignee: c.Assignee, Origin: c.Origin, ParentID: c.ParentID,
+	req := &mesh.CardCreateRequest{At: a.now(), ID: c.ID, Title: c.Title, Body: c.Body, Assignee: c.Assignee, Origin: c.Origin, ParentID: c.ParentID,
 		Depth: c.Depth, WorkspaceID: c.WorkspaceID, Device: c.Device, Due: c.Due, OrgID: a.orgFor(c.Assignee), OrgClaim: a.claimFor(c.Assignee)}
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -1349,14 +1428,22 @@ func (a *App) storeCard(ctx context.Context, c board.Card) (board.Card, error) {
 		return board.Card{}, err
 	}
 	a.boardChanged()
+	if !isOrgBot(out.Assignee) {
+		a.alertCard(out, "")
+	}
 	if out.State == board.Queued {
-		go a.deliverCard(context.WithoutCancel(ctx), out)
+		a.deliverCard(ctx, out)
 	}
 	return out, nil
 }
 
 // orgIndex is the organisation's Index as the origin of a card.
 const orgIndex = "org:index"
+
+// noIssueChild is why an organisation Issue's card gets no child card: the
+// bot that took the Issue does it with its own executors, and never hands
+// it on (to the coding bot or anyone).
+const noIssueChild = "组织 Issue 的卡片不能再派子卡片：由接下它的 bot 用自己的执行者做完"
 
 // cardsCreate is the brain's cards.create: by is "index", "org:index" or
 // "bot:<id>".
@@ -1374,9 +1461,11 @@ func (a *App) cardsCreate(ctx context.Context, by string, in sidecar.CardInput) 
 
 // CreateOrgCard is the organisation's Index handing a card on (ADR 0012
 // design 8, ADR 0011 决定 5): a code Issue goes to the coding bot's
-// organisation instance (assignee "code"), never to the owner's 编码; other
-// cards to a bot the organisation distributed (org:<id>). They are kept
-// under bot-org/.
+// organisation instance (assignee "code"), never to the owner's 编码, or,
+// while the policy lets it, to a member's own bot that takes the Issue's
+// repository (its bare id; orgissues.go); other cards to a bot the
+// organisation distributed (org:<id>). The organisation's bots' cards are
+// kept under bot-org/, a member's own bot's with its others.
 func (a *App) CreateOrgCard(ctx context.Context, in CardInput) (board.Card, error) {
 	if !a.botPolicy().Member {
 		return board.Card{}, errCard("这台设备不在组织里")
@@ -1384,6 +1473,8 @@ func (a *App) CreateOrgCard(ctx context.Context, in CardInput) (board.Card, erro
 	switch {
 	case in.Assignee == "code" || in.Assignee == OrgCodeID:
 		in.Assignee = OrgCodeID
+	case in.Project != nil && !isOrgBot(in.Assignee):
+		// A code Issue for a member's own bot: checked below.
 	case !isOrgBot(in.Assignee):
 		in.Assignee = orgContactID(in.Assignee)
 	}
@@ -1391,8 +1482,11 @@ func (a *App) CreateOrgCard(ctx context.Context, in CardInput) (board.Card, erro
 	if p := in.Project; p != nil {
 		// A code Issue runs here, in the organisation workspace that holds a
 		// clone of its repository (the one its owner plugin pushes from).
-		if in.Assignee != OrgCodeID || p.ProjectID == "" || p.IssueID == "" || p.Repo == "" {
-			return board.Card{}, errCard("组织 Issue 的卡片要交给编码（组织），并带上项目、Issue 和仓库")
+		if p.ProjectID == "" || p.IssueID == "" || p.Repo == "" {
+			return board.Card{}, errCard("组织 Issue 的卡片要带上项目、Issue 和仓库")
+		}
+		if !a.orgIssueBot(in.Assignee, p.Repo) {
+			return board.Card{}, errCard("组织 Issue 的卡片要交给编码（组织），或交给组织策略允许接代码 Issue、并声明接 %s 的成员自己的 bot", p.Repo)
 		}
 		ws, err := a.orgRepoWorkspace(p.Repo)
 		if err != nil {
@@ -1408,6 +1502,9 @@ func (a *App) CardAction(ctx context.Context, req mesh.CardUpdateRequest) (board
 	c, ok := a.findCard(req.ID)
 	if !ok {
 		return board.Card{}, board.ErrNotFound
+	}
+	if req.Action == "comment" && req.AnswerID == "" {
+		req.AnswerID = "c-" + shortRandHex(8)
 	}
 	if c.Home == a.Identity.ID || c.Home == "" {
 		return a.applyCardAction(ctx, req)
@@ -1452,7 +1549,7 @@ func (a *App) CardAction(ctx context.Context, req mesh.CardUpdateRequest) (board
 	a.bots.outbox = append(a.bots.outbox, botOut{Home: c.Home, Bot: c.Assignee, Update: &r, At: a.now()})
 	a.saveBotsLocked()
 	a.bots.mu.Unlock()
-	c.Note = "待送达：住处离线"
+	c.Note = "待送达：设备离线"
 	return c, nil
 }
 
@@ -1461,26 +1558,38 @@ func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (
 	if req.Action == "stop" || req.Action == "switch" {
 		return a.handAction(ctx, req)
 	}
+	if req.Action == "delete" {
+		return a.deleteCard(ctx, req.ID)
+	}
 	var stop, deliver bool
-	var oldAssignee string
+	var oldAssignee, oldJob string
 	var answer *board.Answer
 	// The assignee is resolved before the board's lock: findContact reads the
 	// board (localSummaries) and would wait on the lock Update holds.
 	var to mesh.BotSummary
 	if req.Action == "assign" {
+		defer a.useBot(req.Assignee)()
 		var ok bool
 		to, ok = a.findContact(req.Assignee, a.Identity.ID)
 		if !ok || to.Home != a.Identity.ID {
-			return board.Card{}, errCard("改派只能改给住处在同一台设备上的 bot")
+			return board.Card{}, errCard("改派只能改给同一台设备上的 bot")
 		}
 	}
 	store, _, found := a.cardStore(req.ID)
 	if !found {
 		return board.Card{}, board.ErrNotFound
 	}
+	var previous string
+	var before board.Card
 	out, err := store.Update(req.ID, func(c *board.Card) error {
+		previous, before = c.State, *c
 		switch req.Action {
+		case "criteria", "comment":
+			return c.Discuss(req.Action, req.AnswerID, req.Text, a.now())
 		case "assign":
+			if c.Project != nil {
+				return errCard("组织 Issue 的卡片不能改派：由接下它的 bot 自己做完")
+			}
 			if c.Assignee == OrgCodeID || isOrgBot(c.Assignee) != isOrgBot(to.ID) {
 				return errCard("组织的卡片只在组织的 bot 之间改派，「%s」的卡片不能改派", OrgCodeName)
 			}
@@ -1490,12 +1599,20 @@ func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (
 			if board.Terminal(c.State) {
 				return errCard("卡片已经结束")
 			}
+			oldJob = cardJob(*c)
+			c.ScheduleGeneration++
 			oldAssignee, stop = c.Assignee, c.Delivered
+			c.ReviewedChild = false
 			c.Assignee, c.Delivered, c.Question = to.ID, false, ""
 			if c.State != board.Proposed {
 				c.State, deliver = board.Queued, true
 			}
 		case "dispatch":
+			// A review is for this recipient, even if another window
+			// reassigned the proposal while the review was open.
+			if req.Assignee != "" && req.Assignee != c.Assignee {
+				return errCard("接收任务的 Bot 已变更，请重新查看")
+			}
 			if c.State != board.Proposed {
 				return errCard("只有「提议」的卡片能派出")
 			}
@@ -1516,10 +1633,21 @@ func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (
 			an := board.Answer{ID: id, Text: req.Text, At: a.now()}
 			c.Answers = append(c.Answers, an)
 			answer = &an
+			if a.cardStalled(*c) {
+				reopenCard(c)
+				deliver = true
+			}
+		case "retry":
+			if !a.cardStalled(*c) {
+				return errCard("这张卡片没有暂停，不用重试")
+			}
+			reopenCard(c)
+			deliver = true
 		case "cancel":
 			if board.Terminal(c.State) {
 				return nil
 			}
+			oldJob = cardJob(*c)
 			stop, oldAssignee = c.Delivered, c.Assignee
 			c.State, c.Question = board.Cancelled, ""
 		default:
@@ -1531,15 +1659,25 @@ func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (
 		return out, err
 	}
 	a.boardChanged()
+	if !isOrgBot(out.Assignee) {
+		a.alertCard(out, previous)
+	}
+	if oldJob != "" {
+		a.cancelCardJob(oldJob)
+	}
 	if req.Action == "cancel" || req.Action == "assign" {
 		why := "卡片已取消"
 		if req.Action == "assign" {
 			why = whyReassigned
 		}
+		a.stopAutomation(out.ID)
 		a.handsOnCardEnd(ctx, out, why)
 	}
 	bg := context.WithoutCancel(ctx)
 	go func() {
+		if before.Delivered && (req.Action == "criteria" || req.Action == "comment") {
+			a.tellMissed(bg, before, out)
+		}
 		if stop {
 			cctx, cancel := context.WithTimeout(bg, 10*time.Second)
 			_ = a.Sidecars.CardStopped(cctx, out.ID, oldAssignee, "reassigned from "+oldAssignee)
@@ -1553,6 +1691,41 @@ func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (
 		}
 	}()
 	return out, nil
+}
+
+// deleteCard takes a card kept here off its board for good (the owner's
+// 删除). One not yet ended is cancelled first, by 取消's own path, so its
+// job, automation and bot stop with it. Its hand must be stopped before the
+// card goes: the stop finds the hand on the card, and one left without its
+// card would run on unseen. The cards it handed on stay, each its own row.
+func (a *App) deleteCard(ctx context.Context, id string) (board.Card, error) {
+	_, c, ok := a.cardStore(id)
+	if !ok {
+		return board.Card{}, board.ErrNotFound
+	}
+	if !board.Terminal(c.State) {
+		var err error
+		if c, err = a.applyCardAction(ctx, mesh.CardUpdateRequest{ID: id, Action: "cancel"}); err != nil {
+			return c, err
+		}
+	}
+	if c.Hand != nil {
+		a.stopHand(ctx, id, "卡片已删除")
+	}
+	unlock := a.lockCard(id)
+	defer unlock()
+	store, c, ok := a.cardStore(id)
+	if !ok {
+		return board.Card{}, board.ErrNotFound
+	}
+	if c.Hand != nil {
+		return c, errCard("「%s」的执行者还没停下（%s），停下后再删", c.Title, c.Note)
+	}
+	if err := store.Delete(id); err != nil {
+		return c, err
+	}
+	a.boardChanged()
+	return c, nil
 }
 
 // cardsUpdate is the brain moving a card it holds: its Ticket's state, an
@@ -1574,7 +1747,17 @@ func (a *App) cardsUpdate(_ context.Context, u sidecar.CardUpdate) (any, error) 
 	if !found {
 		return nil, errCard("卡片 %s 不在本机", u.ID)
 	}
+	var previous string
+	var wasReview, hadPR bool
 	out, err := store.Update(u.ID, func(c *board.Card) error {
+		previous, wasReview = c.State, c.Review
+		hadPR = c.Deliverable != nil && c.Deliverable.URL != ""
+		if c.State == board.Waiting && c.Review {
+			previous = board.Running // to its owner it was under way
+		}
+		if err := a.checkCardReport(*c, u); err != nil {
+			return err
+		}
 		if c.Home != a.Identity.ID && c.Home != "" {
 			return errCard("卡片 %s 不在本机", c.ID)
 		}
@@ -1584,7 +1767,7 @@ func (a *App) cardsUpdate(_ context.Context, u sidecar.CardUpdate) (any, error) 
 		if u.State != "" && u.State != c.State {
 			live := u.State == board.Running || u.State == board.Planning
 			if live && (len(c.Runs) == 0 || !c.Runs[len(c.Runs)-1].Ended.IsZero()) {
-				c.Runs = append(c.Runs, board.Run{Device: a.Identity.Device, Reason: "住处", Started: now})
+				c.Runs = append(c.Runs, board.Run{Device: a.Identity.Device, Reason: "设备", Started: now})
 			}
 			if board.Terminal(u.State) && len(c.Runs) > 0 && c.Runs[len(c.Runs)-1].Ended.IsZero() {
 				c.Runs[len(c.Runs)-1].Ended, c.Runs[len(c.Runs)-1].Result = now, u.State
@@ -1603,16 +1786,76 @@ func (a *App) cardsUpdate(_ context.Context, u sidecar.CardUpdate) (any, error) 
 		if u.Note != "" {
 			c.Note = u.Note
 		}
+		if u.Review != nil {
+			c.Review = *u.Review && c.Project != nil
+		}
+		if c.State != board.Waiting {
+			c.Review = false
+		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
 	a.boardChanged()
+	if !isOrgBot(out.Assignee) && !out.Review {
+		a.alertCard(out, previous)
+	}
+	if !isOrgBot(out.Assignee) {
+		switch {
+		case out.Review && !wasReview && hadPR:
+			a.cardSay(out, fmt.Sprintf("「%s」改好了，已更新交付：%s，等组织再评审。", out.Title, out.Deliverable.URL), mesh.AlertDone)
+		case out.Review && !wasReview:
+			a.cardSay(out, fmt.Sprintf("「%s」做好了%s，等组织评审。", out.Title, deliveredWhere(out.Deliverable)), mesh.AlertDone)
+		case wasReview && (out.State == board.Running || out.State == board.Planning):
+			a.cardSay(out, fmt.Sprintf("「%s」收到修改意见，我接着改。", out.Title), mesh.AlertFollowUp)
+		case out.State == board.Done && previous != board.Done && out.Project != nil:
+			a.cardSay(out, fmt.Sprintf("「%s」组织评审通过，完成了。", out.Title), "")
+		}
+	}
 	if board.Terminal(out.State) {
+		a.settleCard(out)
 		a.handsOnCardEnd(context.Background(), out, "卡片已结束")
+		if out.Origin == "schedule" {
+			a.kickBots()
+		}
 	}
 	return out, nil
+}
+
+// cardSay is the card's bot telling its owner, in their conversation, where
+// the card's work got to; the message names the card so the conversation's
+// progress card can follow it. With an alert kind the desktop is told too: a
+// card at the organisation's review, or back from it, waits on nobody here,
+// so alertCard stays quiet about it.
+func (a *App) cardSay(c board.Card, text, kind string) {
+	ref, _ := json.Marshal(map[string]string{"cardId": c.ID})
+	m := bots.Message{ID: "card-" + c.ID + "-" + shortRandHex(4), From: "bot", Kind: "progress", Text: text, Card: ref, TS: a.now()}
+	if _, err := a.Chats.Upsert(a.Identity.ID, c.Assignee, m); err != nil {
+		a.pluginLog("host", "warn", "telling how a card went on: "+err.Error())
+		return
+	}
+	a.broadcastBotMessage(c.Assignee, m)
+	a.botsChanged()
+	if kind != "" {
+		issue := ""
+		if c.Project != nil {
+			issue = c.Project.IssueID
+		}
+		a.alertIssue(kind, TaskSessionID(BoardPlugin, c.ID), issue, mesh.IssueCard, text)
+	}
+}
+
+// deliveredWhere is where a card's work went, for cardSay: its pull
+// request, or nothing to name.
+func deliveredWhere(d *board.Deliverable) string {
+	if d == nil || d.URL == "" {
+		return ""
+	}
+	if d.Kind == "pr" {
+		return "，已开 PR：" + d.URL
+	}
+	return "：" + d.URL
 }
 
 // cardDeliverable takes the panel's kinds as they are and maps the
@@ -1666,6 +1909,7 @@ func cardDeliverable(raw json.RawMessage) (*board.Deliverable, error) {
 
 // BoardItem is one card on the board view, with its column.
 type BoardItem struct {
+	QueueLabel string `json:"queueLabel,omitempty"`
 	board.Card
 	Column       string `json:"column"`
 	AssigneeName string `json:"assigneeName"`
@@ -1679,11 +1923,17 @@ type BoardItem struct {
 	DeviceLabel string `json:"deviceLabel,omitempty"`
 	CanStop     bool   `json:"canStop,omitempty"`
 	CanSwitch   bool   `json:"canSwitch,omitempty"`
+	// Sessions are the executor sessions the card's hands ran: the open
+	// hand's, and here those of hands closed since (handRuns). They are
+	// the card's work, its one row on the board, gone from it once the
+	// user deleted them all.
+	Sessions []board.HandExec `json:"sessions,omitempty"`
 }
 
 func boardItem(c board.Card, name string) BoardItem {
 	it := BoardItem{Card: c, Column: c.Column(), AssigneeName: name, DeviceLabel: c.Label()}
 	if c.Hand != nil {
+		it.Sessions = slices.Clone(c.Hand.Executors)
 		it.CanStop = c.Hand.State != board.HandStopping
 		it.CanSwitch = c.Hand.State == board.HandOpen
 		if c.Hand.State == board.HandStopping {
@@ -1713,10 +1963,18 @@ func (a *App) BoardView() []BoardItem {
 		return c.Assignee
 	}
 	var out []BoardItem
+	queues := a.cardQueueLabels()
+	ran := a.handRuns()
 	seen := map[string]bool{}
 	for _, c := range a.allLocalCards() {
 		seen[c.ID] = true
 		it := boardItem(c, name(c))
+		it.QueueLabel = queues[cardJob(c)]
+		for _, e := range ran[c.ID] {
+			if !slices.ContainsFunc(it.Sessions, func(x board.HandExec) bool { return x.WorkspaceID == e.WorkspaceID && x.SessionID == e.SessionID }) {
+				it.Sessions = append(it.Sessions, e)
+			}
+		}
 		if c.Assignee == OrgCodeID {
 			// The coding bot's organisation instance: no contact, its
 			// profile card read-only (design 8).
@@ -1760,7 +2018,8 @@ func (a *App) boardPanelTasks() []PanelTask {
 	cards, _ := a.Board.List()
 	var out []PanelTask
 	for _, c := range cards {
-		if c.WorkspaceID == "" {
+		stalled := a.cardStalled(c)
+		if c.WorkspaceID == "" && !stalled {
 			continue
 		}
 		t := PanelTask{Plugin: BoardPlugin, PanelTask: sidecar.PanelTask{
@@ -1770,11 +2029,18 @@ func (a *App) boardPanelTasks() []PanelTask {
 		if c.Deliverable != nil {
 			t.Deliverable = &sidecar.Deliverable{Kind: c.Deliverable.Kind, Summary: c.Deliverable.Summary, URL: c.Deliverable.URL}
 		}
+		if c.State == board.Waiting && c.Review {
+			t.State = board.Running // under the organisation's review: nothing waits on the owner
+		}
 		switch c.State {
 		case board.Proposed:
 			t.Actions = []sidecar.PanelAction{{ID: "dispatch", Label: "派出", Style: "primary"}, {ID: "cancel", Label: "取消"}}
 		case board.Queued, board.Planning, board.Running, board.Waiting, board.AwaitingStart:
 			t.Actions = []sidecar.PanelAction{{ID: "cancel", Label: "取消", Style: "danger"}}
+		}
+		if stalled {
+			t.Detail = c.Note
+			t.Actions = append([]sidecar.PanelAction{{ID: "retry", Label: "重试", Style: "primary"}}, t.Actions...)
 		}
 		out = append(out, t)
 	}
@@ -1812,7 +2078,7 @@ func (s botsService) ListCards(_ context.Context, assignee string) (any, error) 
 // Alcove was closed fire once. The organisation's bots fire too, as org:<id>
 // (their cards go to the organisation's board); the member's own bots the
 // policy turned off do not.
-func (a *App) fireSchedules() {
+func (a *App) fireSchedules(ctx context.Context) {
 	own, _ := a.Bots.List()
 	pol := a.botPolicy()
 	var list []bots.Bot
@@ -1830,11 +2096,17 @@ func (a *App) fireSchedules() {
 	if trs := a.indexTriggers(); len(trs) > 0 {
 		list = append(list, bots.Bot{Def: bots.Def{ID: bots.IndexID, Triggers: trs}})
 	}
+	a.pumpAutomations(ctx, list)
 	now := a.now()
 	changed := false
 	for _, b := range list {
+		release, ok := a.holdListedBot(b)
+		if !ok {
+			continue
+		}
+		a.pumpPatrol(ctx, b, now)
 		for i, tr := range b.Triggers {
-			if tr.Kind != "schedule" {
+			if tr.Kind != "schedule" || tr.LocalRule != "" {
 				continue
 			}
 			key := fmt.Sprintf("%s#%d#%s#%s", b.ID, i, tr.Cron, tr.TZ)
@@ -1862,6 +2134,7 @@ func (a *App) fireSchedules() {
 				continue
 			}
 			c := scheduleCard(b.ID, tr, "原定 "+next.Format(time.RFC3339))
+			c.ID = scheduleOccurrence(key, next)
 			if _, err := a.storeCard(context.Background(), c); err != nil {
 				a.pluginLog("host", "warn", "schedule card of "+b.ID+": "+err.Error())
 				continue
@@ -1871,6 +2144,7 @@ func (a *App) fireSchedules() {
 			a.bots.mu.Unlock()
 			changed = true
 		}
+		release()
 	}
 	if changed {
 		a.bots.mu.Lock()
@@ -1917,7 +2191,7 @@ func (a *App) remoteBotHistory(peer string, req mesh.BotHistoryRequest) (any, er
 		return nil, errCard("组织的 bot 只和同一个组织的设备往来")
 	}
 	if _, ok := a.localBot(req.BotID); !ok {
-		return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: fmt.Sprintf("bot %q 的住处不是这台设备", req.BotID)}
+		return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: fmt.Sprintf("bot %q 不在这台设备上", req.BotID)}
 	}
 	conv, err := a.conversation(a.Identity.ID, req.BotID)
 	if err != nil {
@@ -1934,15 +2208,19 @@ func (a *App) remoteBotHistory(peer string, req mesh.BotHistoryRequest) (any, er
 // the conversation here (and every connected device's) and goes to the
 // brain; the sender marks it sent once this answers.
 func (a *App) remoteBotSend(ctx context.Context, peer string, req mesh.BotSendRequest) (any, error) {
+	defer a.useBot(req.BotID)()
 	if isOrgBot(req.BotID) && !a.orgCaller(peer, req.OrgClaim) {
 		return nil, errCard("组织的 bot 只和同一个组织的设备往来")
 	}
 	if _, ok := a.localBot(req.BotID); !ok {
-		why := fmt.Sprintf("bot %q 的住处不是这台设备", req.BotID)
+		why := fmt.Sprintf("bot %q 不在这台设备上", req.BotID)
 		if b, err := a.Bots.Get(req.BotID); err == nil && a.ownBotsOff(b) {
 			why = disabledWhy
 		}
 		return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: why}
+	}
+	if err := a.beforeBotRemoval(req.BotID, req.TS); err != nil {
+		return nil, err
 	}
 	ts := req.TS
 	if ts.IsZero() {
@@ -1967,16 +2245,20 @@ func (a *App) remoteCardCreate(ctx context.Context, peer string, req mesh.CardCr
 		// The idempotent answer is the card itself: an organisation's card
 		// only for the member's devices, as everywhere else.
 		if (store == a.OrgBoard || isOrgBot(c.Assignee)) && !a.orgCaller(peer, req.OrgClaim) {
-			return nil, errCard("组织的 bot 只接同一个组织的设备上主人派的卡")
+			return nil, errCard("组织的 bot 只接同一个组织的设备上手动派的卡")
 		}
 		return c, nil
+	}
+	defer a.useBot(req.Assignee)()
+	if err := a.beforeBotRemoval(req.Assignee, req.At); err != nil {
+		return nil, err
 	}
 	if err := board.CheckText(req.Title, req.Body); err != nil {
 		return nil, errCard("%v", err)
 	}
 	to, ok := a.findContact(req.Assignee, a.Identity.ID)
 	if !ok || to.Home != a.Identity.ID {
-		return nil, errCard("bot %q 的住处不是这台设备", req.Assignee)
+		return nil, errCard("bot %q 不在这台设备上", req.Assignee)
 	}
 	if to.Status == "disabled" {
 		return nil, errCard("%s", disabledWhy)
@@ -1985,11 +2267,14 @@ func (a *App) remoteCardCreate(ctx context.Context, peer string, req mesh.CardCr
 	// devices in the same organisation (the coding bot's instance is no
 	// contact, so none of its cards come this way).
 	if isOrgBot(to.ID) && (!a.orgCaller(peer, req.OrgClaim) || (req.Origin != "" && req.Origin != "me")) {
-		return nil, errCard("组织的 bot 只接同一个组织的设备上主人派的卡")
+		return nil, errCard("组织的 bot 只接同一个组织的设备上手动派的卡")
 	}
 	depth := max(req.Depth, 1)
 	if req.ParentID != "" {
 		if parent, ok := a.findCard(req.ParentID); ok {
+			if parent.Project != nil {
+				return nil, errCard("%s", noIssueChild)
+			}
 			depth = max(depth, parent.Depth+1)
 		}
 	}
@@ -2004,7 +2289,7 @@ func (a *App) remoteCardCreate(ctx context.Context, peer string, req mesh.CardCr
 		req.Origin = "me"
 	}
 	return a.storeCard(ctx, board.Card{ID: req.ID, Title: strings.TrimSpace(req.Title), Body: req.Body, Assignee: to.ID, Home: a.Identity.ID,
-		Origin: req.Origin, ParentID: req.ParentID, Depth: depth, WorkspaceID: req.WorkspaceID, Device: req.Device, Due: req.Due, State: state})
+		FromPeer: true, Origin: req.Origin, ParentID: req.ParentID, Depth: depth, WorkspaceID: req.WorkspaceID, Device: req.Device, Due: req.Due, State: state})
 }
 
 // botStores are the bots' stores and the UI's hooks for them, kept on App.

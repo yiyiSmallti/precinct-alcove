@@ -4,6 +4,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
@@ -39,16 +40,24 @@ func (a *App) restorePins() {
 }
 
 // savedPanel is panel.json: each plugin's tasks, by id.
-type savedPanel map[string]map[string]sidecar.PanelTask
+type savedPanel map[string]map[string]savedPanelTask
+
+// savedPanelTask is a task as last pushed, with when it last changed: a
+// restart shows it as old as it is, not as just updated (upsertTask keeps
+// the time of a task pushed again unchanged).
+type savedPanelTask struct {
+	sidecar.PanelTask
+	UpdatedAt time.Time `json:"updatedAt"`
+}
 
 // savePanel writes the plugins' panel tasks; a.panel.mu is not held.
 func (a *App) savePanel() {
 	a.panel.mu.Lock()
 	out := savedPanel{}
 	for plugin, m := range a.panel.byPlug {
-		out[plugin] = map[string]sidecar.PanelTask{}
+		out[plugin] = map[string]savedPanelTask{}
 		for id, t := range m {
-			out[plugin][id] = t.PanelTask
+			out[plugin][id] = savedPanelTask{PanelTask: t.PanelTask, UpdatedAt: t.UpdatedAt}
 		}
 	}
 	a.panel.mu.Unlock()
@@ -77,7 +86,7 @@ func (a *App) restorePanel(installed map[string]bool) {
 		}
 		tasks := map[string]*PanelTask{}
 		for id, t := range m {
-			tasks[id] = &PanelTask{PanelTask: t, Plugin: plugin, Restored: true}
+			tasks[id] = &PanelTask{PanelTask: t.PanelTask, Plugin: plugin, Restored: true, UpdatedAt: t.UpdatedAt}
 		}
 		a.panel.byPlug[plugin] = tasks
 	}

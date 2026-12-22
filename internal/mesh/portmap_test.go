@@ -59,10 +59,10 @@ func TestUPnPParsers(t *testing.T) {
 	}
 }
 
-func TestScreenDirectOnlyGuard(t *testing.T) {
+func TestScreenCanUseRelay(t *testing.T) {
 	for _, m := range []string{MethodScreenList, MethodScreenStart, MethodScreenStop, MethodScreenKeyframe, MethodScreenInput} {
-		if !IsDirectOnlyMethod(m) {
-			t.Fatalf("expected %s to be direct-only", m)
+		if IsDirectOnlyMethod(m) {
+			t.Fatalf("expected %s to allow relay", m)
 		}
 	}
 	if IsDirectOnlyMethod(MethodSnapshot) {

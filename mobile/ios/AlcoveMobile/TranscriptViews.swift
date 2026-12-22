@@ -79,7 +79,7 @@ struct ConversationItemView: View {
     var agent: String
     var phase: IndexMark.Phase
     /// What the turn waits on you for, beside its header while it waits.
-    var waitText = "等你确认"
+    var waitText = String(localized: "等你确认")
     /// The reply that closes a finished turn carries its actions.
     var actions = false
 
@@ -153,15 +153,18 @@ private struct AgentHeader: View {
 }
 
 private struct UserBubble: View {
-    var text: String
+    let text: String
+    private let style = ChatStyle()
+
+    init(text: String) { self.text = text }
 
     var body: some View {
         HStack {
             Spacer(minLength: 48)
             Text(text)
-                .font(.body)
+                .font(style.body)
                 .foregroundStyle(Pc.ink)
-                .lineSpacing(3)
+                .lineSpacing(style.bubbleLine)
                 .padding(.horizontal, 15)
                 .padding(.vertical, 10)
                 .background(Pc.well, in: RoundedRectangle(cornerRadius: Pc.rPaper, style: .continuous))
@@ -174,12 +177,15 @@ private struct UserBubble: View {
 }
 
 struct AssistantText: View {
-    var text: String
-    var streaming: Bool
+    let text: String
+    let streaming: Bool
+    private let style = ChatStyle()
+
+    init(text: String, streaming: Bool) { self.text = text; self.streaming = streaming }
 
     var body: some View {
-        let blocks = Markdown.blocks(text)
-        VStack(alignment: .leading, spacing: 12) {
+        let blocks = Markdown.replyBlocks(text, streaming: streaming)
+        VStack(alignment: .leading, spacing: style.spacing.block) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { i, block in
                 MarkdownBlockView(block: block, caret: streaming && i == blocks.count - 1)
             }
@@ -192,35 +198,44 @@ struct AssistantText: View {
 }
 
 private struct MarkdownBlockView: View {
-    var block: Markdown.Block
-    var caret: Bool
+    let block: Markdown.Block
+    let caret: Bool
+    private let style = ChatStyle()
+
+    init(block: Markdown.Block, caret: Bool) { self.block = block; self.caret = caret }
 
     var body: some View {
         switch block {
         case .paragraph(let s):
-            prose(s, font: .body)
+            prose(s, font: style.body)
         case .heading(let level, let s):
-            prose(s, font: level <= 2 ? .title3.weight(.semibold) : .headline)
+            prose(s, font: style.heading(level))
                 .padding(.top, 4)
         case .list(let items):
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: style.listGap) {
                 ForEach(Array(items.enumerated()), id: \.offset) { i, item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(item.marker)
-                            .font(item.marker == "•" ? .body.weight(.bold) : .body.monospacedDigit())
+                            .font(item.marker == "•" ? style.body.weight(.bold) : style.body.monospacedDigit())
                             .foregroundStyle(Pc.ink3)
                             .frame(minWidth: 14, alignment: .trailing)
-                        prose(item.text, font: .body, caretHere: caret && i == items.count - 1)
+                        prose(item.text, font: style.body, caretHere: caret && i == items.count - 1)
                     }
                     .padding(.leading, CGFloat(item.level) * 18)
                 }
             }
         case .quote(let s):
-            prose(s, font: .body, color: Pc.ink2)
+            prose(s, font: style.body, color: Pc.ink2)
                 .padding(.leading, 12)
                 .overlay(alignment: .leading) { Capsule().fill(Pc.lineStrong).frame(width: 3) }
-        case .code(let lang, let s):
-            CodeBlock(lang: lang, text: s)
+        case .code(let lang, let s, let closed):
+            if ["openui", "openui-lang"].contains(lang), (closed || caret), s.utf8.count <= 256 * 1024 {
+                OpenUIReply(code: s, streaming: !closed)
+            } else if closed, ["chart", "mermaid", "html"].contains(lang) {
+                ReplyVisual(language: lang, code: s)
+            } else {
+                CodeBlock(lang: lang, text: s)
+            }
             if caret { Text("▍").foregroundStyle(Pc.accent) }
         case .rule:
             Rectangle().fill(Pc.line).frame(height: 1).padding(.vertical, 4)
@@ -232,22 +247,23 @@ private struct MarkdownBlockView: View {
         return Text("\(Text(Markdown.inline(s)))\(showCaret ? Text(" ▍").foregroundStyle(Pc.accent) : Text(""))")
             .font(font)
             .foregroundStyle(color)
-            .lineSpacing(5)
+            .lineSpacing(style.spacing.line)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
     }
 }
 
 /// Fenced code: its language, a copy button, and the code on 笺.
-private struct CodeBlock: View {
+struct CodeBlock: View {
     var lang: String
     var text: String
     @State private var copied = false
+    @AppStorage(PhoneSetting.chatCodeSize) private var size = ChatText.defaultCodeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(lang.isEmpty ? "代码" : lang).font(.caption.monospaced()).foregroundStyle(Pc.ink3)
+                Text(lang.isEmpty ? String(localized: "代码") : lang).font(.caption.monospaced()).foregroundStyle(Pc.ink3)
                 Spacer()
                 Button {
                     UIPasteboard.general.string = text
@@ -265,7 +281,7 @@ private struct CodeBlock: View {
             Rectangle().fill(Pc.line).frame(height: 1 / UIScreen.main.scale)
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(text)
-                    .font(.system(size: 13, design: .monospaced))
+                    .font(.system(size: size, design: .monospaced))
                     .foregroundStyle(Pc.ink)
                     .lineSpacing(3)
                     .textSelection(.enabled)
@@ -447,9 +463,9 @@ private struct StepRow: View {
                 }
                 .buttonStyle(.plain)
                 if open {
-                    if !row.args.isEmpty { TermBlock(title: "参数", text: ToolArgs.pretty(row.args)) }
+                    if !row.args.isEmpty { TermBlock(title: String(localized: "参数"), text: ToolArgs.pretty(row.args)) }
                     let out = row.result.isEmpty ? row.output : row.result
-                    if !out.isEmpty { TermBlock(title: row.isError ? "错误" : "结果", text: out) }
+                    if !out.isEmpty { TermBlock(title: row.isError ? String(localized: "错误") : String(localized: "结果"), text: out) }
                 } else if row.isError, !row.result.isEmpty {
                     Text(row.result)
                         .font(.footnote)
@@ -475,7 +491,7 @@ private struct SubagentRow: View {
     var row: TranscriptRow
 
     var body: some View {
-        let tone: Tone = row.agentStatus == "running" ? .running : (row.isError || row.agentStatus == "failed") ? .failed : .done
+        let tone: Tone = row.busy ? .running : row.agentStatus == "stopped" ? .stopped : (row.isError || ["failed", "error"].contains(row.agentStatus)) ? .failed : .done
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 StatusMark(tone: tone)
@@ -575,8 +591,16 @@ enum Markdown {
         case heading(Int, String)
         case list([Item])
         case quote(String)
-        case code(String, String)
+        case code(String, String, closed: Bool)
         case rule
+    }
+
+    static func replyBlocks(_ text: String, streaming: Bool) -> [Block] {
+        let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw.hasPrefix("root"), raw.range(of: #"^root\s*=\s*Card\("#, options: .regularExpression) != nil {
+            return [.code("openui", raw, closed: !streaming)]
+        }
+        return blocks(text)
     }
 
     static func blocks(_ s: String) -> [Block] {
@@ -597,7 +621,7 @@ enum Markdown {
             let t = line.trimmingCharacters(in: .whitespaces)
             if var c = code {
                 if t.hasPrefix("```") {
-                    out.append(.code(lang, c.joined(separator: "\n")))
+                    out.append(.code(lang, c.joined(separator: "\n"), closed: true))
                     code = nil
                 } else {
                     c.append(line)
@@ -633,7 +657,7 @@ enum Markdown {
             if !items.isEmpty || !quote.isEmpty { flush() }
             para.append(String(line))
         }
-        if let c = code { out.append(.code(lang, c.joined(separator: "\n"))) }
+        if let c = code { out.append(.code(lang, c.joined(separator: "\n"), closed: false)) }
         flush()
         return out
     }

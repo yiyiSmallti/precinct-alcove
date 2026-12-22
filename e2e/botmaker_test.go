@@ -53,7 +53,7 @@ import (
 )
 
 const (
-	makerMark     = "专门帮主人做新的 bot"
+	makerMark     = "专门做新的 bot"
 	morningCanary = "CANARY-MORNING-5d1"
 	watchCanary   = "CANARY-WATCH-2b7"
 )

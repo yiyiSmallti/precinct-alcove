@@ -17,6 +17,9 @@ const (
 )
 
 type cloisterMembership struct {
+	Org    string `json:"org_id"`
+	Member string `json:"org_user_id"`
+	Policy int64  `json:"policy_version"`
 	Server string `json:"server"`
 	Device string `json:"device_id"`
 	State  string `json:"device_state"`
@@ -44,12 +47,18 @@ func (s *Shell) refreshCloisterStateLocked() {
 		return
 	}
 	next := readCloisterMembership(s.App.Layout.Root)
-	if next == s.cloisterMember {
+	previous := s.cloisterMember
+	if next == previous {
 		return
 	}
 	// Never reuse an edited project form across memberships.
-	delete(s.forms, cloisterPluginName+"#"+cloisterProjectsID)
+	previous.Policy = next.Policy
+	if previous != next {
+		delete(s.forms, cloisterPluginName+"#"+cloisterProjectsID)
+	}
 	s.cloisterMember = next
+	s.orgModels = nil
+	s.preloadOrgModels()
 	if !next.joined() && s.page == PageCloister {
 		s.page = PageWaiting
 	}
@@ -65,36 +74,33 @@ func (s *Shell) openCloisterPage() {
 // handling as its settings entry. The plugin owns membership and updates.
 func (s *Shell) cloisterView(c *ui.Context, pal *palette) {
 	ct := s.settingsPage(cloisterPluginName, cloisterProjectsID)
-	topBar(c, pal, func() {
-		ui.Icon(c, icCloud).Size(17, 17).TextColor(c.Theme().TextMuted)
-		ui.Text(c, "连廊").FontSize(14).Bold()
-		ui.Spacer(c)
+	pageHeader(c, pal, head{mark: func() { headIcon(c, icOrgBoard) }, title: tx("连廊"), actions: func() {
 		if ct != nil && s.pluginForm(cloisterPluginName, *ct).busy {
 			ui.Spinner(c)
 		}
-		if smallButton(c, btnGhost, "组织设置").Clicked() {
+		if button(c, btnSecondary, tx("组织设置")).Clicked() {
 			s.page = pagePlugin + cloisterPluginName
 			if s.settingsPage(cloisterPluginName, "cloister") != nil {
 				s.page = pageView + cloisterPluginName + "#cloister"
 			}
 		}
-	})
+	}})
 	if s.cloisterMember.State != "approved" {
-		emptyState(c, icCloud, c.Theme().Accent, "设备待审批", "请邀请人在连廊的「邀请成员」页面批准这台设备。获批后会自动显示项目。", nil)
+		emptyPage(c, tx("设备待审批"), tx("等待组织管理员批准这台设备。获批后会自动显示项目。"), nil)
 		return
 	}
 	if ct == nil {
-		emptyState(c, icCloud, c.Theme().Accent, "正在等待连廊插件", "如果项目迟迟没有显示，请在组织设置中检查插件是否已启用。", nil)
+		emptyPage(c, tx("正在等待组织插件"), tx("如果项目迟迟没有显示，请在组织设置中检查插件是否已启用。"), nil)
 		return
 	}
 	w, _ := c.Size()
 	w -= railW + 3*gutter
-	if !s.sidebarOff {
-		w -= sideW + gutter
+	if s.sidebarShown(c) {
+		w -= s.sidebarWidth() + gutter
 	}
 	narrow := w < 820
 	ui.Scroll(c).Key("cloister-projects").Grow(1).Children(func() {
-		col := ui.Column(c).FillWidth().MaxWidth(1440).Padding(20, 24, 36).Gap(16)
+		col := ui.Column(c).FillWidth().MaxWidth(wideW).Padding(20, 24, 36).Gap(16)
 		if narrow {
 			col.Padding(16, 12, 28)
 		}
