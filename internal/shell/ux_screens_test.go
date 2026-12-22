@@ -27,7 +27,7 @@ func TestUXScreens(t *testing.T) {
 		tt.SetDark(dark)
 		tt.SetScale(2)
 		tt.SetSize(1280, 800)
-		tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
+		tt.SetTitleBar(ui.TitleBar{Height: 52, Left: 74})
 		v := demo(t, s)
 		screenBots(t, s, tt)
 		suffix := map[bool]string{false: "light", true: "dark"}[dark]

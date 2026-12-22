@@ -114,7 +114,7 @@ func TestNarrowWindowKeepsTheWayBack(t *testing.T) {
 func TestFoldedSidebarKeepsTheFaces(t *testing.T) {
 	s, tt := newShell(t)
 	offSettings(s)
-	tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
+	tt.SetTitleBar(ui.TitleBar{Height: 52, Left: 74})
 	tt.SetSize(1280, 860)
 	s.mu.Lock()
 	s.loadContacts()
@@ -126,14 +126,17 @@ func TestFoldedSidebarKeepsTheFaces(t *testing.T) {
 	}
 	tt.Move(900, 600)
 	tt.Frame()
+	onRail := func(r ui.Rect) bool { mid := r.X + r.W/2; return mid >= 43 && mid <= 45 }
 	for _, name := range []string{s.agentName(), "Loom", "Mason"} {
 		r, ok := tt.Find(name)
-		if !ok || r.X < gutter || r.X+r.W > gutter+railW {
+		if !ok || !onRail(r) {
 			t.Errorf("%s's picture is at %v (%v), not on the rail", name, r, ok)
 		}
 	}
-	if r := deskRect(t, tt, "展开侧栏"); r.X < 78 {
-		t.Errorf("the way back is under the window's buttons: %v", r)
+	// The window's buttons, 14 to 74 across and centred at 26, have the rail's
+	// top to themselves, and the page's name stands on their line.
+	if r := deskRect(t, tt, "展开侧栏"); r.Y < 52 || !onRail(r) {
+		t.Errorf("the way back is not under the window's buttons: %v", r)
 	}
 	shot(t, tt, "sidebar-rail")
 	if err := tt.Click("Loom"); err != nil {

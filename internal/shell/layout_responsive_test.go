@@ -48,8 +48,8 @@ func TestTerminalLayoutFullscreenAndNarrowResponsive(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing composer at 1920px")
 	}
-	sheetLeft := float32(gutter + sideW + gutter)
-	bodyRight := float32(1920-gutter) - sidePanelW - sideEdgeW
+	sheetLeft := float32(sideW)
+	bodyRight := float32(1920) - sidePanelW - sideEdgeW
 	leftGap := box.X - sheetLeft
 	rightGap := bodyRight - (box.X + box.W)
 	if diff := leftGap - rightGap; diff < -4 || diff > 4 {

@@ -557,7 +557,7 @@ func commandUsable(c *ui.Context, txt ui.Element) float32 {
 		return w
 	}
 	w, _ := c.Size()
-	return max(160, min(660, w-2*gutter-sideW-sidePanelW-2*32-2*16-2*12-24))
+	return max(160, min(660, w-sideW-sidePanelW-2*32-2*16-2*12-24))
 }
 
 // spaceWidth is a space's width in the command's font: MeasureText drops

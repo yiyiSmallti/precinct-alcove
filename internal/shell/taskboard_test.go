@@ -249,7 +249,7 @@ func TestTasksV2PolishAndPreview(t *testing.T) {
 	s, tt := newShell(t)
 	tt.SetScale(2)
 	tt.SetSize(1440, 1000)
-	tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
+	tt.SetTitleBar(ui.TitleBar{Height: 52, Left: 74})
 	v := demo(t, s)
 
 	s.mu.Lock()

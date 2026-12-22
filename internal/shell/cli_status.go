@@ -231,7 +231,7 @@ func (s *Shell) cliBar(c *ui.Context, pal *palette) {
 	if hidden["额度"] && hidden["任务数"] && hidden["远程"] && hidden["防睡眠"] && len(ports) == 0 && !caching {
 		return
 	}
-	ui.Row(c).Shrink(0).Padding(0, 12, 4).Gap(4).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Key("status-bar").Shrink(0).Padding(4, 12).Gap(4).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 		if !hidden["额度"] {
 			label, tip := s.quotaSummary()
 			if smallButton(c, btnGhost, label).Label(tx("账号与额度")).Tooltip(tip).Clicked() {

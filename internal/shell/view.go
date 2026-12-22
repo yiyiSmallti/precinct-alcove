@@ -10,7 +10,8 @@ import (
 
 // View builds the window: the sidebar on the window's ground (the system's
 // material, Liquid Glass on the Mac and Mica on Windows, or 石 where there
-// is none) and the page chosen there laid on a sheet of paper beside it.
+// is none), from the window's top to its bottom, and the page chosen there on
+// paper beside it, edge to edge.
 func (s *Shell) View(c *ui.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -49,7 +50,6 @@ func (s *Shell) View(c *ui.Context) {
 		ui.Column(c).Fill().Children(func() {
 			// A page taller than the window scrolls instead of pushing the bar out.
 			s.linkPage(ui.Column(c).Grow(1).Basis(0).MinHeight(0)).Children(func() { s.extensionWindow(c, pal) })
-			s.cliBar(c, pal)
 		})
 		s.linkCard(c, pal)
 		s.undoToast(c, pal)
@@ -75,37 +75,39 @@ func (s *Shell) View(c *ui.Context) {
 	})
 }
 
-// window is the sidebar and the chosen page side by side, apart by the
-// gutters that show the window's ground.
+// window is the sidebar and the chosen page side by side, a hairline between
+// them, each as tall as the window: the Mac's own sidebar. The status bar is
+// the page's foot.
 func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 	if s.page != PageSettings {
 		s.fromSettings = s.page
 		s.project.leave()
 	}
-	row.Padding(gutter).Gap(gutter).AlignItems(ui.Stretch).Children(func() {
+	row.AlignItems(ui.Stretch).Children(func() {
 		sum := s.waitingSummary("")
 		s.setDockBadge(sum.n, false)
-		shown, rail := s.sidebarShown(c), s.sidebarRailed(c)
-		headLeft := float32(gutter)
-		if rail {
-			headLeft += railW + gutter
-			ui.Column(c).Key("rail").Width(railW).Shrink(0).Background(pal.sidebar).Children(func() { s.sidebarRail(c, pal) })
+		side := func(key string, w float32) ui.Element {
+			return ui.Column(c).Key(key).Width(w).Shrink(0).Background(pal.sidebar).BorderWidth(0, 1, 0, 0).BorderColor(pal.hairline)
 		}
-		if shown {
-			ui.Column(c).Key("sidebar").Width(s.sidebarWidth()).Shrink(0).Background(pal.sidebar).Children(func() { s.sidebar(c, pal, sum) })
+		pal.headRoom = 0
+		switch {
+		case s.sidebarShown(c):
+			side("sidebar", s.sidebarWidth()).Children(func() { s.sidebar(c, pal, sum) })
+		case s.sidebarRailed(c):
+			side("rail", railWidth(c)).Children(func() { s.sidebarRail(c, pal, sum) })
+		case c.TitleBar().Left > 0:
+			pal.headRoom = c.TitleBar().Left + TrafficLightX
 		}
 		// The page keeps its place in the tree, and with it its scrolling and
 		// the caret, as the sidebar comes and goes.
-		ui.Column(c).Key("page").Grow(1).Basis(0).MinWidth(0).Children(func() {
-			if !shown {
-				s.foldedHead(c, pal, sum, headLeft)
-			}
-			ui.Row(c).Key("sheets").Grow(1).Basis(0).MinHeight(0).Gap(gutter).AlignItems(ui.Stretch).Children(func() { s.pageInFront(c, pal) })
+		ui.Column(c).Key("page").Grow(1).Basis(0).MinWidth(0).Background(pal.content).Children(func() {
+			ui.Row(c).Key("sheets").Grow(1).Basis(0).MinHeight(0).AlignItems(ui.Stretch).Children(func() { s.pageInFront(c, pal) })
+			s.cliBar(c, pal)
 		})
 	})
 }
 
-// pageInFront is the page chosen, on its sheet.
+// pageInFront is the page chosen.
 func (s *Shell) pageInFront(c *ui.Context, pal *palette) {
 	if g := s.gitReview; g != nil && !s.isRemote() {
 		s.onSheet(c, pal, func() { s.gitOverlay(c, pal, g) })
@@ -174,10 +176,10 @@ func (s *Shell) pageInFront(c *ui.Context, pal *palette) {
 	}
 }
 
-// onSheet lays a page on the sheet, under the window's notice when there is
+// onSheet lays a page on the window's paper, under the window's notice when there is
 // one.
 func (s *Shell) onSheet(c *ui.Context, pal *palette, page func()) {
-	sheet(pal, ui.Column(c).Grow(1).Basis(0).MinWidth(0)).Children(func() {
+	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Clip().Children(func() {
 		s.remoteBanner(c, pal)
 		s.noticeBar(c, pal)
 		s.statusHookBanner(c, pal)

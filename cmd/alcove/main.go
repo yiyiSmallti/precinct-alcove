@@ -435,6 +435,9 @@ func main() {
 		switch runtime.GOOS {
 		case "darwin":
 			opts.TitleBarStyle = mygo.TitleBarHidden
+			// Centred in the pages' own title bar, on one line with its name
+			// and the sidebar's buttons.
+			opts.TrafficLightPosition = &mygo.Point{X: shell.TrafficLightX, Y: shell.TrafficLightY}
 			material = mygo.VibrancySidebar
 		case "windows":
 			material = mygo.VibrancyMica

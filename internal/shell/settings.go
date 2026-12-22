@@ -132,7 +132,9 @@ func (s *Shell) settingsView(c *ui.Context, pal *palette) {
 		if iconButton(c, pal, icBack, tx("返回"), false).Clicked() {
 			s.leaveSettings()
 		}
-	}, parents: []crumb{{label: tx("设置")}}, title: tab.label})
+	}, parents: []crumb{{label: tx("设置")}}, title: tab.label, actions: func() {
+		s.pageButtons(c, pal, s.waitingSummary(""))
+	}})
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		s.settingsDirectory(c, pal, tabs)
 		s.beginSettingJump(c)
@@ -191,7 +193,7 @@ func (s *Shell) leaveSettings() {
 // prefs.tab, and the directory follows it. Up and Down move the focus among
 // the rows; Enter opens the focused one.
 func (s *Shell) settingsDirectory(c *ui.Context, pal *palette, tabs []struct{ label string }) {
-	ui.Column(c).Width(208).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.edge).Children(func() {
+	ui.Column(c).Width(208).Shrink(0).BorderWidth(0, 1, 0, 0).BorderColor(pal.edge).Children(func() {
 		if s.settingsSearch(c, pal) {
 			return
 		}

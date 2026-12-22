@@ -142,7 +142,7 @@ func TestInteractionFeelEndToEnd(t *testing.T) {
 	}
 	s.Load()
 	tt := ui.NewTester(s.View, 1280, 800)
-	tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
+	tt.SetTitleBar(ui.TitleBar{Height: 52, Left: 74})
 
 	var rows []string
 	check := func(name string, ok bool, detail string) {

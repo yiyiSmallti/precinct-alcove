@@ -183,13 +183,13 @@ func TestSidebarWidthAndDetail(t *testing.T) {
 	tt.Frame()
 	// A bot's row spans the sidebar less its padding.
 	new, row := deskRect(t, tt, s.agentName()), deskRect(t, tt, "任务乙")
-	if new.W != sideW-16 || tt.HasText("alcove/side") {
+	if new.W != sideW-17 || tt.HasText("alcove/side") {
 		t.Fatalf("default: %v", new)
 	}
 	changeInterface(s, func(o *app.InterfaceOptions) { o.SidebarWidth, o.TaskDetail = sidebarNarrow, true })
 	tt.Frame()
 	tt.Frame()
-	if got := deskRect(t, tt, s.agentName()); got.W != 224-16 {
+	if got := deskRect(t, tt, s.agentName()); got.W != 224-17 {
 		t.Fatalf("narrow: %v", got)
 	}
 	if got := deskRect(t, tt, "任务乙"); got.H != row.H+16 {

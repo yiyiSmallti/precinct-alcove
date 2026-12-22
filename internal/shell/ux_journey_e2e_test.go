@@ -378,7 +378,7 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 	s.Load()
 	tt := ui.NewTester(s.View, 1280, 800)
 	tt.SetScale(2)
-	tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
+	tt.SetTitleBar(ui.TitleBar{Height: 52, Left: 74})
 
 	screens := os.Getenv("ALCOVE_SCREENS")
 	shot := func(name string) {

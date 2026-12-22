@@ -70,7 +70,10 @@ type palette struct {
 
 	mono    string // the code font
 	vibrant bool   // the side columns show the window's material
-	editor  codeLook
+	// headRoom is the room a page's title bar leaves the window's own
+	// buttons, 0 while the sidebar or its rail has them over it.
+	headRoom float32
+	editor   codeLook
 
 	uiFont, chatFont, editorFont string
 	chatSize                     float32 // reply prose

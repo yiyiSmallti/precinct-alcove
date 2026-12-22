@@ -40,7 +40,7 @@ func TestProjectScreens(t *testing.T) {
 				tt.SetDark(dark)
 				tt.SetScale(2)
 				tt.SetSize(1280, height)
-				tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
+				tt.SetTitleBar(ui.TitleBar{Height: 52, Left: 74})
 				screenBots(t, s, tt)
 				s.Register("@precinct/cloister", sidecar.Contribution{ID: "cloister-projects", Type: "settings_page", Raw: json.RawMessage(data)})
 				s.mu.Lock()

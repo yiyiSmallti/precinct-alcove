@@ -53,11 +53,10 @@ func useThemeThemes(c *ui.Context, ap app.Appearance, custom []coretheme.ThemeDe
 	pal := l.pal
 	pal.vibrant = ap.WindowMaterial != "off" && c.Vibrancy() && dark == system
 	if pal.vibrant {
-		// The window's material shows through the ground's own warmth.
-		c.Root().Background(l.pal.canvas.Alpha(0.72))
-		// Keep both side columns legible while allowing Liquid Glass or Mica
-		// to show through the sidebar surface.
-		pal.sidebar = pal.canvas.Alpha(0.56)
+		// The sidebar is the system's own material, with no more of the
+		// ground's warmth over it than ties it to the paper beside it.
+		c.Root().Background(l.pal.canvas.Alpha(0.2))
+		pal.sidebar = pal.canvas.Alpha(0.2)
 	} else {
 		// The page remains the reading surface. Side columns use a lighter
 		// translucent layer over the same ground in non-material mode.
