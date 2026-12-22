@@ -809,7 +809,7 @@ func TestMultiRuntime(t *testing.T) {
 	// 1.0.1 adds personal must not keep the skill roots it started with (ADR 0009: Alcove
 	// selects plugin skill roots from the workspace kinds the package targets).
 	staleIndex, staleErr := a.OpenWorkspaceRuntime(ctx, ws.ID, alrt.KindIndex)
-	if staleErr == nil && slices.ContainsFunc(staleIndex.Spec.Env, func(kv string) bool { return strings.HasPrefix(kv, "ALCOVE_PLUGIN_SKILL_DIRS=") }) {
+	if staleErr == nil && envDirs(staleIndex.Spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS") != "" {
 		staleErr = errors.New("a daily-only plugin mounted skills in a personal workspace")
 	}
 	if skillRec, err = signAndInstall(skillPackageAt("1.0.1", []string{"daily", "personal"}, []string{"skills"})); err != nil {
@@ -819,7 +819,7 @@ func TestMultiRuntime(t *testing.T) {
 	if staleErr == nil {
 		var fresh *alrt.Process
 		fresh, staleErr = a.OpenWorkspaceRuntime(ctx, ws.ID, alrt.KindIndex)
-		if staleErr == nil && (fresh == staleIndex || !slices.Contains(fresh.Spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS="+skillRoot)) {
+		if staleErr == nil && (fresh == staleIndex || envDirs(fresh.Spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS") != skillRoot) {
 			staleErr = errors.New("idle Index kept the skill roots it started with")
 		}
 	}
@@ -860,9 +860,9 @@ func TestMultiRuntime(t *testing.T) {
 		// host's values only, never the provider's or the parent's, and never
 		// the package list managed runtimes load plugins from.
 		switch {
-		case !slices.Contains(lines, "ALCOVE_PLUGIN_SKILL_DIRS="+skillRoot):
+		case envDirs(lines, "ALCOVE_PLUGIN_SKILL_DIRS") != skillRoot:
 			nativeErr = fmt.Errorf("native skill folders are not the installed one %s: %q", skillRoot, lines)
-		case !slices.Contains(lines, "ALCOVE_PLUGIN_READ_DIRS="+a.Plugins.PackageDir(*skillRec)):
+		case envDirs(lines, "ALCOVE_PLUGIN_READ_DIRS") != a.Plugins.PackageDir(*skillRec):
 			nativeErr = fmt.Errorf("native read dirs are not the package %s: %q", a.Plugins.PackageDir(*skillRec), lines)
 		case strings.Contains(string(b), "ALCOVE_PLUGIN_PACKAGES="):
 			nativeErr = errors.New("the plugin package list leaked into a native process")
@@ -906,7 +906,7 @@ func TestMultiRuntime(t *testing.T) {
 					catalogErr = errors.New("disabled plugin skill exposed to model")
 				}
 			}
-			if !slices.Contains(proc.Spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS="+skillRoot) {
+			if envDirs(proc.Spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS") != skillRoot {
 				catalogErr = fmt.Errorf("launch env is not the installed skill directory %s: %q", skillRoot, slices.DeleteFunc(slices.Clone(proc.Spec.Env), func(kv string) bool { return !strings.HasPrefix(kv, "ALCOVE_PLUGIN_SKILL_DIRS=") }))
 			}
 			if len(bodies) < 3 || !strings.Contains(bodies[1], "playbooks/x.md") || !strings.Contains(bodies[len(bodies)-1], "PLUGIN-PLAYBOOK-RESOLVED") {
@@ -1035,10 +1035,8 @@ func TestMultiRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	if missingErr == nil {
-		for _, kv := range missingProc.Spec.Env {
-			if strings.HasPrefix(kv, "ALCOVE_PLUGIN_SKILL_DIRS=") {
-				missingErr = errors.New("missing root remained in launch env")
-			}
+		if envDirs(missingProc.Spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS") != "" {
+			missingErr = errors.New("missing root remained in launch env")
 		}
 		logs, err := os.ReadFile(filepath.Join(a.Layout.Logs(), "plugins.log"))
 		if err != nil {
@@ -1197,10 +1195,8 @@ func TestMultiRuntime(t *testing.T) {
 	if orgProc == nil {
 		orgSkillsErr = orgErr
 	} else {
-		for _, kv := range orgProc.Spec.Env {
-			if strings.HasPrefix(kv, "ALCOVE_PLUGIN_SKILL_DIRS=") {
-				orgSkillsErr = errors.New("profile without skill plugin received its variable")
-			}
+		if envDirs(orgProc.Spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS") != "" {
+			orgSkillsErr = errors.New("profile without skill plugin received its variable")
 		}
 		orgMu.Lock()
 		for _, body := range orgBodies {

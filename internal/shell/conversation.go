@@ -1329,7 +1329,7 @@ func (s *Shell) turnTrace(c *ui.Context, pal *palette, v *wsView, tk *taskView, 
 					return
 				}
 				reply, _ := workMarker(e.Text)
-				msg := openUIMessage(reply, e.Streaming)
+				msg := reply
 				switch {
 				case !conclusion && !strings.ContainsAny(msg, "`~*_[]"):
 					if writing {

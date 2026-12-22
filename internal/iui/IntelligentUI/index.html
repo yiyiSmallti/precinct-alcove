@@ -1,0 +1,574 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- A block's code is compiled here, hence 'unsafe-eval'. The page has no
+     address to send anything to: nothing loads, connects, submits or
+     navigates, and the app cancels every navigation. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-AlcoveUI' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'">
+<style>
+:root {
+  --text:#172027; --muted:#4d5961; --subtle:#69747b; --line:#dfe4e5; --strong:#c8d0d2; --surface:#fcfdfd; --background:#fcfdfd; --well:#f2f5f5;
+  --accent:#1d5c99; --on:#fff; --running:#1d5c99; --waiting:#9a5b00; --done:#1e7a52; --danger:#c2361f;
+  --chart-1:#1d5c99; --chart-2:#0f7173; --chart-3:#5b3f8c; --chart-4:#9a5b00; --chart-5:#a83a5b; --chart-6:#4d6b2f; --chart-7:#69747b; --chart-8:#7a4a2b;
+}
+:root[data-theme=dark] {
+  --text:#e3e9ec; --muted:#a6b1b8; --subtle:#8d99a1; --line:#2f383f; --strong:#46525b; --surface:#161b1f; --background:#161b1f; --well:#20272c;
+  --accent:#7aaee4; --on:#0b1722; --running:#7aaee4; --waiting:#e4af4c; --done:#5cc08e; --danger:#f27c63;
+  --chart-1:#7aaee4; --chart-2:#5bbfc0; --chart-3:#b09ae0; --chart-4:#e4af4c; --chart-5:#e88aa6; --chart-6:#a3c47a; --chart-7:#a6b1b8; --chart-8:#d3a07c;
+}
+* {box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body {margin:0;background:transparent;color:var(--text);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;overflow-wrap:anywhere;-webkit-text-size-adjust:100%}
+#root {display:flex;flex-direction:column;gap:18px;padding:2px;min-width:0}
+#root:empty {display:none}
+#notice {padding:8px 0;font-size:13px;color:var(--muted)}
+#notice[hidden] {display:none}
+p,h1,h2,h3,h4,ul,ol,pre,blockquote,figure {margin:0}
+h1 {font-size:22px;line-height:1.35;font-weight:700} h2 {font-size:18px;line-height:1.35} h3,h4 {font-size:16px;line-height:1.4}
+h2,h3,h4,b {font-weight:600}
+mark {color:inherit;background:color-mix(in srgb,var(--accent) 18%,transparent);border-radius:4px;padding:0 2px}
+a {color:var(--accent)}
+code {font:.9em ui-monospace,Menlo,monospace;background:var(--well);border-radius:4px;padding:1px 4px}
+pre {white-space:pre-wrap;background:var(--well);border-radius:6px;padding:10px 12px;font:13px/1.5 ui-monospace,Menlo,monospace}
+pre code {background:none;padding:0}
+ul,ol {padding-left:22px}
+blockquote {padding-left:12px;border-left:3px solid var(--strong);color:var(--muted)}
+.box,.md {display:flex;flex-direction:column;gap:12px;min-width:0}
+.md {gap:10px}
+.row {display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.row>.btn {align-self:center}
+.row>.wide {flex:1 1 150px;min-width:0}
+.grid {display:grid;gap:10px}
+.grid>* {min-width:0}
+.card {display:flex;flex-direction:column;gap:12px;min-width:0;padding:16px 18px;border:1px solid var(--line);border-radius:16px;background:var(--surface)}
+.card .card.metric {padding:0;border:0;background:none}
+.toned {border-color:color-mix(in srgb,var(--c) 28%,transparent);background:color-mix(in srgb,var(--c) 7%,transparent)}
+.title {font-weight:600;font-size:16px}
+.head-pair {display:flex;flex-direction:column;gap:2px}
+.small {font-size:13px}
+.muted {color:var(--muted)}
+.num {font-variant-numeric:tabular-nums}
+.metric b {font-size:28px;line-height:1.2;font-weight:650;letter-spacing:-.01em}
+.metric {gap:4px}
+/* A figure keeps to one line, smaller where figures share a narrow one. */
+.grid>.metric {padding:14px}
+.metric {container-type:inline-size}
+.metric b {font-size:clamp(13px,calc(100cqw / var(--n,8)),28px)}
+.metric .label {font-size:13px;font-weight:500;color:var(--muted)}
+.delta {font-size:13px;font-weight:600;color:var(--c,var(--muted))}
+.callout {display:flex;gap:12px;align-items:flex-start;padding:14px 16px;border-radius:16px;background:color-mix(in srgb,var(--c) 9%,transparent)}
+.callout>.mark {flex:none;display:flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:50%;color:var(--c);background:color-mix(in srgb,var(--c) 16%,transparent)}
+.callout>.mark svg {width:14px;height:14px}
+.callout>.box {flex:1;gap:4px;padding-top:2px}
+.row>.badge.badge {align-self:center}
+.badge {display:inline-block;align-self:flex-start;font-size:12px;font-weight:500;line-height:1.5;padding:1px 7px;border-radius:5px;color:var(--c,var(--muted));background:color-mix(in srgb,var(--c,var(--muted)) 13%,transparent)}
+hr {width:100%;height:1px;margin:0;border:0;background:var(--line)}
+.head {display:flex;justify-content:space-between;gap:10px;font-size:14px;font-weight:500}
+.head .num {color:var(--muted);white-space:nowrap}
+.bar {height:8px;border-radius:4px;background:var(--line);overflow:hidden}
+.bar i {display:block;height:100%;border-radius:4px;background:var(--c);transition:width .3s ease}
+button,input,textarea,select {font:inherit;color:inherit}
+.btn {align-self:flex-start;min-height:40px;padding:6px 18px;border:1px solid var(--strong);border-radius:999px;background:var(--surface);font-weight:500}
+.btn.primary {border-color:transparent;background:var(--text);color:var(--background);font-weight:600}
+.btn.danger {color:var(--danger)}
+.btn:disabled {opacity:.45}
+.btn:active {opacity:.7}
+:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+.field {display:flex;flex-direction:column;gap:4px;min-width:0}
+.line {display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-weight:500}
+input[type=text],input[type=number],textarea,select {font-size:16px;width:100%;min-height:38px;padding:6px 10px;border:1px solid var(--strong);border-radius:8px;background:var(--surface);font-weight:400}
+input[type=number] {width:110px;min-width:0}
+.with {display:inline-flex;align-items:center;gap:8px;min-width:0}
+.with>span {flex:none}
+select {width:auto;max-width:100%}
+textarea {min-height:84px;resize:vertical}
+input[type=range] {width:100%;height:28px;margin:0;accent-color:var(--accent)}
+input[type=checkbox] {width:20px;height:20px;margin:0;accent-color:var(--accent)}
+input.switch {appearance:none;-webkit-appearance:none;width:44px;height:26px;border-radius:13px;background:var(--strong);position:relative;transition:background .15s}
+input.switch::after {content:"";position:absolute;left:2px;top:2px;width:22px;height:22px;border-radius:50%;background:#fff;transition:transform .15s}
+input.switch:checked {background:var(--accent)}
+input.switch:checked::after {transform:translateX(18px)}
+.seg {display:inline-flex;flex-wrap:wrap;align-self:flex-start;max-width:100%;padding:2px;border-radius:9px;background:var(--well)}
+.seg button {min-height:34px;padding:4px 14px;border:0;border-radius:7px;background:none;font-size:14px;font-weight:500;color:var(--muted)}
+.seg button[aria-pressed=true],.seg button[aria-selected=true] {background:var(--surface);color:var(--text);box-shadow:0 0 0 1px var(--line)}
+.scroll {overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+table {width:100%;border-collapse:collapse;font-size:14px;line-height:1.5}
+th,td {padding:8px 12px;text-align:left;vertical-align:top;border-top:1px solid var(--line);min-width:64px}
+thead th {border-top:0;font-size:13px;font-weight:600;color:var(--muted);background:var(--well);white-space:nowrap}
+td.whole {white-space:nowrap}
+@media (max-width:480px) {th,td {padding:8px;min-width:48px}}
+th button {border:0;padding:0;background:none;font-weight:inherit;color:inherit}
+.time {list-style:none;padding:0}
+.time li {position:relative;padding:0 0 14px 22px}
+.time li:last-child {padding-bottom:0}
+.time li::before {content:"";position:absolute;left:0;top:7px;width:10px;height:10px;border-radius:50%;background:var(--c,var(--subtle))}
+.time li:not(:last-child)::after {content:"";position:absolute;left:4px;top:20px;bottom:-4px;width:2px;background:var(--line)}
+details {border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+summary {padding:10px 14px;font-weight:500}
+details>.box {padding:0 14px 14px}
+figure {display:flex;flex-direction:column;gap:8px;min-width:0}
+figure svg {display:block;width:100%;height:auto;overflow:visible}
+figure:not(.draw) text {font-size:12px;fill:var(--muted)}
+figure:not(.draw) text.val {font-size:12px;font-weight:600;fill:var(--muted)}
+figure:not(.draw) text.val.on {fill:var(--text)}
+figure rect.mk {transition:y .3s ease,height .3s ease}
+.draw svg {font-size:12px}
+.draw svg text:not([fill]):not([fill] *) {fill:var(--text)}
+.key {display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--muted)}
+.key span::before {content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:var(--c)}
+.pie {display:flex;flex-wrap:wrap;gap:16px;align-items:center}
+.pie svg {width:150px;flex:none}
+.pie .key {flex:1 1 150px;flex-direction:column}
+.pie .key span {display:flex;align-items:center}
+.pie .key em {margin-left:auto;padding-left:10px;font-style:normal;color:var(--text)}
+</style>
+<div id="root"></div><div id="notice">正在画界面…</div>
+<script nonce="AlcoveUI">
+"use strict";
+// Nothing a block could reach even past its scope.
+for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "WebSocket", "EventSource", "WebTransport", "Worker", "SharedWorker", "Notification"]) {
+  try { Object.defineProperty(window, name, {value:undefined, configurable:false, writable:false}); } catch {}
+}
+Object.defineProperty(Object.getPrototypeOf(async function* () {}), "constructor", {value:undefined, configurable:false});
+</script>
+<script nonce="AlcoveUI">__CORE__</script>
+<script nonce="AlcoveUI">
+"use strict";
+(() => {
+  const root = document.getElementById("root"), notice = document.getElementById("notice");
+  const SVG = "http://www.w3.org/2000/svg";
+  let program = window.IntelligentUI.create(), current, tree = [], sequence = 0, pending = {}, scheduled = false, height = 0, width = 0;
+  let picked = {}, sorted = {};
+
+  // ---- the host ----
+  // WKWebView posts events directly. Android gives the page no bridge: the
+  // title says there is something, and the app drains it.
+  const queue = [], bridge = window.webkit?.messageHandlers?.alcove;
+  window.alcoveDrain = () => JSON.stringify(queue.splice(0));
+  function emit(data) {
+    if (bridge) return bridge.postMessage(data);
+    if (queue.length < 64) queue.push(data);
+    document.title = "alcove-ui-" + (++sequence);
+  }
+  function update(data) {
+    Object.assign(pending, data);
+    if (scheduled) return;
+    scheduled = true;
+    requestAnimationFrame(() => {
+      scheduled = false;
+      const h = Math.ceil(root.offsetHeight + notice.offsetHeight);
+      if (height !== h) pending.height = height = h;
+      if (Object.keys(pending).length) emit(pending);
+      pending = {};
+    });
+  }
+  function status(text) {
+    notice.hidden = !text;
+    notice.textContent = text;
+    update({});
+  }
+  document.addEventListener("click", e => {
+    const a = e.target.closest?.("a[href]");
+    if (!a) return;
+    e.preventDefault();
+    if (!current || current.streaming) return;
+    try {
+      const u = new URL(a.getAttribute("href"));
+      if (u.protocol !== "https:" || u.username || u.password || u.href.length > 4096) throw Error();
+      emit({link:u.href});
+    } catch { status("仅支持 HTTPS 链接。"); }
+  }, true);
+
+  // ---- elements ----
+  // el is a view; patch makes the page match the views and keeps what is
+  // there, so a field keeps its focus and a slider its drag.
+  const el = (tag, props, ...kids) => ({tag, props:props || {}, kids:kids.flat(Infinity).filter(k => k !== null && k !== undefined && k !== false && k !== "")});
+  function make(v, svg) {
+    if (typeof v !== "object") return document.createTextNode(String(v));
+    svg = svg || v.tag === "svg";
+    const n = svg ? document.createElementNS(SVG, v.tag) : document.createElement(v.tag);
+    n._props = {};
+    n._key = v.props.key;
+    fit(n, v, svg);
+    return n;
+  }
+  function fit(n, v, svg) {
+    const old = n._props, props = v.props;
+    for (const k in old) if (!(k in props)) set(n, k, undefined, svg);
+    // A choice exists only once its options do.
+    if (v.props.markup === undefined) patch(n, v.kids, svg);
+    for (const k in props) if (k !== "key" && (old[k] !== props[k] || k === "value" || k === "checked")) set(n, k, props[k], svg);
+    n._props = props;
+  }
+  function set(n, k, x, svg) {
+    if (k.startsWith("on")) n[k.toLowerCase()] = x || null;
+    else if (k === "value" || k === "checked") {
+      // What is being typed stays: the block hears of it and answers later.
+      if (n[k] !== x && !n._composing) n[k] = x === undefined ? (k === "value" ? "" : false) : x;
+    } else if (k === "markup") {
+      const doc = new DOMParser().parseFromString(x || "<svg xmlns='" + SVG + "'/>", "image/svg+xml");
+      n.replaceChildren(document.importNode(doc.documentElement, true));
+    } else if (k === "c") x ? n.style.setProperty("--c", x) : n.style.removeProperty("--c");
+    else if (k === "css") n.style.cssText = x || "";
+    else if (x === undefined || x === false || x === null) n.removeAttribute(k === "class" ? "class" : k);
+    else n.setAttribute(k, x === true ? "" : x);
+  }
+  function patch(parent, views, svg) {
+    const keyed = new Map();
+    for (const n of parent.childNodes) if (n._key !== undefined) keyed.set(n._key, n);
+    let at = parent.firstChild;
+    for (const v of views) {
+      const text = typeof v !== "object", key = text ? undefined : v.props.key;
+      let n = key !== undefined ? keyed.get(key) : at;
+      const same = n && (text ? n.nodeType === 3 : n.nodeType === 1 && n.localName === v.tag.toLowerCase() && n._key === key || n.nodeType === 1 && n.localName === v.tag && n._key === key);
+      if (!same) {
+        n = make(v, svg);
+        parent.insertBefore(n, at);
+        continue;
+      }
+      if (n !== at) parent.insertBefore(n, at);
+      else at = at.nextSibling;
+      if (!text) fit(n, v, svg || v.tag === "svg");
+      else if (n.data !== String(v)) n.data = String(v);
+    }
+    while (at) {
+      const next = at.nextSibling;
+      at.remove();
+      at = next;
+    }
+  }
+
+  // ---- Markdown ----
+  function inline(s) {
+    const out = [];
+    const re = /`([^`\n]+)`|\*\*(\S(?:.*?\S)?)\*\*|~~(.+?)~~|\*([^\s*](?:[^*\n]*[^\s*])?)\*|\[([^\]\n]+)\]\((https?:[^\s)]+)\)|(https:\/\/[^\s<>()\u3000-\u303f\uff00-\uffef]+)|\\([\\`*_{}\[\]()#+\-.!~|])|\n|<(mark|b|strong|i|em|code|u|s|sub|sup|small)>(.*?)<\/\9>/;
+    for (let m; (m = re.exec(s));) {
+      out.push(s.slice(0, m.index));
+      if (m[1] !== undefined) out.push(el("code", null, m[1]));
+      else if (m[2] !== undefined) out.push(el("b", null, inline(m[2])));
+      else if (m[3] !== undefined) out.push(el("s", null, inline(m[3])));
+      else if (m[4] !== undefined) out.push(el("i", null, inline(m[4])));
+      else if (m[5] !== undefined) out.push(el("a", {href:m[6]}, inline(m[5])));
+      else if (m[7] !== undefined) out.push(el("a", {href:m[7]}, m[7]));
+      else if (m[9] !== undefined) out.push(el(m[9], null, inline(m[10])));
+      else out.push(m[8] !== undefined ? m[8] : el("br"));
+      s = s.slice(m.index + m[0].length);
+    }
+    out.push(s);
+    return out;
+  }
+  function markdown(src) {
+    const lines = src.split("\n"), out = [];
+    const item = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/, cells = l => l.trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map(x => x.trim());
+    let i = 0;
+    function list(depth) {
+      const kids = [], first = item.exec(lines[i]), ordered = /\d/.test(first[2]);
+      while (i < lines.length) {
+        const m = item.exec(lines[i]);
+        if (!m || m[1].length < depth) break;
+        if (m[1].length > depth + 1 && kids.length) { kids[kids.length - 1].kids.push(list(m[1].length)); continue; }
+        i++;
+        let text = m[3];
+        while (i < lines.length && /^\s+\S/.test(lines[i]) && !item.test(lines[i])) text += "\n" + lines[i++].trim();
+        const box = /^\[([ xX])\]\s+/.exec(text);
+        kids.push(el("li", null, box ? (box[1] === " " ? "☐ " : "☑ ") : null, inline(box ? text.slice(box[0].length) : text)));
+        if (i + 1 < lines.length && !lines[i].trim() && item.test(lines[i + 1])) i++;
+      }
+      return el(ordered ? "ol" : "ul", ordered ? {start:parseInt(first[2], 10)} : null, kids);
+    }
+    while (i < lines.length) {
+      const l = lines[i];
+      let m;
+      if (!l.trim()) { i++; continue; }
+      if ((m = /^\s*(```+|~~~+)/.exec(l))) {
+        const body = [];
+        for (i++; i < lines.length && !lines[i].trim().startsWith(m[1]); i++) body.push(lines[i]);
+        i++;
+        out.push(el("pre", null, el("code", null, body.join("\n"))));
+      } else if ((m = /^(#{1,6})\s+(.*?)\s*#*$/.exec(l))) { out.push(el("h" + Math.min(4, m[1].length), null, inline(m[2]))); i++; }
+      else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) { out.push(el("hr")); i++; }
+      else if (/^\s*>/.test(l)) {
+        const body = [];
+        while (i < lines.length && /^\s*>/.test(lines[i])) body.push(lines[i++].replace(/^\s*>\s?/, ""));
+        out.push(el("blockquote", {class:"md"}, markdown(body.join("\n"))));
+      } else if ((m = item.exec(l))) out.push(list(m[1].length));
+      else if (l.includes("|") && /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(lines[i + 1] || "") && lines[i + 1].includes("-")) {
+        const head = cells(l), align = cells(lines[i + 1]).map(a => a.endsWith(":") ? a.startsWith(":") ? "center" : "right" : undefined), rows = [];
+        for (i += 2; i < lines.length && lines[i].includes("|"); i++) rows.push(cells(lines[i]));
+        const cell = (tag, x, k) => el(tag, {css:align[k] ? "text-align:" + align[k] : ""}, inline(x));
+        out.push(el("div", {class:"scroll"}, el("table", null, el("thead", null, el("tr", null, head.map((x, k) => cell("th", x, k)))),
+          el("tbody", null, rows.map(r => el("tr", null, head.map((_, k) => cell("td", r[k] || "", k))))))));
+      } else {
+        const body = [];
+        while (i < lines.length && lines[i].trim() && !/^\s*(```|~~~|#{1,6}\s|>)/.test(lines[i]) && !(body.length && item.test(lines[i]))) body.push(lines[i++].trim());
+        out.push(el("p", null, inline(body.join("\n"))));
+      }
+    }
+    return out;
+  }
+
+  // ---- components ----
+  const TONES = {accent:1, running:1, waiting:1, done:1, danger:1};
+  const tone = t => TONES[t] ? "var(--" + t + ")" : undefined;
+  const words = p => p.runs ? p.runs.map(r => {
+    let v = r.s;
+    if (r.y.includes("c")) v = el("code", null, v);
+    if (r.y.includes("i")) v = el("i", null, v);
+    if (r.y.includes("h")) v = el("mark", null, v);
+    return r.y.includes("b") ? el("b", null, v) : v;
+  }) : p.text || "";
+  const heads = p => (p.title || p.subtitle) && el("div", {class:"head-pair"}, p.title && el("div", {class:"title"}, p.title), p.subtitle && el("div", {class:"small muted"}, String(p.subtitle)));
+  const ICONS = {done:"M5 12l4.5 4.5L19 7", waiting:"M12 4L2.5 20h19zM12 10v4M12 17h.01", danger:"M12 4L2.5 20h19zM12 10v4M12 17h.01", bulb:"M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z"};
+  const icon = t => el("svg", {viewBox:"0 0 24 24", fill:"none", stroke:"currentColor", "stroke-width":2.2, "stroke-linecap":"round", "stroke-linejoin":"round"}, el("path", {d:ICONS[t] || ICONS.bulb}));
+  // A rise reads 正常 and a fall 有问题, unless inverse says otherwise.
+  function delta(p) {
+    const d = String(p.delta), up = /^[+▲]/.test(d), down = /^[-−▼]/.test(d);
+    const good = up !== !!p.inverse;
+    return el("div", {class:"delta num", c:up || down ? (good ? "var(--done)" : "var(--danger)") : undefined}, (up ? "▲ " : down ? "▼ " : "") + d.replace(/^[+\-−▲▼ ]+/, ""));
+  }
+  const headline = (label, shown) => (label || shown) && el("div", {class:"head"}, el("span", null, label || ""), el("span", {class:"num"}, shown || ""));
+  const gap = (p, d) => "gap:" + Math.max(0, Math.min(24, p.gap === undefined ? d : +p.gap || 0)) + "px";
+  const WIDE = new Set(["Box", "Card", "Metric", "Chart", "Table", "Slider", "Progress", "Input", "Svg", "Callout", "Grid", "Tabs", "Details", "Timeline", "Markdown"]);
+  const kids = n => (n.c || []).map(view);
+
+  function send(id, ...args) {
+    if (id === undefined) return;
+    const res = JSON.parse(program.invoke(id, args));
+    if (res.ask) {
+      if (current.streaming) status("写完后就可以继续问。");
+      else if (!current.writable) status("当前会话只读，无法添加到草稿。");
+      else emit({draft:res.ask.slice(0, 16384)});
+    }
+    show(res);
+    const state = program.snapshot();
+    if (state.length <= 65536) update({state});
+  }
+  const row = (n, label, control, unit) => el("label", {key:n.k, class:"line"}, label && el("span", null, label), unit ? el("span", {class:"with"}, control, el("span", {class:"muted small"}, unit)) : control);
+
+  // On a phone a chart with axes takes the whole line: half of one leaves its
+  // words too small to read.
+  const plotted = n => n && (n.t === "Chart" ? !["pie", "donut", "hbar"].includes(n.p.type) : (n.c || []).some(plotted));
+  const narrow = () => (width || 340) < 560;
+
+  // ems is about how wide a figure is, in its own font size: it shrinks to
+  // keep to its line and is never cut.
+  const ems = s => Math.max(2, [...String(s)].reduce((w, c) => w + (c > "\u2e80" ? 1.05 : /[.,: ]/.test(c) ? .34 : .68), .1)).toFixed(2);
+
+  // Figures side by side are one size, that of the longest.
+  let longest = 0;
+  function beside(n, build) {
+    const was = longest;
+    longest = Math.max(0, ...(n.c || []).filter(k => k.t === "Metric").map(k => +ems(k.p.shown)));
+    try { return build(); } finally { longest = was; }
+  }
+
+  const VIEWS = {
+    Box: (n, p) => el("div", {key:n.k, class:"box", css:gap(p, 12) + (p.align === "center" ? ";align-items:center" : "")}, kids(n)),
+    Tab: (n, p) => VIEWS.Box(n, p),
+    Row: (n, p) => el("div", {key:n.k, class:"row", css:gap(p, 8) + ";justify-content:" + ({between:"space-between", "space-between":"space-between", center:"center", end:"flex-end"}[p.justify] || "flex-start")},
+      beside(n, () => (n.c || []).map(k => WIDE.has(k.t) ? el("div", {key:"w" + k.k, class:"wide", css:narrow() && plotted(k) ? "flex-basis:100%" : ""}, view(k)) : view(k)))),
+    Grid(n, p) {
+      let cols = Math.min(4, Math.max(1, p.columns || 2));
+      if (narrow()) {
+        if ((n.c || []).some(plotted)) cols = 1;
+        // Four do not fit a phone, nor three long figures.
+        else if (cols > 3 || cols > 2 && (n.c || []).some(k => k.t === "Metric" && ems(k.p.shown) > 6.5)) cols = 2;
+      }
+      const basis = cols > 2 ? 100 : 140;
+      return el("div", {key:n.k, class:"grid", css:cols === 1 ? "" : "grid-template-columns:repeat(auto-fit,minmax(min(100%,max(" + basis + "px," + Math.floor(100 / cols - 6) + "%)),1fr))"}, beside(n, () => kids(n)));
+    },
+    Card: (n, p) => el("div", {key:n.k, class:tone(p.tone) ? "card toned" : "card", c:tone(p.tone)}, heads(p), beside(n, () => kids(n))),
+    Callout: (n, p) => el("div", {key:n.k, class:"callout", c:tone(p.tone) || "var(--accent)"}, el("span", {class:"mark"}, icon(p.tone)),
+      el("div", {class:"box"}, p.title && el("div", {class:"title", css:"color:var(--c);font-size:15px"}, p.title), p.text && el("p", null, words(p)), kids(n))),
+    Divider: n => el("hr", {key:n.k}),
+    Heading: (n, p) => el("h" + (p.level === 1 || p.level === 3 ? p.level : 2), {key:n.k}, words(p)),
+    Text: (n, p) => el("p", {key:n.k, class:(p.size === "small" ? "small " : "") + (p.muted ? "muted" : ""),
+      css:(p.size === "large" ? "font-size:17px;" : "") + (p.bold ? "font-weight:600;" : "") + (p.align === "center" ? "text-align:center;" : "") + (tone(p.tone) ? "color:" + tone(p.tone) : "")}, words(p)),
+    Markdown: (n, p) => el("div", {key:n.k, class:"md"}, markdown(p.text || "")),
+    Badge: (n, p) => el("span", {key:n.k, class:"badge", c:tone(p.tone)}, words(p)),
+    Metric: (n, p) => el("div", {key:n.k, class:"card metric"}, p.label && el("div", {class:"label"}, p.label),
+      el("b", {class:"num", css:"--n:" + Math.max(longest, ems(p.shown)) + (tone(p.tone) ? ";color:" + tone(p.tone) : "")}, p.shown), p.delta && delta(p)),
+    Progress: (n, p) => el("div", {key:n.k, class:"field"}, headline(p.label, p.shown), bar((p.value - p.min) / (p.max - p.min), tone(p.tone) || "var(--accent)")),
+    Button: (n, p) => el("button", {key:n.k, type:"button", class:"btn " + (p.tone === "primary" || p.variant === "primary" ? "primary" : p.tone === "danger" ? "danger" : ""), disabled:!!p.disabled, onclick:() => send(p.onClick)}, words(p)),
+    Slider: (n, p) => el("label", {key:n.k, class:"field"}, headline(p.label, p.shown),
+      el("input", {type:"range", min:p.min, max:p.max, step:p.step || 1, value:String(p.value), "aria-label":p.label, "aria-valuetext":p.shown, oninput:e => send(p.onChange, +e.target.value)})),
+    NumberInput: (n, p) => row(n, p.label, el("input", {type:"number", inputmode:"decimal", min:p.min, max:p.max, step:"any", value:String(p.value),
+      oninput:e => { if (e.target.value !== "" && isFinite(+e.target.value)) send(p.onChange, Math.min(p.max, Math.max(p.min, +e.target.value))); }}), p.unit),
+    Input: (n, p) => el("label", {key:n.k, class:"field"}, headline(p.label), el(p.multiline ? "textarea" : "input", {type:p.multiline ? undefined : "text", placeholder:p.placeholder, value:p.value,
+      oncompositionstart:e => { e.target._composing = true; }, oncompositionend:e => { e.target._composing = false; send(p.onChange, e.target.value); },
+      oninput:e => { if (!e.target._composing) send(p.onChange, e.target.value); }})),
+    Toggle: (n, p) => row(n, p.label, el("input", {type:"checkbox", class:"switch", role:"switch", checked:p.checked, onchange:e => send(p.onChange, e.target.checked)})),
+    Checkbox: (n, p) => el("label", {key:n.k, class:"line"}, el("input", {type:"checkbox", checked:p.checked, onchange:e => send(p.onChange, e.target.checked)}), el("span", null, p.label || "")),
+    Select: (n, p) => row(n, p.label, el("select", {onchange:e => send(p.onChange, p.options[+e.target.value].value), value:String(p.at)},
+      p.at < 0 && el("option", {value:"-1", disabled:true}, "选择…"), p.options.map((o, i) => el("option", {value:String(i)}, o.label)))),
+    Segmented: (n, p) => el("div", {key:n.k, class:"line"}, p.label && el("span", null, p.label), el("div", {class:"seg", role:"group", "aria-label":p.label},
+      p.options.map((o, i) => el("button", {type:"button", "aria-pressed":String(i === p.at), onclick:() => send(p.onChange, o.value)}, o.label)))),
+    Tabs(n) {
+      const tabs = n.c || [], at = Math.min(picked[n.k] || 0, tabs.length - 1);
+      return tabs.length && el("div", {key:n.k, class:"box"}, el("div", {class:"seg", role:"tablist"}, tabs.map((t, i) =>
+        el("button", {type:"button", role:"tab", "aria-selected":String(i === at), onclick:() => { picked[n.k] = i; draw(); }}, t.p.label || String(i + 1)))), view(tabs[at]));
+    },
+    Details: (n, p) => el("details", {key:n.k, open:(picked[n.k] === undefined ? p.open : picked[n.k]) || false, ontoggle:e => { picked[n.k] = e.target.open; update({}); }},
+      el("summary", null, p.title), el("div", {class:"box"}, kids(n))),
+    Timeline: (n, p) => el("ul", {key:n.k, class:"time"}, p.items.map(it => el("li", {c:tone(it.tone)}, el("div", {class:"head"}, el("span", null, it.title), el("span", {class:"num small"}, it.time || "")), it.text && el("div", {class:"small muted"}, it.text)))),
+    Table: table, Chart: chart,
+    Svg: (n, p) => el("figure", {key:n.k, class:"draw", role:"img", "aria-label":p.label, css:"max-width:" + Math.max(p.box[2], 640) + "px", markup:p.markup})
+  };
+  const bar = (f, c) => el("div", {class:"bar"}, el("i", {c, css:"width:" + Math.max(0, Math.min(1, f || 0)) * 100 + "%;--c:" + c}));
+  const view = n => VIEWS[n.t] ? VIEWS[n.t](n, n.p) : null;
+
+  function table(n, p) {
+    const by = sorted[n.k] || 0, col = Math.abs(by) - 1;
+    const rows = by && col < p.columns.length ? p.rows.slice().sort((a, b) => {
+      const x = a[col], y = b[col];
+      return Math.sign(by) * (typeof x.v === "number" && typeof y.v === "number" ? x.v - y.v : String(x.s).localeCompare(String(y.s), "zh"));
+    }) : p.rows;
+    const css = c => c.align === "right" || c.align === "center" ? "text-align:" + c.align : "";
+    return el("div", {key:n.k, class:"box", css:"gap:6px"}, heads(p), el("div", {class:"scroll"}, el("table", null,
+      el("thead", null, el("tr", null, p.columns.map((c, i) => el("th", {css:css(c), "aria-sort":by === i + 1 ? "ascending" : by === -i - 1 ? "descending" : undefined},
+        el("button", {type:"button", onclick:() => { sorted[n.k] = by === i + 1 ? -i - 1 : by === -i - 1 ? 0 : i + 1; draw(); }}, c.label + (by === i + 1 ? " ↑" : by === -i - 1 ? " ↓" : "")))))),
+      el("tbody", null, rows.map(r => el("tr", null, r.map((x, i) => el("td", {class:typeof x.v === "number" ? "num whole" : "num", css:css(p.columns[i])}, x.s))))))));
+  }
+
+  // ---- charts ----
+  const colorOf = (s, i, at) => tone(s.tones && s.tones[at]) || tone(s.tone) || "var(--chart-" + (i % 8 + 1) + ")";
+  const short = v => Math.abs(v) >= 1e8 ? +(v / 1e8).toFixed(2) + "亿" : Math.abs(v) >= 1e4 ? +(v / 1e4).toFixed(2) + "万" : String(+v.toFixed(6));
+  function ticks(lo, hi) {
+    if (hi <= lo) hi = lo + 1;
+    const raw = (hi - lo) / 4, mag = Math.pow(10, Math.floor(Math.log10(raw))), step = [1, 2, 2.5, 5, 10].find(m => m * mag >= raw) * mag;
+    const out = [];
+    for (let v = Math.floor(lo / step) * step; out.length < 12; v += step) {
+      out.push(+v.toPrecision(12));
+      if (v >= hi - step * 1e-9) break;
+    }
+    return out;
+  }
+  // smooth is a line through the points that never overshoots them, as
+  // d3's curveMonotoneX.
+  function smooth(pts) {
+    const n = pts.length, f = v => v.toFixed(1);
+    if (n < 3) return pts.map((q, i) => (i ? "L" : "M") + f(q[0]) + " " + f(q[1])).join("");
+    const d = [], m = [];
+    for (let i = 0; i < n - 1; i++) d.push((pts[i + 1][1] - pts[i][1]) / (pts[i + 1][0] - pts[i][0]));
+    m.push(d[0]);
+    for (let i = 1; i < n - 1; i++) m.push(d[i - 1] * d[i] <= 0 ? 0 : 2 / (1 / d[i - 1] + 1 / d[i]));
+    m.push(d[n - 2]);
+    let out = "M" + f(pts[0][0]) + " " + f(pts[0][1]);
+    for (let i = 0; i < n - 1; i++) {
+      const [x0, y0] = pts[i], [x1, y1] = pts[i + 1], h = (x1 - x0) / 3;
+      out += "C" + f(x0 + h) + " " + f(y0 + m[i] * h) + " " + f(x1 - h) + " " + f(y1 - m[i + 1] * h) + " " + f(x1) + " " + f(y1);
+    }
+    return out;
+  }
+  function chart(n, p) {
+    if (!p.labels.length || !p.series.length) return null;
+    const round = p.type === "pie" || p.type === "donut";
+    const legend = !round && p.series.length > 1 && el("div", {class:"key"}, p.series.map((s, i) => el("span", {c:colorOf(s, i)}, s.name)));
+    const body = round ? pie(p) : p.type === "hbar" ? hbar(p) : plot(n, p);
+    return el("figure", {key:n.k}, heads(p), legend, body);
+  }
+  function hbar(p) {
+    const max = Math.max(...p.series.flatMap(s => s.values.map(Math.abs)), 1e-9);
+    return p.labels.map((l, i) => el("div", {class:"field"}, headline(l, p.series.length > 1 ? "" : p.series[0].shown[i]),
+      p.series.map((s, k) => bar(Math.abs(s.values[i] || 0) / max, colorOf(s, k, i)))));
+  }
+  function pie(p) {
+    const s = p.series[0], total = s.values.reduce((a, v) => a + Math.max(0, v), 0) || 1;
+    let a = -Math.PI / 2;
+    const color = i => tone(s.tones && s.tones[i]) || "var(--chart-" + (i % 8 + 1) + ")";
+    const inner = p.type === "donut" ? 42 : 0, at = (r, t) => (75 + r * Math.cos(t)).toFixed(2) + " " + (75 + r * Math.sin(t)).toFixed(2);
+    const parts = s.values.map((v, i) => {
+      const from = a, sweep = Math.min(Math.max(0, v) / total * Math.PI * 2, Math.PI * 2 - 1e-4), to = a += sweep, big = sweep > Math.PI ? 1 : 0;
+      return el("path", {d:"M" + at(72, from) + "A72 72 0 " + big + " 1 " + at(72, to) + "L" + at(inner, to) + (inner ? "A42 42 0 " + big + " 0 " + at(inner, from) : "") + "Z", fill:color(i), stroke:"var(--surface)", "stroke-width":2});
+    });
+    return el("div", {class:"pie"}, el("svg", {viewBox:"0 0 150 150", role:"img", "aria-label":p.title}, parts),
+      el("div", {class:"key"}, p.labels.map((l, i) => el("span", {c:color(i)}, l, el("em", {class:"num"}, s.shown[i] + " · " + (Math.max(0, s.values[i]) / total * 100).toFixed(1) + "%")))));
+  }
+  function plot(n, p) {
+    const W = Math.max(240, width || 340), H = Math.max(120, Math.min(380, p.height || 200)), count = p.labels.length;
+    const all = p.series.flatMap(s => s.values), lines = p.type === "line";
+    let lo = Math.min(...all), hi = Math.max(...all);
+    if (!lines || lo > 0 && lo < (hi - lo) * .5) lo = Math.min(0, lo);
+    if (!lines) hi = Math.max(0, hi);
+    const marks = ticks(lo, hi), min = marks[0], max = marks[marks.length - 1], names = marks.map(short);
+    const left = Math.max(...names.map(s => [...s].reduce((w, c) => w + (c > "\u2e80" ? 12 : 7), 0))) + 8, top = 22, bottom = H - 24;
+    const band = (W - left) / count, x = i => left + band * (i + .5), y = v => bottom - (v - min) / (max - min) * (bottom - top);
+    const at = picked[n.k], every = Math.ceil(count * Math.max(...p.labels.map(l => [...l].reduce((w, c) => w + (c > "\u2e80" ? 12 : 7), 8))) / (W - left));
+    const one = p.series.length === 1;
+    // The numbers stand over the marks only where they do not run together.
+    const label = one && count <= 8 && p.series[0].shown.every(t => [...String(t)].reduce((w, c) => w + (c > "\u2e80" ? 12 : 7.5), 6) < band);
+    const parts = [marks.map((v, i) => [el("line", {x1:left, x2:W, y1:y(v), y2:y(v), stroke:"var(--line)", opacity:v === Math.max(min, Math.min(0, max)) ? 1 : .55}), el("text", {x:left - 6, y:y(v) + 4, "text-anchor":"end"}, names[i])]),
+      p.labels.map((l, i) => i % every ? null : el("text", {x:x(i), y:H - 6, "text-anchor":"middle"}, l))];
+    if (at !== undefined && at < count) parts.push(el("rect", {x:x(at) - band / 2, y:top, width:band, height:bottom - top, fill:"var(--accent)", opacity:.07}));
+    if (p.type === "bar") {
+      const w = Math.min(44, band * .62 / p.series.length);
+      p.series.forEach((s, k) => s.values.forEach((v, i) => {
+        const bx = x(i) + (k - p.series.length / 2) * w + 1;
+        parts.push(el("rect", {class:"mk", x:bx, width:Math.max(1, w - 2), y:Math.min(y(v), y(0)), height:Math.max(1, Math.abs(y(v) - y(0))), rx:Math.min(6, w / 4), fill:colorOf(s, k, i), opacity:at === undefined || at === i ? 1 : .45}));
+        if (label) parts.push(el("text", {class:at === i ? "val on" : "val", x:bx + w / 2 - 1, y:Math.min(y(v), y(0)) - 6, "text-anchor":"middle"}, s.shown[i]));
+      }));
+    } else p.series.forEach((s, k) => {
+      const path = smooth(s.values.map((v, i) => [x(i), y(v)])), color = colorOf(s, k);
+      if (!s.values.length) return;
+      // The area under a line fades to the axis; with more than one line
+      // only an area chart fills, or the fills would cloud.
+      if (p.type === "area" || one) {
+        const id = "fade" + String(n.k).replace(/\W/g, "_") + "-" + k, base = y(Math.max(min, 0));
+        parts.push(el("defs", null, el("linearGradient", {id, x1:0, y1:0, x2:0, y2:1}, el("stop", {offset:0, css:"stop-color:" + color + ";stop-opacity:" + (p.type === "area" ? .24 : .14)}), el("stop", {offset:1, css:"stop-color:" + color + ";stop-opacity:0"}))));
+        parts.push(el("path", {d:path + "L" + x(s.values.length - 1).toFixed(1) + " " + base + "L" + x(0).toFixed(1) + " " + base + "Z", fill:"url(#" + id + ")"}));
+      }
+      parts.push(el("path", {d:path, fill:"none", stroke:color, "stroke-width":2.5, "stroke-linejoin":"round", "stroke-linecap":"round"}));
+      if (count <= 12) s.values.forEach((v, i) => {
+        parts.push(el("circle", {cx:x(i), cy:y(v), r:at === i || count === 1 ? 5.5 : 3.5, fill:at === i || count === 1 ? color : "var(--surface)", stroke:at === i || count === 1 ? "var(--surface)" : color, "stroke-width":2}));
+        if (label) parts.push(el("text", {class:at === i ? "val on" : "val", x:x(i), y:y(v) - 10, "text-anchor":"middle"}, s.shown[i]));
+      });
+      else if (at < s.values.length) parts.push(el("circle", {cx:x(at), cy:y(s.values[at]), r:5, fill:color}));
+    });
+    const pick = e => {
+      const box = e.currentTarget.getBoundingClientRect(), i = Math.floor(((e.clientX - box.left) / box.width * W - left) / band);
+      picked[n.k] = i >= 0 && i < count && i !== picked[n.k] ? i : undefined;
+      draw();
+    };
+    return [el("svg", {viewBox:"0 0 " + W + " " + H, role:"img", "aria-label":(p.title || "图表") + "：" + p.labels.map((l, i) => l + " " + p.series.map(s => s.shown[i]).join(" / ")).join("，"), onclick:pick}, parts),
+      at !== undefined && at < count && el("div", {class:"small num"}, p.labels[at] + "　" + p.series.map(s => (s.name && p.series.length > 1 ? s.name + " " : "") + (s.shown[at] || "—")).join("　"))];
+  }
+
+  // ---- drawing ----
+  function draw() {
+    try { patch(root, tree.map(view)); } catch (e) { return fail(e); }
+    update({});
+  }
+  function fail(e) {
+    status("这个界面没能画出来：" + (e && e.message || e));
+    update({failed:true});
+  }
+  function show(res) {
+    tree = res.tree;
+    draw();
+    if (current.streaming) status(tree.length ? "" : "正在画界面…");
+    else if (res.error && !tree.length) fail(res.error);
+    else status(res.error ? "有一部分没能画出来：" + res.error : "");
+  }
+  window.alcoveRender = input => {
+    if (current && !input.code.startsWith(current.code.replace(/[`~\s]+$/, ""))) {
+      program = window.IntelligentUI.create();
+      picked = {};
+      sorted = {};
+    }
+    if (!current && input.state) program.restore(input.state);
+    const again = !current || current.code !== input.code || current.streaming !== input.streaming;
+    current = input;
+    document.documentElement.dataset.theme = input.dark ? "dark" : "light";
+    document.documentElement.style.colorScheme = input.dark ? "dark" : "light";
+    width = root.parentElement.clientWidth;
+    if (again) show(JSON.parse(program.update(input.code, !!input.streaming)));
+  };
+  new ResizeObserver(() => {
+    const w = document.body.clientWidth;
+    if (w && w !== width) { width = w; if (current) draw(); }
+    update({});
+  }).observe(document.body);
+  emit({ready:true});
+})();
+</script>
+</html>

@@ -330,10 +330,11 @@ func TestSlashMenu(t *testing.T) {
 		err = see(func() bool { return exact("/late-skill") }, 10*time.Second)
 	}
 	if err == nil {
-		// The list: /compact /forget /late-skill /my-habit /plugin-skill
-		// /proj-skill /shared. Up from the first wraps to the last, Down
-		// from the last back to the first; two more Downs: /late-skill.
-		for _, key := range []ui.Key{ui.KeyUp, ui.KeyDown, ui.KeyDown, ui.KeyDown} {
+		// The list: /compact /forget /intelligent-ui (Alcove's own)
+		// /late-skill /my-habit /plugin-skill /proj-skill /shared. Up from
+		// the first wraps to the last, Down from the last back to the
+		// first; three more Downs: /late-skill.
+		for _, key := range []ui.Key{ui.KeyUp, ui.KeyDown, ui.KeyDown, ui.KeyDown, ui.KeyDown} {
 			tt.Key(0, key)
 			tt.Frame()
 		}
@@ -350,7 +351,7 @@ func TestSlashMenu(t *testing.T) {
 	}) {
 		err = fmt.Errorf("the model did not get /late-skill with its body")
 	}
-	r.step("键盘：↑ 从第一项绕到最后一项，↓ 再绕回第一项，再按两次 ↓ 选中 /late-skill，Tab 填进输入框，接着写完发出，模型收到这个技能", err, keyShot)
+	r.step("键盘：↑ 从第一项绕到最后一项，↓ 再绕回第一项，再按三次 ↓ 选中 /late-skill，Tab 填进输入框，接着写完发出，模型收到这个技能", err, keyShot)
 
 	if err == nil {
 		tt.Type("/plug")

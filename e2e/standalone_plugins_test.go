@@ -303,7 +303,7 @@ Set ALCOVE_E2E_NODE, ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES for Index.
 		proc, err := a.OpenWorkspaceRuntime(ctx, ws.ID, a.DefaultRuntimeFor(""))
 		standaloneStoreMust(t, err)
 		skillDir := filepath.Join(rec.StoreDir, "skills")
-		if proc.Spec.Kind != alrt.KindIndex || !slices.Contains(proc.Spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS="+skillDir) {
+		if proc.Spec.Kind != alrt.KindIndex || envDirs(proc.Spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS") != skillDir {
 			t.Fatalf("Index launch must receive skill directory %s (runtime %s)", skillDir, proc.Spec.Kind)
 		}
 		const prompt = "STANDALONE-STORE-FIRST-TURN"
@@ -338,7 +338,7 @@ Set ALCOVE_E2E_NODE, ALCOVE_E2E_INDEX_BIN and ALCOVE_RUNTIME_MODULES for Index.
 			proc, err = a.OpenWorkspaceRuntime(ctx, ws.ID, alrt.KindIndex)
 			standaloneStoreMust(t, err)
 			proc.Hold(true)
-			if !slices.Contains(proc.Spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS="+filepath.Join(v2.StoreDir, "skills")) {
+			if envDirs(proc.Spec.Env, "ALCOVE_PLUGIN_SKILL_DIRS") != filepath.Join(v2.StoreDir, "skills") {
 				t.Fatal("new runtime did not pick v2")
 			}
 			standaloneStoreMust(t, a.UninstallPlugin(ctx, e2ePlugin))

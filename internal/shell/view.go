@@ -14,7 +14,6 @@ import (
 func (s *Shell) View(c *ui.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	defer s.releaseOpenUI()
 	s.syncWindowMaterial(s.settings.Appearance)
 	defer s.flushDrafts()
 	defer s.emulatorFrame()()

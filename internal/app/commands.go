@@ -66,6 +66,9 @@ func (a *App) RuntimeCommands(wsID, sid, kind string) []termsess.Command {
 		}
 		plugins, _ := a.pluginSkillDirList(w.Profile, false, false)
 		roots = append(roots, plugins...)
+	} else if own, err := a.builtinSkillDir(w.Profile); err == nil && own != "" {
+		// A native executor loads it on its name, as it does a plugin's.
+		roots = append(roots, own)
 	}
 	return append(out, termsess.RuntimeSkills(roots...)...)
 }

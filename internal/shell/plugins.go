@@ -973,6 +973,7 @@ var knownPluginNames = map[string]string{
 	"@precinct/cloister": "组织",
 	"@precinct/daily":    "日常助手",
 	"@precinct/dovetail": "插件市场",
+	app.BuiltinSkills:    "Alcove 自带",
 }
 
 // assistantPlugin is the plugin that is Index's assistant side, "" when

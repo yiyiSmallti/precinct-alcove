@@ -323,13 +323,28 @@ final class Strings {
         "{\"type\":\"line\",\"title\":\"Weekly visits\",\"labels\":[\"Week 1\",\"Week 2\",\"Week"
             + " 3\",\"Week 4\"],\"values\":[120,145,160,215]}\n");
     put("A[提交] --> B[测试] --> C[发布]\n", "A[Commit] --> B[Test] --> C[Release]\n");
-    put("OpenUI 交互报告", "OpenUI interactive report");
+    put("每周访问量交互报告", "Interactive report on weekly visits");
     put(
-        "head = CardHeader(\"每周访问量\", \"近四周\")\n",
-        "head = CardHeader(\"Weekly visits\", \"Last four weeks\")\n");
+        "const weeks = [\"第一周\", \"第二周\", \"第三周\", \"第四周\"]",
+        "const weeks = [\"Week 1\", \"Week 2\", \"Week 3\", \"Week 4\"]");
     put(
-        "chart = BarChart([\"一\",\"二\",\"三\",\"四\"], [Series(\"访问量\",[120,145,160,215])],",
-        "chart = BarChart([\"1\",\"2\",\"3\",\"4\"], [Series(\"Visits\",[120,145,160,215])],");
+        "## 每周访问量",
+        "## Weekly visits");
+    put(
+        "第四周 **215 次**，比第三周多 {215 - 160} 次。",
+        "**215 visits** in week 4, {215 - 160} more than in week 3.");
+    put(
+        "  <Tab label=\"趋势\"><Chart type=\"bar\" labels={weeks} values={visits} unit=\" 次\" height={180} /></Tab>",
+        "  <Tab label=\"Trend\"><Chart type=\"bar\" labels={weeks} values={visits} unit=\" visits\" height={180} /></Tab>");
+    put(
+        "  <Tab label=\"数据表\"><Table columns={[\"周次\", \"访问量\"]} rows={weeks.map((w, i) => [w, visits[i]])} /></Tab>",
+        "  <Tab label=\"Table\"><Table columns={[\"Week\", \"Visits\"]} rows={weeks.map((w, i) => [w, visits[i]])} /></Tab>");
+    put(
+        "<Input label=\"分析重点\" placeholder=\"例如，第四周的增长原因\" value={focus} onChange={setFocus} />",
+        "<Input label=\"Focus\" placeholder=\"For example, why week 4 grew\" value={focus} onChange={setFocus} />");
+    put(
+        "<Button tone=\"primary\" onClick={() => ask(\u0060请继续分析每周访问量，重点是：${focus || \"增长原因\"}\u0060)}>继续分析</Button>",
+        "<Button tone=\"primary\" onClick={() => ask(\u0060Keep analyzing the weekly visits, focusing on: ${focus || \"why they grew\"}\u0060)}>Continue</Button>");
     put("这台演示电脑能做什么", "What this demo computer can do");
     put(
         "在这里可以体验**会话、审批、待办、终端和图表**。所有操作都在手机本地完成。",
@@ -589,7 +604,10 @@ final class Strings {
         "Uses the computer's default model, runs only there and gets no access to your projects.");
     put("请填写名字和助手指令", "Enter a name and instructions");
     put("待发送消息已满，请先处理已有的消息", "Too many waiting messages. Deal with those first.");
-    put("OpenUI 交互界面", "OpenUI interface");
+    put("智能界面", "Intelligent UI");
+    put(
+        "/intelligent-ui 请用 Intelligent UI 直接画在回复里。",
+        "/intelligent-ui Draw the answer in the reply with Intelligent UI.");
     put("柱状图", "Bar chart");
     put("折线图", "Line chart");
     put("饼图", "Pie chart");

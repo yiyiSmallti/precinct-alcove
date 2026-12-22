@@ -11,7 +11,6 @@ import (
 )
 
 type deskWindow struct {
-	newOpenUI func() (*mygo.WebView, error)
 	win       *mygo.Window
 	tab       tabs.Tab
 	group     int
@@ -129,7 +128,6 @@ func (s *Shell) moveToWindow(v *wsView, n *tabs.Node, t tabs.Tab) {
 				s.extraWeb[ws+"|"+t.Resource] = page
 				go original.view.Destroy()
 			}
-			w.newOpenUI = openUIFactory(win)
 			w.win = win
 			if win.IsDestroyed() {
 				s.returnDesk(v, w)
@@ -222,7 +220,6 @@ func (s *Shell) beginDeskFrame(w *deskWindow) func() {
 		f.visible = false
 	}
 	return func() {
-		s.releaseOpenUI()
 		if f := s.vault; f != nil && f.owner == w && !f.visible {
 			s.closeVault(false)
 		}
@@ -231,7 +228,6 @@ func (s *Shell) beginDeskFrame(w *deskWindow) func() {
 }
 
 func (s *Shell) closeDeskFrame(w *deskWindow) {
-	s.sweepOpenUI(w, true)
 	s.closeEmulators(w)
 	if f := s.vault; f != nil && f.owner == w {
 		s.closeVault(false)
