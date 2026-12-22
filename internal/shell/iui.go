@@ -331,11 +331,14 @@ func (v *iuiView) node(n *iui.Node) {
 			}
 		})
 	case "Badge":
-		if tone := iuiStr(p, "tone"); tone != "" {
-			toneTag(c, pal, tone, iuiStr(p, "text"))
-		} else {
-			tag(c, pal, iuiStr(p, "text"))
-		}
+		// In a line of its own, so that a column does not stretch it.
+		ui.Row(c).Key(n.Key).Children(func() {
+			if tone := iuiStr(p, "tone"); tone != "" {
+				toneTag(c, pal, tone, iuiStr(p, "text"))
+			} else {
+				tag(c, pal, iuiStr(p, "text"))
+			}
+		})
 	case "Callout":
 		tone := iuiStr(p, "tone")
 		if tone == "" {

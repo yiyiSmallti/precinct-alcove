@@ -3,6 +3,7 @@ package shell
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -76,7 +77,12 @@ func (v *iuiView) chart(n *iui.Node) {
 	kind := iuiStr(p, "type")
 	round := kind == "pie" || kind == "donut"
 	height := float32(min(max(iuiNum(p, "height", 200), 120), 380))
-	ui.Column(c).Key(n.Key).Gap(8).MinWidth(0).AlignSelf(ui.Stretch).Children(func() {
+	box := ui.Column(c).Key(n.Key).Gap(8).MinWidth(0).AlignSelf(ui.Stretch)
+	width := box.LayoutBounds().W
+	if width == 0 {
+		c.Invalidate() // it is known from the next frame on
+	}
+	box.Children(func() {
 		v.head(p)
 		if len(series) > 1 && !round {
 			ui.Row(c).Key("legend").Gap(12).Wrap().AlignItems(ui.Center).Children(func() {
@@ -94,14 +100,14 @@ func (v *iuiView) chart(n *iui.Node) {
 		case kind == "hbar":
 			renderHBarChart(c, pal, labels, series[0])
 		case kind == "line" || kind == "area":
-			renderLineChart(c, pal, v.b.picked, n.Key, labels, series, kind == "area", height)
+			renderLineChart(c, pal, v.b.picked, n.Key, labels, series, kind == "area", width, height)
 		default:
-			renderBarChart(c, pal, v.b.picked, n.Key, labels, series, height)
+			renderBarChart(c, pal, v.b.picked, n.Key, labels, series, width, height)
 		}
 	})
 }
 
-func renderBarChart(c *ui.Context, pal *palette, picked map[string]int, path string, labels []string, series []iuiSeries, height float32) {
+func renderBarChart(c *ui.Context, pal *palette, picked map[string]int, path string, labels []string, series []iuiSeries, width, height float32) {
 	lo, hi := 0.0, 1.0
 	for _, s := range series {
 		for _, v := range s.values {
@@ -117,7 +123,7 @@ func renderBarChart(c *ui.Context, pal *palette, picked map[string]int, path str
 	x := chart.NewBand(labels...).Padding(0.4, 0.2)
 	y := chartScale(lo, hi, series)
 	yTicks := y.Ticks(4)
-	xTicks := x.Ticks()
+	xTicks := thinTicks(c, x.Ticks(), width)
 
 	sel, ok := picked[path]
 	if !ok {
@@ -190,7 +196,7 @@ func renderBarChart(c *ui.Context, pal *palette, picked map[string]int, path str
 	}
 }
 
-func renderLineChart(c *ui.Context, pal *palette, picked map[string]int, path string, labels []string, series []iuiSeries, filled bool, height float32) {
+func renderLineChart(c *ui.Context, pal *palette, picked map[string]int, path string, labels []string, series []iuiSeries, filled bool, width, height float32) {
 	t := c.Theme()
 	lo, hi := math.Inf(1), math.Inf(-1)
 	for _, s := range series {
@@ -216,7 +222,7 @@ func renderLineChart(c *ui.Context, pal *palette, picked map[string]int, path st
 	x := chart.NewBand(labels...).Padding(0, 0.05)
 	y := chartScale(lo, hi, series)
 	yTicks := y.Ticks(4)
-	xTicks := x.Ticks()
+	xTicks := thinTicks(c, x.Ticks(), width)
 
 	xs := make([]float32, len(labels))
 	for i := range labels {
@@ -407,6 +413,27 @@ func renderPieChart(c *ui.Context, pal *palette, labels []string, s iuiSeries, d
 	})
 }
 
+// thinTicks keeps every second label, or third and so on, of an axis in a
+// chart this wide, so that they do not run into each other.
+func thinTicks(c *ui.Context, ticks []chart.Tick, width float32) []chart.Tick {
+	widest := float32(0)
+	for _, tick := range ticks {
+		w, _ := c.MeasureText(0, ui.Span{Text: tick.Label, Size: 11})
+		widest = max(widest, w)
+	}
+	// The numbers up its side take about 56 of the width.
+	room := max(width, 320) - 56
+	every := int(math.Ceil(float64((widest + 8) * float32(len(ticks)) / room)))
+	if every < 2 {
+		return ticks
+	}
+	var kept []chart.Tick
+	for i := 0; i < len(ticks); i += every {
+		kept = append(kept, ticks[i])
+	}
+	return kept
+}
+
 // chartGrid is a plot's horizontal lines: the axis drawn, at zero or else at
 // the foot, the others barely there, so the marks carry the figure.
 func chartGrid(p *ui.Painter, r ui.Rect, pal *palette, y chart.Linear, ticks []chart.Tick) {
@@ -430,10 +457,27 @@ func chartLabelled(series []iuiSeries) bool {
 // its number.
 func chartScale(lo, hi float64, series []iuiSeries) chart.Linear {
 	y := chart.NewLinear(lo, hi).Nice(4)
+	y.Format = axisNumber
 	if room := (y.Hi - y.Lo) * 0.16; chartLabelled(series) && y.Hi-hi < room {
 		y.Hi = hi + room
 	}
 	return y
+}
+
+// axisNumber is a number up a chart's side, in the units a block's compact
+// format has (core.js).
+func axisNumber(v float64) string {
+	num := func(v float64, digits int) string {
+		p := math.Pow10(digits)
+		return strconv.FormatFloat(math.Round(v*p)/p, 'f', -1, 64)
+	}
+	switch a := math.Abs(v); {
+	case a >= 1e8:
+		return num(v/1e8, 2) + "亿"
+	case a >= 1e4:
+		return num(v/1e4, 2) + "万"
+	}
+	return num(v, 6)
 }
 
 // chartValues writes each mark's number just above it, or none of them where

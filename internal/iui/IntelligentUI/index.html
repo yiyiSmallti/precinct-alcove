@@ -60,7 +60,8 @@ blockquote {padding-left:12px;border-left:3px solid var(--strong);color:var(--mu
 .callout>.mark {flex:none;display:flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:50%;color:var(--c);background:color-mix(in srgb,var(--c) 16%,transparent)}
 .callout>.mark svg {width:14px;height:14px}
 .callout>.box {flex:1;gap:4px;padding-top:2px}
-.badge {display:inline-block;font-size:12px;font-weight:500;line-height:1.5;padding:1px 7px;border-radius:5px;color:var(--c,var(--muted));background:color-mix(in srgb,var(--c,var(--muted)) 13%,transparent)}
+.row>.badge.badge {align-self:center}
+.badge {display:inline-block;align-self:flex-start;font-size:12px;font-weight:500;line-height:1.5;padding:1px 7px;border-radius:5px;color:var(--c,var(--muted));background:color-mix(in srgb,var(--c,var(--muted)) 13%,transparent)}
 hr {width:100%;height:1px;margin:0;border:0;background:var(--line)}
 .head {display:flex;justify-content:space-between;gap:10px;font-size:14px;font-weight:500}
 .head .num {color:var(--muted);white-space:nowrap}
@@ -76,7 +77,9 @@ button,input,textarea,select {font:inherit;color:inherit}
 .field {display:flex;flex-direction:column;gap:4px;min-width:0}
 .line {display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-weight:500}
 input[type=text],input[type=number],textarea,select {font-size:16px;width:100%;min-height:38px;padding:6px 10px;border:1px solid var(--strong);border-radius:8px;background:var(--surface);font-weight:400}
-input[type=number] {width:110px}
+input[type=number] {width:110px;min-width:0}
+.with {display:inline-flex;align-items:center;gap:8px;min-width:0}
+.with>span {flex:none}
 select {width:auto;max-width:100%}
 textarea {min-height:84px;resize:vertical}
 input[type=range] {width:100%;height:28px;margin:0;accent-color:var(--accent)}
@@ -92,6 +95,8 @@ input.switch:checked::after {transform:translateX(18px)}
 table {width:100%;border-collapse:collapse;font-size:14px;line-height:1.5}
 th,td {padding:8px 12px;text-align:left;vertical-align:top;border-top:1px solid var(--line);min-width:64px}
 thead th {border-top:0;font-size:13px;font-weight:600;color:var(--muted);background:var(--well);white-space:nowrap}
+td.whole {white-space:nowrap}
+@media (max-width:480px) {th,td {padding:8px;min-width:48px}}
 th button {border:0;padding:0;background:none;font-weight:inherit;color:inherit}
 .time {list-style:none;padding:0}
 .time li {position:relative;padding:0 0 14px 22px}
@@ -236,7 +241,7 @@ Object.defineProperty(Object.getPrototypeOf(async function* () {}), "constructor
   // ---- Markdown ----
   function inline(s) {
     const out = [];
-    const re = /`([^`\n]+)`|\*\*(\S(?:.*?\S)?)\*\*|~~(.+?)~~|\*([^\s*](?:[^*\n]*[^\s*])?)\*|\[([^\]\n]+)\]\((https?:[^\s)]+)\)|(https:\/\/[^\s<>()\u3000-\u303f\uff00-\uffef]+)|\\([\\`*_{}\[\]()#+\-.!~|])|\n/;
+    const re = /`([^`\n]+)`|\*\*(\S(?:.*?\S)?)\*\*|~~(.+?)~~|\*([^\s*](?:[^*\n]*[^\s*])?)\*|\[([^\]\n]+)\]\((https?:[^\s)]+)\)|(https:\/\/[^\s<>()\u3000-\u303f\uff00-\uffef]+)|\\([\\`*_{}\[\]()#+\-.!~|])|\n|<(mark|b|strong|i|em|code|u|s|sub|sup|small)>(.*?)<\/\9>/;
     for (let m; (m = re.exec(s));) {
       out.push(s.slice(0, m.index));
       if (m[1] !== undefined) out.push(el("code", null, m[1]));
@@ -245,6 +250,7 @@ Object.defineProperty(Object.getPrototypeOf(async function* () {}), "constructor
       else if (m[4] !== undefined) out.push(el("i", null, inline(m[4])));
       else if (m[5] !== undefined) out.push(el("a", {href:m[6]}, inline(m[5])));
       else if (m[7] !== undefined) out.push(el("a", {href:m[7]}, m[7]));
+      else if (m[9] !== undefined) out.push(el(m[9], null, inline(m[10])));
       else out.push(m[8] !== undefined ? m[8] : el("br"));
       s = s.slice(m.index + m[0].length);
     }
@@ -337,7 +343,7 @@ Object.defineProperty(Object.getPrototypeOf(async function* () {}), "constructor
     const state = program.snapshot();
     if (state.length <= 65536) update({state});
   }
-  const row = (n, label, control, unit) => el("label", {key:n.k, class:"line"}, label && el("span", null, label), control, unit && el("span", {class:"muted small"}, unit));
+  const row = (n, label, control, unit) => el("label", {key:n.k, class:"line"}, label && el("span", null, label), unit ? el("span", {class:"with"}, control, el("span", {class:"muted small"}, unit)) : control);
 
   // On a phone a chart with axes takes the whole line: half of one leaves its
   // words too small to read.
@@ -421,7 +427,7 @@ Object.defineProperty(Object.getPrototypeOf(async function* () {}), "constructor
     return el("div", {key:n.k, class:"box", css:"gap:6px"}, heads(p), el("div", {class:"scroll"}, el("table", null,
       el("thead", null, el("tr", null, p.columns.map((c, i) => el("th", {css:css(c), "aria-sort":by === i + 1 ? "ascending" : by === -i - 1 ? "descending" : undefined},
         el("button", {type:"button", onclick:() => { sorted[n.k] = by === i + 1 ? -i - 1 : by === -i - 1 ? 0 : i + 1; draw(); }}, c.label + (by === i + 1 ? " ↑" : by === -i - 1 ? " ↓" : "")))))),
-      el("tbody", null, rows.map(r => el("tr", null, r.map((x, i) => el("td", {class:"num", css:css(p.columns[i])}, x.s))))))));
+      el("tbody", null, rows.map(r => el("tr", null, r.map((x, i) => el("td", {class:typeof x.v === "number" ? "num whole" : "num", css:css(p.columns[i])}, x.s))))))));
   }
 
   // ---- charts ----

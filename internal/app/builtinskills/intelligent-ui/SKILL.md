@@ -32,6 +32,7 @@ const profit = cups * (18 - 6.5) - 900
 - 先想读者要弄明白什么，再选最少的组件。结论用正文说，界面负责让人看见或动手试。
 - 一个回复通常一个块。解释写在块外，块里只留和画面有关的字。
 - 数字必须来自用户、文件或工具结果。假设的数要写明是假设，最好做成可以调的控件。
+- 要算的数让代码块里的表达式去算。块外的正文不要写自己心算的结果（「利率涨到 4.5% 会差多少」这类），请读者动控件看，或者把那种情况也放进块里算出来。
 - 不要做成仪表盘：没有用处的卡片、徽章、图表都删掉。
 
 ## 写法
@@ -72,7 +73,7 @@ const profit = cups * (18 - 6.5) - 900
 
 示意图：
 - `<Svg viewBox="0 0 400 200" label="图的说明">`，里面可用 `g path rect circle ellipse line polyline polygon text defs linearGradient`，可以带表达式和 `map`
-- 颜色用 `var(--text)`、`var(--muted)`、`var(--line)`、`var(--surface)`、`var(--accent)`、`var(--running)`、`var(--waiting)`、`var(--done)`、`var(--danger)`、`var(--chart-1)` 到 `var(--chart-6)`，深色模式才看得清
+- 颜色用 `var(--text)`、`var(--muted)`、`var(--line)`、`var(--surface)`、`var(--accent)`、`var(--running)`、`var(--waiting)`、`var(--done)`、`var(--danger)`、`var(--chart-1)` 到 `var(--chart-6)`，深色模式才看得清。`--line` 很淡，只用来画线和边框；字用 `--text` 或 `--muted`，还没轮到的步骤也用 `--muted`
 - 结构、空间关系、原理用它画；数量用 `Chart`
 
 `tone`：`accent` 强调，`running` 进行中，`waiting` 需要注意，`done` 正常，`danger` 有问题。只在颜色有含义时用。

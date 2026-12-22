@@ -34,6 +34,8 @@
   // ---- compiler ----
 
   const isTag = (s, i) => s[i] === '<' && (s[i + 1] === '>' || /^<[A-Za-z][\w.]*(?=[\s/>]|$)/.test(s.slice(i, i + 80)))
+  // A word's own tag begins a paragraph, not a component.
+  const isBlock = (s, i) => isTag(s, i) && !/^<(?:b|strong|i|em|code|mark)[\s>]/.test(s.slice(i, i + 10))
   const jsLine = /^(?:(?:const|let|var)\s+[[{\w$].*=|(?:async\s+)?function\s+[\w$]+\s*\(|export\s+default\s|import\s.*\sfrom\s)/
 
   class Parser {
@@ -87,7 +89,7 @@
       }
       // The start of a tag still arriving is not text.
       if (this.streaming && /^<[\w!/-]*$/.test(s.slice(this.i))) throw TRUNCATED
-      if (isTag(s, this.i)) return '$put(function(){return ' + this.element() + '});\n'
+      if (isBlock(s, this.i)) return '$put(function(){return ' + this.element() + '});\n'
       if (rest[0] === '{') {
         const at = this.i
         this.i++
@@ -123,7 +125,7 @@
       let fence = ''
       while (this.i < this.n) {
         const at = this.i
-        if (!fence && text && (isTag(this.s, at) || this.s.startsWith('<script', at) || jsLine.test(this.line(at)) || /^\{[^\n]*$/.test(this.line(at)) && !/\}[^\n]*\S/.test(this.line(at)))) break
+        if (!fence && text && (isBlock(this.s, at) || this.s.startsWith('<script', at) || jsLine.test(this.line(at)) || /^\{[^\n]*$/.test(this.line(at)) && !/\}[^\n]*\S/.test(this.line(at)))) break
         const line = this.line(at)
         const m = /^\s*(```+|~~~+)/.exec(line)
         if (m) fence = fence ? (m[1].startsWith(fence) ? '' : fence) : m[1]

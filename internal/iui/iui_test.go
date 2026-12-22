@@ -124,6 +124,7 @@ func TestLenient(t *testing.T) {
 		"regexp, template":  {"<script>\nconst s = `x${[1,2].map(v => `<${v}>`).join('')}`.replace(/[<>/]/g, '')\n</script>\n<Text>{s}</Text>", "x12"},
 		"conditional":       {"{false && <Text>无</Text>}\n{true && <Text>有</Text>}", "有"},
 		"markdown in text":  {"<Callout>卖到 **{70 + 9} 杯**就行</Callout>", `{"s":"79 杯","y":"b"}`},
+		"word tag leads":    {"<mark>先看这句</mark>，再看别的", `\u003cmark\u003e先看这句\u003c/mark\u003e，再看别的`},
 		"locale":            {"<Text>{(1234567.891).toLocaleString('zh-CN',{maximumFractionDigits:1})}</Text>", "1,234,567.9"},
 		"currency":          {"<Text>{new Intl.NumberFormat('zh-CN',{style:'currency',currency:'CNY'}).format(-5)}</Text>", "-¥5.00"},
 		"braces in code":    {"用 `{a: 1}` 和 \\{b\\}\n\n```js\nif (x) { y }\n```", "`{a: 1}` 和 {b}"},

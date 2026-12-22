@@ -226,3 +226,21 @@ func TestIntelligentUIGallery(t *testing.T) {
 	tt.SetDark(true)
 	shot("iui-dark")
 }
+
+// A chart of many points names only as many as fit under it.
+func TestIntelligentUIThinsAxis(t *testing.T) {
+	s, tt, _, r, _ := iuiChat(t)
+	iuiSay(s, r, "```ui\n<Chart type=\"line\" data={Array.from({ length: 30 }, (_, i) => ({ label: `第${i + 1}年`, value: i }))} />\n```")
+	iuiWait(t, tt, "第1年")
+	tt.Advance(time.Second)
+	tt.Frame()
+	n := 0
+	for _, x := range tt.Texts() {
+		if strings.HasPrefix(x, "第") && strings.HasSuffix(x, "年") {
+			n++
+		}
+	}
+	if n < 5 || n > 20 {
+		t.Errorf("%d labels under 30 points", n)
+	}
+}
