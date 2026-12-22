@@ -138,6 +138,9 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		s.overviewButton(c, pal, v, tk, ch)
 		s.sideToggleButton(c, pal, v)
 		more := iconButton(c, pal, icMore, tx("更多操作"), false).Key("hdr-more")
+		if narrowHeader {
+			tk.chat.reader.opener = more
+		}
 		more.PopoverMenuButton(func(m *ui.Menu) {
 			if narrowHeader {
 				tk.chat.reader.menuItems(m)

@@ -144,6 +144,9 @@ func (s *Shell) terminalTaskView(c *ui.Context, pal *palette, v *wsView, tk *tas
 		}
 		s.sideToggleButton(c, pal, v)
 		more := iconButton(c, pal, icMore, tx("更多"), false).Key("hdr-more")
+		if narrowHeader {
+			tk.chat.reader.opener = more
+		}
 		more.PopoverMenuButton(func(mn *ui.Menu) {
 			if narrowHeader && overview {
 				tk.chat.reader.menuItems(mn)

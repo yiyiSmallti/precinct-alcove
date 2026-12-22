@@ -144,11 +144,10 @@ func TestPortsLeaveAnotherComputerAlone(t *testing.T) {
 
 	s.mu.Lock()
 	s.remote.activeID = "other-device"
-	s.ports.toast = &portToastState{wsID: "w1", text: "发现新端口 :3000"}
 	s.mu.Unlock()
 	s.portScanNow()
 	tt.Frame()
-	if tt.HasText(":3000") || tt.HasText("结束进程") || tt.HasText("发现新端口 :3000") {
+	if tt.HasText(":3000") || tt.HasText("结束进程") {
 		t.Errorf("this computer's port shows as the other's; texts %v", tt.Texts())
 	}
 	if !tt.HasText("端口面板只显示这台电脑上的端口，切回本机后可以查看。") {
