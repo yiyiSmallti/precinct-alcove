@@ -166,7 +166,7 @@ func TestPortsPanelShowsPortsAndActions(t *testing.T) {
 	})
 }
 
-func TestPortsNewPortToastAndUnavailable(t *testing.T) {
+func TestPortsKeepLastScanWhileUnavailable(t *testing.T) {
 	s, tt := newShell(t)
 	defer s.ClosePreviewServer()
 	tt.SetSize(1280, 860)
@@ -175,7 +175,8 @@ func TestPortsNewPortToastAndUnavailable(t *testing.T) {
 	tt.Frame()
 
 	var mu sync.Mutex
-	list := []ports.Port{}
+	owner := ports.Owner{WorkspaceID: "w1", WorkspaceName: "项目", DisplayName: "项目", Confidence: ports.ConfidenceCwd}
+	list := []ports.Port{testWorkspacePort("port-3000", 3000, 500, owner)}
 	unavailable := ""
 	s.ports.scanFn = func(context.Context, ports.ScanRequest) ports.Result {
 		mu.Lock()
@@ -186,35 +187,9 @@ func TestPortsNewPortToastAndUnavailable(t *testing.T) {
 		return ports.Result{Platform: "darwin", ScannedAt: time.Now(), Ports: append([]ports.Port(nil), list...)}
 	}
 
-	s.portScanNow()
-	until(t, tt, s, func() bool { return !s.ports.scanning && !s.ports.lastScan.IsZero() })
+	railOpen(t, tt, "端口")
+	until(t, tt, s, func() bool { return !s.ports.scanning && len(s.ports.scan.Ports) == 1 })
 	tt.Frame()
-	if tt.HasText("发现新端口") {
-		t.Fatalf("the first scan should not toast; texts: %v", tt.Texts())
-	}
-
-	owner := ports.Owner{WorkspaceID: "w1", WorkspaceName: "项目", DisplayName: "项目", Confidence: ports.ConfidenceCwd}
-	mu.Lock()
-	list = []ports.Port{testWorkspacePort("port-3000", 3000, 500, owner)}
-	mu.Unlock()
-	s.portScanNow()
-	until(t, tt, s, func() bool {
-		return !s.ports.scanning && s.ports.toast != nil
-	})
-	tt.Frame()
-	if !tt.HasText("发现新端口 :3000 · 项目") {
-		t.Fatalf("no new-port toast; texts: %v", tt.Texts())
-	}
-	if err := tt.Click("查看端口"); err != nil {
-		t.Fatalf("no view-ports action: %v", err)
-	}
-	tt.Frame()
-	if frontTitle(t, s, v) != "端口" {
-		t.Fatalf("查看端口 did not open the tab; front = %q", frontTitle(t, s, v))
-	}
-	if s.ports.toast != nil {
-		t.Fatal("the toast stayed after 查看端口")
-	}
 
 	mu.Lock()
 	unavailable = "无法读取进程信息"
