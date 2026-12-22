@@ -10,13 +10,33 @@ import (
 
 // Small pieces shared by the window's panes.
 
-// The window's frame: the gutters between the sidebar and the sheet over
-// the window's ground, the sidebar's width and the sheet's radius.
+// The window's frame: the sidebar's width, the title bar the sidebar's head
+// and every page's share, and the room what floats over the window keeps from
+// its edge.
 const (
 	gutter = 8
 	sideW  = 256
-	sheetR = 12
+	// footH is the line at the window's foot: the sidebar's device bar and
+	// the page's status bar, whose top lines are one line across the window.
+	footH     float32 = 40
+	titleBarH float32 = 52
 )
+
+// TrafficLightX and TrafficLightY are where the Mac's window buttons go: in
+// the middle of the title bar's height (the buttons are 14 points tall).
+const (
+	TrafficLightX = 14
+	TrafficLightY = 19
+)
+
+// barHeight is the title bar's height: the one the window's own buttons are
+// centred in, so that names and buttons stand on their line at any zoom.
+func barHeight(c *ui.Context) float32 {
+	if h := c.TitleBar().Height; h >= 40 {
+		return h
+	}
+	return titleBarH
+}
 
 // The window's columns. colW is the one column a page reads in: the words,
 // the work they did, the cards that ask something and the composer all
@@ -32,15 +52,6 @@ const (
 
 // fade eases a control's colors between rest, hover and chosen.
 var fade = ui.ElementTransition{Duration: 140 * time.Millisecond, Colors: true}
-
-// sheet lays a page on paper: opaque, rounded, edged by a hairline and
-// lifted off the window's ground by a soft shadow. The edge is a card's: in
-// the dark the paper sits a small step over the ground, and a divider's
-// hairline left the sheet's edge to the shadow alone.
-func sheet(pal *palette, e ui.Element) ui.Element {
-	e.Background(pal.content).Radius(sheetR).Clip().Border(1, pal.edge)
-	return castShadow(e, pal, shadowRest)
-}
 
 // listRow is a clickable row of a side list, highlighted when chosen or
 // under the pointer; it reports a click.

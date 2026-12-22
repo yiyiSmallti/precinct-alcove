@@ -42,49 +42,68 @@ func alcoveMark(c *ui.Context, pal *palette, size float32) {
 // The window has one column of navigation, the sidebar, and no strip of icons
 // beside it: what is not a bot or a task is in 更多页面, a menu at its head.
 
-// headBtn is a button of the sidebar's head and of the strip that stands for
-// it while it is folded away.
+// headBtn is a button of the sidebar's head and of its rail.
 const headBtn float32 = 28
 
-// headHeight is the height of the row the window's own buttons sit in.
-func headHeight(c *ui.Context) float32 { return max(32, c.TitleBar().Height-gutter) }
-
-// sidebarHead is the row at the sidebar's top, beside the window's own
-// buttons: 更多页面, 通知, 搜索, and the switch that folds the sidebar away.
-func (s *Shell) sidebarHead(c *ui.Context, pal *palette, sum waitSum) {
-	ui.Row(c).Key("side-head").Height(headHeight(c)).Padding(0, 8, 0, max(8, c.TitleBar().Left-gutter)).Gap(4).Shrink(0).
+// sidebarHead is the row at the sidebar's top, on one line with the window's
+// own buttons and the switch beside them (switchLeft): 更多页面, 通知, 搜索.
+func (s *Shell) sidebarHead(c *ui.Context, pal *palette) {
+	ui.Row(c).Key("side-head").Height(barHeight(c)).Padding(0, 8, 0, switchLeft(c)+headBtn).Gap(4).Shrink(0).
 		AlignItems(ui.Center).Justify(ui.End).DragWindow().Children(func() {
 		s.moreButton(c, pal)
 		s.notificationBell(c, pal)
 		s.searchButton(c, pal)
-		s.sidebarSwitch(c, pal, sum)
 	})
 }
 
-// railW is the sidebar's width folded: the bots' pictures and nothing else.
-const railW float32 = rosterFace + 2*8
+// switchLeft is where the sidebar's switch stands, folded or not: right after
+// the window's own buttons, on their line, and with none of them here, over
+// the middle of the rail.
+func switchLeft(c *ui.Context) float32 {
+	if c.TitleBar().Left > 0 {
+		return railWidth(c) + 4
+	}
+	return (railW - headBtn) / 2
+}
 
-// sidebarRail is the sidebar folded: the bots' pictures in the list's order,
-// a click on one opening its conversation, their names on hover. The window's
-// own buttons keep the room over it.
-func (s *Shell) sidebarRail(c *ui.Context, pal *palette) {
-	ui.Box(c).Key("rail-head").Height(headHeight(c)).Shrink(0).DragWindow()
+// takeHeadRoom is headRoom for the title bar that asks first, the one at the
+// page's top left; what is drawn after it stands elsewhere and gets none.
+func (pal *palette) takeHeadRoom() float32 {
+	room := pal.headRoom
+	pal.headRoom = 0
+	return room
+}
+
+// railW is the sidebar's width folded, where no window buttons ask for more.
+const railW float32 = rosterFace + 2*14
+
+// railWidth is the folded sidebar's width: the window's own buttons stand
+// over it whole, as far from its right edge as from the window's left.
+func railWidth(c *ui.Context) float32 {
+	if left := c.TitleBar().Left; left > 0 {
+		return max(railW, left+TrafficLightX)
+	}
+	return railW
+}
+
+// sidebarRail is the sidebar folded: the bots' pictures in the list's order
+// under the window's own buttons, a click on one opening its conversation,
+// and at the foot the ways to the other pages, 看板's count among them.
+func (s *Shell) sidebarRail(c *ui.Context, pal *palette, sum waitSum) {
+	ui.Box(c).Key("rail-head").Height(barHeight(c)).Shrink(0).DragWindow()
 	s.botRoster(c, pal, true)
+	ui.Column(c).Key("rail-foot").Padding(8, 0, (footH-headBtn)/2).Gap(4).Shrink(0).AlignItems(ui.Center).Children(func() {
+		s.pageButtons(c, pal, sum)
+	})
 }
 
-// foldedHead is what is left of the sidebar's head while it is folded (by
-// hand, by the window's width, or for settings): one row over the page, with
-// the way back first and 看板's count still in sight. left is the room
-// between the window's edge and the row.
-func (s *Shell) foldedHead(c *ui.Context, pal *palette, sum waitSum, left float32) {
-	ui.Row(c).Key("folded-head").Height(headHeight(c)).Padding(0, 8, 0, max(0, c.TitleBar().Left-left)).Gap(4).Shrink(0).
-		AlignItems(ui.Center).DragWindow().Children(func() {
-		s.sidebarSwitch(c, pal, sum)
-		s.searchButton(c, pal)
-		s.boardButton(c, pal, sum)
-		s.notificationBell(c, pal)
-		s.moreButton(c, pal)
-	})
+// pageButtons are the ways to the pages that are not a bot, where the whole
+// sidebar is not there to hold them: on its rail and in settings' title bar.
+func (s *Shell) pageButtons(c *ui.Context, pal *palette, sum waitSum) {
+	s.boardButton(c, pal, sum)
+	s.searchButton(c, pal)
+	s.notificationBell(c, pal)
+	s.moreButton(c, pal)
 }
 
 func (s *Shell) searchButton(c *ui.Context, pal *palette) {
@@ -94,9 +113,10 @@ func (s *Shell) searchButton(c *ui.Context, pal *palette) {
 }
 
 // sidebarSwitch folds the sidebar to the bots' pictures to give the page its
-// width, and brings it back; folded by hand, it is still so the next time. A window too narrow for the list beside the page folds it by
-// itself, but the switch stays: folded by hand or by the window's width, the
-// way back is this same button.
+// width, and brings it back; folded by hand, it is still so the next time. A
+// window too narrow for the list beside the page folds it by itself, but the
+// switch stays: folded by hand or by the window's width, the way back is this
+// same button.
 func (s *Shell) sidebarSwitch(c *ui.Context, pal *palette, sum waitSum) {
 	shown := s.sidebarShown(c)
 	label := tx("收起侧栏")
@@ -113,12 +133,6 @@ func (s *Shell) sidebarSwitch(c *ui.Context, pal *palette, sum waitSum) {
 		cornerDot(c, b, sum.tone(c, pal), tip)
 	}
 	if !b.Clicked() {
-		return
-	}
-	if s.page == PageSettings {
-		// Settings is a page of its own, the list put away: the way to the
-		// list is the way out of settings.
-		s.leaveSettings()
 		return
 	}
 	s.sidebarOff = shown
@@ -195,17 +209,21 @@ func (s *Shell) moreButton(c *ui.Context, pal *palette) {
 // other pages are in 更多页面.
 func (s *Shell) sidebar(c *ui.Context, pal *palette, sum waitSum) {
 	t := c.Theme()
-	s.sidebarHead(c, pal, sum)
+	s.sidebarHead(c, pal)
 	ui.Column(c).Padding(0, 8, 4).Shrink(0).Children(func() { s.botHeading(c, pal) })
 	s.botRoster(c, pal, false)
 	s.taskSection(c, pal, sum)
-	ui.Column(c).Padding(8, 8, 8).Gap(4).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+	// What comes and goes stands over the foot's line, so that the line stays
+	// the one the status bar draws beside it.
+	ui.Column(c).Padding(0, 8).Gap(4).Shrink(0).Children(func() {
 		s.setupGuideSidebarEntry(c, pal)
 		s.relaunchButton(c)
 		s.deviceMenu(c, pal)
-		bar := ui.Row(c).Height(38).AlignItems(ui.Center).Radius(radL).Background(pal.content.Alpha(0.6)).Border(1, pal.hairline)
+	})
+	ui.Column(c).Key("sidebar-foot").Height(footH).Shrink(0).Justify(ui.Center).Padding(0, 8).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+		bar := ui.Row(c).Height(36).AlignItems(ui.Center).Radius(radL)
 		if s.isRemote() {
-			bar.Background(t.Accent.Alpha(0.14)).Border(1, t.Accent.Alpha(0.35))
+			bar.Background(t.Accent.Alpha(0.14))
 		}
 		bar.Children(func() {
 			s.deviceSwitcher(c, pal)
@@ -1246,7 +1264,7 @@ func (s *Shell) botRoster(c *ui.Context, pal *palette, rail bool) {
 	ui.Scroll(c).Key("bots").Grow(1).Basis(0).MinHeight(0).Children(func() {
 		col := ui.Column(c).Padding(0, 8, 8).Gap(2)
 		if rail {
-			col.Padding(0, 0, 8)
+			col.Padding(0, 0, 8).AlignItems(ui.Center)
 		}
 		col.Children(func() {
 			s.indexRow(c, pal, rail)
@@ -1296,7 +1314,7 @@ func rosterRow(c *ui.Context, pal *palette, e rosterEntry) ui.Element {
 		r.Opacity(0.5)
 	}
 	if e.rail {
-		r.Justify(ui.Center)
+		r.Width(rosterRowH).Justify(ui.Center)
 	}
 	r.Children(func() {
 		ui.Box(c).Size(rosterFace, rosterFace).Shrink(0).Children(func() {

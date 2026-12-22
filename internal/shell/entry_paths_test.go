@@ -38,7 +38,7 @@ func TestNewTaskPicksARuntime(t *testing.T) {
 	until(t, tt, s, func() bool { return len(s.bots.contacts) > 1 && !s.bots.loading })
 	tt.Frame()
 	tt.SetScale(2)
-	tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
+	tt.SetTitleBar(ui.TitleBar{Height: 52, Left: 74})
 	// ALCOVE_SCREENS keeps what the user sees at each step (entry-*.png).
 	shot := func(name string) {
 		tt.Frame()

@@ -1484,7 +1484,7 @@ func (s *Shell) deviceMenu(c *ui.Context, pal *palette) {
 	if !s.remote.switcherOpen {
 		return
 	}
-	floatSurface(c, pal, ui.Column(c).Key("device-switcher-menu").Padding(4).Gap(2)).Children(func() {
+	floatSurface(c, pal, ui.Column(c).Key("device-switcher-menu").Margin(0, 0, 8).Padding(4).Gap(2)).Children(func() {
 		ui.Scroll(c).MaxHeight(196).Shrink(1).MinHeight(0).Children(func() {
 			ui.Column(c).Gap(2).Children(func() {
 				if listRow(c, pal, "dev:local", tx("本机"), !s.isRemote() || s.showsHost(), func() {

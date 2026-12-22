@@ -630,7 +630,7 @@ func (s *Shell) waitingView(c *ui.Context, pal *palette) {
 	}
 	chosen := s.inboxPicked(shown)
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c).Width(inboxListW).Shrink(0).BorderWidth(0, 1, 0, 0).BorderColor(pal.edge).Children(func() {
+		ui.Column(c).Width(inboxListW).Shrink(0).BorderWidth(0, 1, 0, 0).BorderColor(pal.hairline).Children(func() {
 			s.inboxFilters(c, pal, items)
 			ui.Scroll(c).Grow(1).Children(func() {
 				ui.Column(c).Padding(0, 12, 12).Children(func() {

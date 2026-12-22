@@ -37,7 +37,7 @@ func clickBetween(t *testing.T, tt *ui.Tester, a, b string) {
 // plugins' own are under 更多页面, which is lit while one of them is in front.
 func TestPagesAreInOneMenu(t *testing.T) {
 	s, tt := newShell(t)
-	tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
+	tt.SetTitleBar(ui.TitleBar{Height: 52, Left: 74})
 	tt.SetSize(1280, 860)
 	s.mu.Lock()
 	s.plugins = append(s.plugins, host.Installed{Name: "@precinct/p", Version: "0.1.0", Capabilities: []string{"sidebar_item"}, Sidecar: "bin/p"})
@@ -51,7 +51,7 @@ func TestPagesAreInOneMenu(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	for _, name := range []string{"更多页面", "通知记录", "收起侧栏"} {
-		if r := deskRect(t, tt, name); r.X < 78 || r.X+r.W > gutter+sideW || r.Y+r.H > 38 {
+		if r := deskRect(t, tt, name); r.X < 74 || r.X+r.W > sideW || r.Y+r.H/2 != 26 {
 			t.Errorf("%s is at %v, not at the sidebar's head beside the window's buttons", name, r)
 		}
 	}

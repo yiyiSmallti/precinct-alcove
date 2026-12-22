@@ -216,7 +216,7 @@ func TestOverviewSharesTheChangesPanelAndBackground(t *testing.T) {
 		t.Fatalf("last tab was not restored: %v", tt.Texts())
 	}
 	click("收起右栏")
-	for _, w := range []int{1914, 1560, 1360, 1200, 1120} {
+	for _, w := range []int{1914, 1560, 1360, 1200, 1100} {
 		tt.SetSize(w, 860)
 		tt.Frame()
 		if tt.HasText("收起任务概览") {
@@ -239,8 +239,8 @@ func TestOverviewSharesTheChangesPanelAndBackground(t *testing.T) {
 				t.Fatalf("width %d changed composer width: %v -> %v", w, before, after)
 			}
 			if w == 1914 {
-				sheetLeft := float32(gutter + sideW + gutter)
-				bodyRight := float32(w-gutter) - sidePanelW - sideEdgeW
+				sheetLeft := float32(sideW)
+				bodyRight := float32(w) - sidePanelW - sideEdgeW
 				leftGap := after.X - sheetLeft
 				rightGap := bodyRight - (after.X + after.W)
 				if diff := leftGap - rightGap; diff < -4 || diff > 4 {

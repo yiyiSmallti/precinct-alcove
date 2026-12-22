@@ -165,7 +165,7 @@ func (s *Shell) filesColumn(c *ui.Context, pal *palette, v *wsView, tk *taskView
 	}
 	s.watchFiles(dir)
 	readOnly := s.filesWritable(v, tk)
-	ui.Row(c).Key("files-bar").Height(36).Shrink(0).Padding(0, 8).Gap(2).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+	ui.Row(c).Key("files-bar").Height(paneHeadH).Shrink(0).Padding(0, 8).Gap(2).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		barButton(c, pal, icSearch, tx("搜索内容"), f.search.on, func() { s.toggleSearch(dir, "") })
 		ui.Spacer(c)
 		if readOnly == "" {

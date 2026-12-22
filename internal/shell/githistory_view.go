@@ -782,7 +782,7 @@ func (s *Shell) gitHistoryOverlay(c *ui.Context, pal *palette) {
 
 func (s *Shell) gitHistoryToolbar(c *ui.Context, pal *palette, gh *gitHistoryOverlayState) {
 	t := c.Theme()
-	ui.Row(c).Height(44).Shrink(0).Padding(0, 16).Gap(8).AlignItems(ui.Center).
+	ui.Row(c).Height(paneHeadH).Shrink(0).Padding(0, 16).Gap(8).AlignItems(ui.Center).
 		BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		filterLabel := tx("全部分支")
 		switch gh.filter {

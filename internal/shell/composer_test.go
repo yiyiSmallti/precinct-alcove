@@ -319,7 +319,7 @@ func TestComposerScreens(t *testing.T) {
 					tt.SetDark(dark)
 					tt.SetScale(2)
 					tt.SetSize(size.w, size.h)
-					tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
+					tt.SetTitleBar(ui.TitleBar{Height: 52, Left: 74})
 					page.show(t, s, tt)
 					tt.Frame()
 					if side && page.openSide != nil {

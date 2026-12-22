@@ -133,7 +133,7 @@ func (s *Shell) inboxBatchPane(c *ui.Context, pal *palette, chosen []inboxEntry)
 		safe = append(safe, a)
 	}
 	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-		ui.Row(c).Height(44).Shrink(0).Padding(0, 12, 0, 20).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Row(c).Height(paneHeadH).Shrink(0).Padding(0, 12, 0, 20).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Text(c, txn("已选 %d 项审批", len(chosen))).FontSize(13).FontWeight(600).SingleLine().Grow(1).MinWidth(0)
 			if smallButton(c, btnGhost, tx("清空选择")).Tooltip(tx("清空选择（Esc）")).Clicked() {
 				s.inboxPicks.set = nil

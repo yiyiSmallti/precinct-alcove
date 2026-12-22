@@ -276,7 +276,7 @@ func (s *Shell) drawDesk(c *ui.Context, pal *palette, v *wsView) bool {
 	if l.Zoom {
 		root = l.Group(l.Focus)
 	}
-	s.deskNode(c, pal, v, root, 1)
+	s.deskNode(c, pal, v, root, 1, barHeight(c))
 	d.transfer = false
 	if fn := d.pending; fn != nil {
 		d.pending = nil

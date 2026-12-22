@@ -37,7 +37,7 @@ func (s *Shell) setupGuideSidebarEntry(c *ui.Context, pal *palette) {
 		return
 	}
 	t := c.Theme()
-	card := ui.Column(c).Key("setup-guide-sidebar").Padding(8, 12).Gap(4).Radius(radL).
+	card := ui.Column(c).Key("setup-guide-sidebar").Margin(0, 0, 8).Padding(8, 12).Gap(4).Radius(radL).
 		Background(pal.content.Alpha(0.7)).Border(1, pal.hairline).Cursor(ui.CursorPointer).Focusable().Label(tx("设置清单"))
 	if card.Hovered() {
 		card.Background(pal.hover)

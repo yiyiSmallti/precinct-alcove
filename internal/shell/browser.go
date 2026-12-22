@@ -539,7 +539,7 @@ func (s *Shell) browserPanelFor(c *ui.Context, pal *palette, v *wsView, id, want
 		// One compact bar, as the other panels' toolbars: the three ways
 		// through history close together, the address taking the rest, and
 		// the way out to the system's browser at the end.
-		r := ui.Row(c).Height(44).Shrink(0).Padding(0, 8).Gap(2).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+		r := ui.Row(c).Height(paneHeadH).Shrink(0).Padding(0, 8).Gap(2).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 		if c.TitleBar().Height > 0 {
 			r.DragWindow()
 		}
