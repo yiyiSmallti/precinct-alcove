@@ -228,7 +228,7 @@ func (a *App) makeTools() (any, error) {
 			plugins = append(plugins, plugin{Name: p.Name, Title: p.Title, Capabilities: p.Capabilities, ToolPrefix: strings.NewReplacer("-", "_", ".", "_", "@", "", "/", "_").Replace(strings.ToLower(p.Name)) + "_*"})
 		}
 	}
-	builtin := slices.DeleteFunc(slices.Clone(bots.BuiltinTools), func(t bots.Tool) bool { return t.Name == bots.MakeTool })
+	builtin := slices.DeleteFunc(slices.Clone(bots.BuiltinTools), func(t bots.Tool) bool { return t.Name == bots.MakeTool || t.Name == bots.CardTool })
 	return map[string]any{
 		"builtin":  builtin,
 		"plugins":  plugins,

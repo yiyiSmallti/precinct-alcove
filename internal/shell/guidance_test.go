@@ -284,7 +284,7 @@ func TestFeedbackDialog(t *testing.T) {
 	s.Version = "1.2.3"
 	opened, copied := catchIssue(t, s)
 	hold(tt, s, func() { s.page = PageTasks })
-	press(t, tt, "反馈")
+	openMore(t, tt, "反馈")
 	press(t, tt, "提建议")
 	press(t, tt, "在浏览器里打开")
 	if *opened != "" || !tt.HasText("先写一点内容。") {

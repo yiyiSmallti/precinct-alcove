@@ -128,7 +128,7 @@ func TestSidebarAddFolderOnly(t *testing.T) {
 
 func TestNewSessionWorkspacePicker(t *testing.T) {
 	s, tt := newShell(t)
-	tt.SetSize(1280, 832)
+	tt.SetSize(1200, 832)
 	s.mu.Lock()
 	s.workspaces = []workspace.Workspace{
 		{ID: "org", Name: "团队工作区", Owner: "cloister", Dir: t.TempDir()},
@@ -246,6 +246,7 @@ func TestComposerAddPersonalFolder(t *testing.T) {
 	s.Load()
 	s.mu.Lock()
 	s.PickFolder = func() (string, error) { return dir, nil }
+	s.settings.Interface.TasksOpen = false // the menu alone names the folder
 	s.newTask(old.ID)
 	v := s.view(old.ID)
 	setDraft(&v.draft, "保留草稿")

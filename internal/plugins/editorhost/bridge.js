@@ -1,4 +1,5 @@
-// Alcove's document API for a plugin's editor page: window.alcove.
+// Alcove's API for a plugin's pages: window.alcove, with document for an
+// editor of a file and page for a page of the window.
 (() => {
   'use strict'
   const base = new URL('.', document.currentScript.src).href
@@ -151,6 +152,17 @@
     }
   }
 
+  // What the plugin's sidecar gives the page, and what the page asks of it.
+  const value = () => (current.content.text ? JSON.parse(current.content.text) : null)
+  const page = {
+    data: () => ready.then(value),
+    onDidChange: (fn) => api.onDidChange(() => fn(value())),
+    async action(name, payload = {}) {
+      const res = await post('action?name=' + encodeURIComponent(name), JSON.stringify(payload))
+      if (!res.ok) throw new Error((await res.text()).trim() || 'failed')
+    }
+  }
+
   addEventListener('keydown', (e) => {
     if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's') {
       e.preventDefault()
@@ -158,5 +170,5 @@
     }
   }, true)
 
-  window.alcove = Object.freeze({ document: Object.freeze(api), on, ready: ready.then(() => undefined) })
+  window.alcove = Object.freeze({ document: Object.freeze(api), page: Object.freeze(page), on, ready: ready.then(() => undefined) })
 })()

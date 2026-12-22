@@ -2,6 +2,10 @@
 // it serves the package's files to one web view on a loopback address of
 // its own and keeps the document. The page gets the document, never its
 // path; Alcove keeps the unsaved state, saves and settles conflicts.
+//
+// A plugin's page in the window (contributes.pages) is served the same way,
+// with Config.Action set: its document is the read-only JSON its sidecar
+// gives it, and what it asks for goes to the sidecar.
 package editorhost
 
 import (
@@ -19,6 +23,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,6 +33,9 @@ import (
 
 // MaxDocument bounds a document and an edit, text or bytes.
 const MaxDocument = 64 << 20
+
+// maxAction bounds what a page sends its sidecar with one action.
+const maxAction = 1 << 20
 
 // maxFile bounds one file of the package the page loads.
 const maxFile = 32 << 20
@@ -53,6 +61,9 @@ type Config struct {
 	Changed  func()       // the page changed the document
 	Save     func()       // the page's ⌘S / Ctrl+S
 	Log      func(string) // the page's errors
+	// Action makes it a page of the window, not an editor: it takes what the
+	// page asks of its plugin's sidecar, answering once that has.
+	Action func(name string, payload json.RawMessage) error
 }
 
 type event struct {
@@ -262,7 +273,7 @@ func (s *Session) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if s.cfg.Text {
 			kind = "text"
 		}
-		info, _ := json.Marshal(map[string]any{"version": version, "readOnly": s.cfg.ReadOnly, "kind": kind, "fileType": s.cfg.FileType, "dark": dark, "seq": seq})
+		info, _ := json.Marshal(map[string]any{"version": version, "readOnly": s.cfg.ReadOnly, "kind": kind, "fileType": s.cfg.FileType, "dark": dark, "seq": seq, "page": s.cfg.Action != nil})
 		h.Set("X-Document", string(info))
 		h.Set("Content-Type", "application/octet-stream")
 		w.Write(doc)
@@ -284,6 +295,8 @@ func (s *Session) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			ch <- err
 		}
+	case "POST action":
+		s.action(w, r)
 	case "POST save":
 		if s.cfg.Save != nil && !s.cfg.ReadOnly {
 			go s.cfg.Save()
@@ -336,6 +349,31 @@ func (s *Session) poll(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		}
+	}
+}
+
+var actionName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+
+func (s *Session) action(w http.ResponseWriter, r *http.Request) {
+	name := r.URL.Query().Get("name")
+	if s.cfg.Action == nil || !actionName.MatchString(name) {
+		http.NotFound(w, r)
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(r.Body, maxAction+1))
+	switch {
+	case err != nil:
+		http.Error(w, "unavailable", http.StatusBadRequest)
+		return
+	case len(data) > maxAction:
+		http.Error(w, "too_large", http.StatusRequestEntityTooLarge)
+		return
+	case !json.Valid(data):
+		http.Error(w, "invalid_json", http.StatusBadRequest)
+		return
+	}
+	if err := s.cfg.Action(name, data); err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
 	}
 }
 

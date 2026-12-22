@@ -270,6 +270,13 @@ func (s *Shell) extensionOptions(c *ui.Context, pal *palette, r host.Installed) 
 				s.applyChoice(r, kind, key, font)
 			}
 		}
+		if r.ShownFor(s.ownerHere()) {
+			for _, p := range x.Pages {
+				if smallButton(c.Key("page#"+p.ID), btnSecondary, fmt.Sprintf(tx("打开 %s"), p.Title)).Clicked() {
+					s.page = webPageID(r.Name, p.ID)
+				}
+			}
+		}
 		for _, p := range x.Panels {
 			if smallButton(c, btnSecondary, fmt.Sprintf(tx("打开 %s"), p.Title)).Clicked() {
 				s.page = panelPage(r.Name, p.ID)

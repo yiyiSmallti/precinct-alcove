@@ -619,14 +619,14 @@ func (s *Shell) sideNarrow(c *ui.Context, v *wsView) bool {
 	return v.desk.layout != nil || !s.sideRoom(c)
 }
 
-// sheetW is the width a page's sheet has: the window less its margins, the
-// rail, and the sidebar unless it is folded away.
+// sheetW is the width a page's sheet has: the window less its margins and
+// the sidebar unless it is folded away.
 func (s *Shell) sheetW(c *ui.Context) float32 {
 	if s.deskWidth > 0 {
 		return s.deskWidth
 	}
 	w, _ := c.Size()
-	w -= 2*gutter + railW + gutter
+	w -= 2 * gutter
 	if s.sidebarShown(c) {
 		w -= s.sidebarWidth() + gutter
 	}
@@ -634,9 +634,9 @@ func (s *Shell) sheetW(c *ui.Context) float32 {
 }
 
 // sidebarShown reports whether the window draws the sidebar's list: folded
-// away by hand, or a window under narrowWin, leaves the rail alone and gives
-// the page the width. A window too narrow to show the list beside the page
-// still shows it when the rail's switch asks for it, which is the way back
+// away by hand, or a window under narrowWin, leaves its head as a row over the page and
+// gives the page the width. A window too narrow to show the list beside the page
+// still shows it when the switch there asks for it, which is the way back
 // once either the person or the width has folded it.
 func (s *Shell) sidebarShown(c *ui.Context) bool {
 	if s.page == PageSettings {

@@ -142,6 +142,7 @@ func ValidPreview(ext string) bool { return previewRe.MatchString(ext) }
 var KnownCapabilities = map[string]bool{
 	"settings_page":       true,
 	"sidebar_item":        true,
+	"web_page":            true,
 	"workspace_hook":      true,
 	"runtime_launch_hook": true,
 	"provider_endpoint":   true,

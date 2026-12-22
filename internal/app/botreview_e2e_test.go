@@ -140,15 +140,12 @@ func TestDispatchReviewIndex(t *testing.T) {
 	a.sessions.mu.Lock()
 	a.sessions.handles = map[runtimeGrant]*alrt.Process{{dailyBrain, brain.ID}: brain}
 	a.sessions.mu.Unlock()
-	if _, err = a.SetBotAssignee("code", "maker", true); err != nil {
-		t.Fatal(err)
-	}
-	parent, err := a.Board.Put(board.Card{ID: "primary", Title: "验证", Assignee: "code", Home: a.Identity.ID, Origin: "index", State: board.Running, WorkspaceID: ws.ID, Depth: 1})
+	parent, err := a.Board.Put(board.Card{ID: "primary", Title: "验证", Assignee: "maker", Home: a.Identity.ID, Origin: "index", State: board.Running, WorkspaceID: ws.ID, Depth: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	child := CardInput{Title: "转派验证", ParentID: parent.ID, Assignee: "maker"}
-	next, err := a.createCard(ctx, child, "bot:code")
+	child := CardInput{Title: "转派验证", ParentID: parent.ID, Assignee: "code"}
+	next, err := a.createCard(ctx, child, "bot:maker")
 	if err != nil || next.State != board.Queued || !strings.Contains(next.Note, "index") {
 		t.Fatal(next, err)
 	}
@@ -157,14 +154,14 @@ func TestDispatchReviewIndex(t *testing.T) {
 	if err = a.SaveSettings(st); err != nil {
 		t.Fatal(err)
 	}
-	if next, err = a.createCard(ctx, child, "bot:code"); err != nil || next.State != board.Proposed {
+	if next, err = a.createCard(ctx, child, "bot:maker"); err != nil || next.State != board.Proposed {
 		t.Fatal(next, err)
 	}
 	st.Bots.ManualReview = false
 	if err = a.SaveSettings(st); err != nil {
 		t.Fatal(err)
 	}
-	req := sidecar.TaskRequest{ID: "dispatch-test", Origin: "daily", Title: "验证", Bot: "code", ReviewCard: parent.ID, Prompt: "子任务验证"}
+	req := sidecar.TaskRequest{ID: "dispatch-test", Origin: "daily", Title: "验证", Bot: "maker", ReviewCard: parent.ID, Prompt: "子任务验证"}
 	sid := TaskSessionID(dailyBrain, req.ID)
 	if _, err = a.startIn(ctx, dailyBrain, req, sid, alrt.KindIndex, permission.AcceptEdits, ws.ID, false); err != nil {
 		t.Fatal(err)
@@ -187,7 +184,7 @@ func TestDispatchReviewIndex(t *testing.T) {
 	// Revocation while the model is thinking invalidates even an allow result.
 	pending := make(chan string, 1)
 	go func() {
-		state, _ := a.reviewProposal(ctx, parent, board.Card{Title: "等待撤回", Home: a.Identity.ID, ParentID: parent.ID, Assignee: "maker", Origin: "bot:code"})
+		state, _ := a.reviewProposal(ctx, parent, board.Card{Title: "等待撤回", Home: a.Identity.ID, ParentID: parent.ID, Assignee: "code", Origin: "bot:maker"})
 		pending <- state
 	}()
 	select {
@@ -195,11 +192,8 @@ func TestDispatchReviewIndex(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("no pending review")
 	}
-	_, err = a.SetBotAssignee("code", "maker", false)
+	grantAssign(t, a, "maker")
 	close(finishReview)
-	if err != nil {
-		t.Fatal(err)
-	}
 	if state := <-pending; state != board.Proposed {
 		t.Fatalf("late approval after revocation: %s", state)
 	}

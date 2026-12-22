@@ -32,7 +32,7 @@ func TestMorePagesOneMarket(t *testing.T) {
 	s, _ := newShell(t)
 	count := func() int {
 		n := 0
-		for _, m := range s.morePages() {
+		for _, m := range append(s.morePages(), s.pluginPages()...) {
 			if strings.HasPrefix(m.title, "插件市场") {
 				n++
 			}

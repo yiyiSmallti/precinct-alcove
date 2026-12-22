@@ -1,6 +1,6 @@
 # 编写 Alcove 原生界面插件
 
-示例 [清单助手](examples/notes-plugin/package.json) 展示了全部 11 类贡献的声明写法，不含边车钩子和网页编辑器。它使用 Alcove 协议 1，界面由 MyGo 渲染。宿主、签名和边车协议见 [SPEC 第 3.2 节](SPEC.md#32-插件包与宿主扩展协议-v1)。Orca 的插件包和 TextMate 文件不能直接加载。
+示例 [清单助手](examples/notes-plugin/package.json) 展示了 11 类贡献的声明写法，不含边车钩子、网页编辑器和插件网页；插件网页见 [网页示例](examples/web-page-plugin/package.json)。它使用 Alcove 协议 1，界面由 MyGo 渲染。宿主、签名和边车协议见 [SPEC 第 3.2 节](SPEC.md#32-插件包与宿主扩展协议-v1)。Orca 的插件包和 TextMate 文件不能直接加载。
 
 ## 先试示例
 
@@ -10,7 +10,7 @@
 4. 返回底部「开发工具」，点「主题 · 松林」试用配色，再点一次恢复。修改清单中面板的说明文字，保存后约一秒自动刷新。修改命令、快捷键、事件、面板 ID、状态项或编辑器的匹配规则会暂停插件，请在开发工具中重新检查并同意。
 5. 点「关闭并卸载开发插件」。源文件保留，临时选择失效。开发模式只在当前窗口生效，重启默认关闭。
 
-开发工具一次跟踪一个本机目录。切换目录会卸载上一个。只读取目录根部的普通文件 `package.json`，上限 1 MiB。无法解析、请求宿主权限或同名冲突时停止加载。未签名插件只能使用内联声明，不能加载字体文件、网页编辑器、边车、MCP 服务、运行时包、技能目录或宿主能力。窗口底部常驻提示，开发日志保存本次会话最近 60 条记录。已安装边车的错误和标准错误输出见插件详情。
+开发工具一次跟踪一个本机目录。切换目录会卸载上一个。只读取目录根部的普通文件 `package.json`，上限 1 MiB。无法解析、请求宿主权限或同名冲突时停止加载。未签名插件只能使用内联声明，不能加载字体文件、网页编辑器、插件网页、边车、MCP 服务、运行时包、技能目录或宿主能力。窗口底部常驻提示，开发日志保存本次会话最近 60 条记录。已安装边车的错误和标准错误输出见插件详情。
 
 ## 创建、检查和打包
 
@@ -35,7 +35,8 @@ go run ./cmd/alcove-plugin validate ./my-notes.tgz
 | --- | --- |
 | `commands` | 命令面板显示 `id`、`title` 对应的命令。指定 `action`，`when` 为 `global` 或 `workspace`，默认全局。 |
 | `keybindings` | `command` 引用命令，`when` 与命令一致。用 `key` 指定 `Mod+Shift+L`、`Mod+Alt+L` 或 `Mod+Alt+Shift+L` 形式的大写字母组合。Mod 在 macOS 是 Command，在 Windows 是 Ctrl。宿主快捷键优先，同一插件内不可重绑。 |
-| `panels` | `id`、`title` 和 1 至 64 项 `items`。每项的 `text` 是可选中文本，带 `command` 时显示按钮。侧栏最多显示四个插件面板，其余可从命令面板或详情打开。 |
+| `panels` | `id`、`title` 和 1 至 64 项 `items`。每项的 `text` 是可选中文本，带 `command` 时显示按钮。「更多页面」菜单最多列出四个插件面板，其余可从命令面板或详情打开。 |
+| `pages` | 插件自己的网页，最多 8 个。填 `id`、`title` 和包内 `.html` 的路径 `entry`，可加 `icon`（`puzzle`、`chat`、`inbox`、`cloud`、`folder`、`file`、`terminal`、`gear`，用在命令面板里）。见「插件网页」。 |
 | `statusBarItems` | 最多八个。填 `id`、`text`，可加 `tooltip` 与点击时运行的 `command`。 |
 | `hooks` | 两种写法，同一事件每插件限一个。带 `command` 的只在事后运行一条全局消息、状态更新或边车动作，`event` 可选 `workspace.changed`（切换工作区）、`workspace.created`、`workspace.create.after`、`workspace.removed`、`agent.status.changed`、`editor.typography.changed`（代码字体）、`editor.open` 和 `editor.save.after`（成功写盘）。打开窗口、安装插件、打开已有任务和切换设备时已有的状态不算变化。移除工作区在撤销时限过后才通知。同一次界面刷新里的变化合并成一次。不带 `command` 的交给边车处理，可以改写或拒绝，见「边车钩子」。 |
 | `themes` | `id`、`title`、`accent`（六位十六进制色值，带 #），`mode` 可选 `dark`、`light`，省略跟随系统。 |
@@ -54,6 +55,7 @@ go run ./cmd/alcove-plugin validate ./my-notes.tgz
 ### 命令动作
 
 - `panel.open` 的 `target` 是面板 ID。`status.update` 的 `target` 是状态项 ID，`text` 是新文案。
+- `page.open` 的 `target` 是 `pages` 里的网页 ID。
 - `message` 显示带插件名的 `text`。`settings.open`、`plugins.open`、`tasks.open` 和 `task.new` 分别进入设置、插件、任务看板和新任务页。
 - `ui.action` 仅供已签名的边车插件使用。`target` 必须是该边车通过 `ui.register` 注册的贡献 ID。宿主调用 `onUiAction`，其中 `action` 是命令 ID，`payload.event` 是事件名，手动调用时为空。不会解释成终端命令。
 
@@ -97,6 +99,18 @@ go run ./cmd/alcove-plugin validate ./my-notes.tgz
 - `alcove.on("editor.flush", fn)` 在保存前触发，用来交出还没发送的修改。`alcove.on("theme", fn)` 收到 `{ dark }`。
 
 交出修改不会写盘。未保存标记、保存（⌘S 或 Ctrl+S）、关闭时的询问和磁盘冲突都由宿主处理。保存文本时同样经过 `editor.save.before`，内容被改写后页面会收到新文档。内置编辑器若开了保存时格式化，钩子收到的是格式化之后的文本；自动保存也经过钩子。
+
+## 插件网页
+
+`pages` 的每一项是窗口里的一整页，内容是包内的 HTML。入口在侧栏顶上的「更多页面」菜单、命令面板和插件详情里，也可以用 `page.open` 命令配快捷键。可以照着 [网页示例](examples/web-page-plugin/package.json)（一个番茄钟）改。
+
+隔离方式和网页编辑器相同：页面只能加载本包的文件，不能联网、嵌入其他页面、弹窗或跳转到别处，拿不到摄像头等权限。需要联网或读写数据时交给边车。开发目录不能加载，需要打包签名后安装。打开过的网页切走后继续运行，回来时保持原样，停用、卸载或更新插件时关闭。宿主同样维护 `<html>` 上的 `dark` 或 `light` 类名。
+
+有边车的插件声明能力 `web_page`，再用 `ui.register({ id, type: "web_page", data })` 给同名 `id` 的网页提供数据，用 `ui.update` 更新。页面里：
+
+- `alcove.page.data()` 返回边车给的 `data`，没有时为 `null`。
+- `alcove.page.onDidChange(fn)` 在打开时和数据变化后调用，返回取消函数。
+- `alcove.page.action(name, payload)` 把操作交给边车的 `onUiAction`，其中 `contributionId` 是网页 ID。边车返回错误时抛出，`message` 是错误内容。`name` 只能用字母、数字、点、下划线和短横线，`payload` 是不超过 1 MiB 的 JSON。
 
 ## 正式安装与来源核对
 

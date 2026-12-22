@@ -2,6 +2,8 @@ package editorhost
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -189,4 +191,35 @@ func TestBridgeSession(t *testing.T) {
 	}
 	s.Replace([]byte("ABC"))
 	next("merged ABC")
+}
+
+func TestActions(t *testing.T) {
+	var got []string
+	s := start(t, Config{Text: true, ReadOnly: true, Action: func(name string, payload json.RawMessage) error {
+		if name == "fail" {
+			return errors.New("没有保存")
+		}
+		got = append(got, name+string(payload))
+		return nil
+	}})
+	for _, c := range []struct {
+		name, body string
+		code       int
+	}{
+		{"save", `{"a":1}`, 200}, {"fail", `{}`, 502}, {"save", `{`, 400}, {"", `{}`, 404}, {"a%20b", `{}`, 404},
+		{"save", `"` + strings.Repeat("x", maxAction) + `"`, 413},
+	} {
+		if code, body, _ := do(t, "POST", s.Base()+"action?name="+c.name, c.body); code != c.code || c.code == 502 && !strings.Contains(body, "没有保存") {
+			t.Errorf("%q: %d %q, want %d", c.name, code, body, c.code)
+		}
+	}
+	if len(got) != 1 || got[0] != `save{"a":1}` {
+		t.Errorf("the sidecar got %q", got)
+	}
+	if code, _, _ := do(t, "POST", s.Base()+"action?name=save", `{}`, "Origin", "http://evil.example"); code < 400 {
+		t.Error("another site's page reached the sidecar")
+	}
+	if code, _, _ := do(t, "POST", start(t, Config{Text: true}).Base()+"action?name=save", `{}`); code != 404 {
+		t.Error("an editor's page has actions")
+	}
 }

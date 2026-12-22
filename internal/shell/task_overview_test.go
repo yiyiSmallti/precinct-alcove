@@ -216,7 +216,7 @@ func TestOverviewSharesTheChangesPanelAndBackground(t *testing.T) {
 		t.Fatalf("last tab was not restored: %v", tt.Texts())
 	}
 	click("收起右栏")
-	for _, w := range []int{1914, 1560, 1440, 1280, 1168} {
+	for _, w := range []int{1914, 1560, 1360, 1200, 1120} {
 		tt.SetSize(w, 860)
 		tt.Frame()
 		if tt.HasText("收起任务概览") {
@@ -239,7 +239,7 @@ func TestOverviewSharesTheChangesPanelAndBackground(t *testing.T) {
 				t.Fatalf("width %d changed composer width: %v -> %v", w, before, after)
 			}
 			if w == 1914 {
-				sheetLeft := float32(gutter + railW + gutter + sideW + gutter)
+				sheetLeft := float32(gutter + sideW + gutter)
 				bodyRight := float32(w-gutter) - sidePanelW - sideEdgeW
 				leftGap := after.X - sheetLeft
 				rightGap := bodyRight - (after.X + after.W)
@@ -247,7 +247,7 @@ func TestOverviewSharesTheChangesPanelAndBackground(t *testing.T) {
 					t.Fatalf("width %d composer not centered beside overview: leftGap=%.1f rightGap=%.1f (after=%v)", w, leftGap, rightGap, after)
 				}
 			}
-		case w >= 1280:
+		case w >= 1200:
 			// Docked beside a conversation that gives way, never below the
 			// room the pane leaves it; the sidebar stays.
 			if after.W >= before.W || after.W < sideConv-2*cardGutter || !tt.HasText("侧栏新任务") {

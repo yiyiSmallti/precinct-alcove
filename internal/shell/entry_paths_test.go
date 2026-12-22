@@ -1,16 +1,15 @@
 package shell
 
 // The ways into a task: Index at the head of the sidebar, a project's ＋
-// that opens its new-task page, and on that page 交给 — Index, or a bot
-// whose card is bound to the project.
+// that opens its new-task page, and on that page 交给, the runtime
+// that drives the task.
 // Failure modes, written before the code:
 //   - Index sits among the bots below the projects, so telling her what to
 //     do takes scrolling past every task;
 //   - a project's ＋ shows on hover alone, so the way to start a task in it
 //     is hidden;
-//   - picking a bot on the new-task page still sends the words to Index's
-//     runtime, or makes a card bound to no project (Mason refuses those);
-//   - the card is made but the window stays on an empty new-task page.
+//   - 交给 still lists bots among the runtimes;
+//   - the words make a card for a bot instead of a task in the project.
 
 import (
 	"image/png"
@@ -21,12 +20,13 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
-// TestNewTaskHandedToABot: the sidebar starts with Index; a project's ＋
-// opens its new-task page; 交给「Mason」 and a sentence make Mason's card in
-// that project and open Mason's page, which lists it in hand.
-func TestNewTaskHandedToABot(t *testing.T) {
+// TestNewTaskPicksARuntime: the sidebar starts with Index; a project's ＋
+// opens its new-task page; 交给 there lists the runtimes and no bot, and a
+// sentence starts a task in that project, not a card.
+func TestNewTaskPicksARuntime(t *testing.T) {
 	s, tt := newShell(t)
 	tt.SetSize(1280, 900)
 	dir := t.TempDir()
@@ -71,64 +71,32 @@ func TestNewTaskHandedToABot(t *testing.T) {
 	if !tt.HasText("交给") {
 		t.Fatalf("the new-task page has no 交给; texts: %v", tt.Texts())
 	}
-	// 交给 holds every way the task goes: a bot among them, in the one
-	// menu the foot has, not a second row of chips under the box.
 	if err := tt.Click("运行时"); err != nil {
 		t.Fatalf("the foot has no 交给 chip: %v; texts: %v", err, tt.Texts())
 	}
 	tt.Frame()
-	if err := tt.Click("交给「Mason」"); err != nil {
-		t.Fatalf("no Mason to hand to: %v; texts: %v", err, tt.Texts())
+	shot("entry-new-task-runtimes")
+	if tt.HasText("交给「") {
+		t.Fatalf("a bot is among the runtimes; texts: %v", tt.Texts())
 	}
+	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if !tt.HasText("描述一个任务，「Mason」会在「季度报告」里完成；要动文件夹外的东西会先问你。") {
-		t.Fatalf("the page does not say Mason takes it; texts: %v", tt.Texts())
-	}
-	// The runtime and permission chips are Index's; a bot's task runs as
-	// the bot sets it.
-	if tt.HasText("工作区内放行") || tt.HasText("独立副本") {
-		t.Fatalf("the runtime chips still show for Mason's task; texts: %v", tt.Texts())
-	}
-	shot("entry-new-task-mason")
-
 	if err := tt.Click("消息"); err != nil {
 		t.Fatalf("no composer: %v", err)
 	}
 	tt.Type("把 data/ 下的报表汇总成季度报告")
 	tt.Key(0, ui.KeyEnter)
-	until(t, tt, s, func() bool {
-		ct, ok := s.contact(s.page)
-		return ok && ct.ID == "code"
-	})
-
-	// The card is Mason's, bound to the project, from the owner.
-	var found bool
-	cards, err := s.App.Board.List()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range cards {
-		if c.Title == "把 data/ 下的报表汇总成季度报告" {
-			found = true
-			if c.Assignee != "code" || c.WorkspaceID != "w1" || c.Origin != "me" {
-				t.Fatalf("card %+v: want Mason's, in w1, from me", c)
-			}
-		}
-	}
-	if !found {
-		t.Fatalf("no card was made; board: %+v", cards)
-	}
+	until(t, tt, s, func() bool { return len(s.view("w1").tasks) == 1 })
 	s.mu.Lock()
-	v := s.view("w1")
-	n := len(v.tasks)
+	var kind string
+	for _, tk := range s.view("w1").tasks {
+		kind = tk.meta.RuntimeKind()
+	}
 	s.mu.Unlock()
-	if n != 0 {
-		t.Fatalf("the words went to a runtime task too (%d tasks in w1)", n)
+	if kind != alrt.KindIndex {
+		t.Fatalf("the new task runs on %q, not the default", kind)
 	}
-	until(t, tt, s, func() bool { return len(s.bots.board) >= 1 && !s.bots.loading })
-	tt.Frame()
-	if !tt.HasText("把 data/ 下的报表汇总成季度报告") {
-		t.Fatalf("Mason's page does not list the card; texts: %v", tt.Texts())
+	if cards, err := s.App.Board.List(); err != nil || len(cards) != 0 {
+		t.Fatalf("a card went out: %+v, %v", cards, err)
 	}
-	shot("entry-mason-page")
 }

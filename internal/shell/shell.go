@@ -213,9 +213,6 @@ type wsView struct {
 	pendingCurrent string
 	draft          string // what is typed for a new task
 	draftRuntime   string // runtime chosen for a new task; "" uses default
-	// draftBot is the bot a new task goes to ("home/id"); "" is Index,
-	// who runs it here on draftRuntime.
-	draftBot string
 	// pendingDraft goes in the composer of pendingCurrent: a message the
 	// device took back when it rewound the task (chat_remote.go).
 	pendingDraft string
@@ -223,7 +220,6 @@ type wsView struct {
 	overview bool
 	// overviewFilter is the day or state the overview narrows its list to.
 	overviewFilter string
-	handing        bool // a card for draftBot is being made
 	// draftPermission is the tier chosen for a new task (ADR 0018); ""
 	// is the default.
 	draftPermission string
@@ -551,10 +547,28 @@ func (s *Shell) Load() {
 	})
 }
 
-// openFirst shows 默认文件夹 (else the first workspace), or the model
+// openFirst shows Index's conversation when she is here and a model is set
+// up for her, else 默认文件夹 (else the first workspace), or the model
 // settings when there is none and none is being prepared. It keeps a page
 // the user has gone to.
 func (s *Shell) openFirst() {
+	index := s.indexPage()
+	if s.page != "" && s.page != pageWS && s.page != index {
+		return
+	}
+	if index != "" && len(s.creds) > 0 && !s.isRemote() {
+		// The workspace a new task goes to is known all the same, as soon as
+		// there is one.
+		if s.page = index; s.curWS == "" {
+			switch {
+			case s.scratchID != "":
+				s.curWS = s.scratchID
+			case len(s.workspaces) > 0:
+				s.curWS = s.workspaces[0].ID
+			}
+		}
+		return
+	}
 	if s.page != "" && s.page != pageWS {
 		return
 	}

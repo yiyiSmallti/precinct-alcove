@@ -51,6 +51,10 @@ type Tool struct {
 	What string `json:"what"`
 }
 
+// CardTool gives another bot a card. Only Loom may (Bot.CanAssign), so no
+// bot is offered it.
+const CardTool = "card_create"
+
 // BuiltinTools are the tools every bot's brain has (the engine's and the
 // Index runtime's); tools entries outside them must name a plugin from
 // requires.plugins.
@@ -68,7 +72,7 @@ var BuiltinTools = []Tool{
 	{"schedule_create", "定一个提醒或定时"},
 	{"schedule_list", "列定时"},
 	{"schedule_cancel", "取消定时"},
-	{"card_create", "在看板上给别的 bot 建卡"},
+	{CardTool, "在看板上给别的 bot 建卡（bot 之间不互相派卡，只有 Loom 能给 Mason 建）"},
 	{"devices_candidates", "列出这张卡能去的设备（开沙盒前选设备）"},
 	{"sandbox_open", "为这张卡开沙盒（先于 sandbox_exec 等）"},
 	{"sandbox_close", "关掉这张卡的沙盒"},
@@ -1244,7 +1248,6 @@ func items(d Def) []PermItem {
 		{Key: "network", Label: "网络", Value: joinOr(network, "不联网")},
 		{Key: "secrets", Label: "密钥", Value: joinOr(d.Permissions.Secrets, "无")},
 		{Key: "send", Label: "外发目标", Value: sendText(d.Permissions.Send)},
-		{Key: "assign", Label: "能给谁派卡", Value: joinOr(d.Permissions.Assign, "不派")},
 		{Key: "budget", Label: "预算", Value: budgetText(d.Permissions.Budget)},
 	}
 	if d.OrgIssues != nil {
@@ -1287,8 +1290,6 @@ func grew(key string, old, cur Def) bool {
 		return sub(cur.Permissions.Network, old.Permissions.Network)
 	case "secrets":
 		return sub(cur.Permissions.Secrets, old.Permissions.Secrets)
-	case "assign":
-		return sub(cur.Permissions.Assign, old.Permissions.Assign)
 	case orgIssuesKey:
 		var was []string
 		if old.OrgIssues != nil {

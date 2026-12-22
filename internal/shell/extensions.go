@@ -33,10 +33,11 @@ type extensionState struct {
 	choices   map[string]string
 	temporary map[string]string
 	fonts     map[string]*extensionFontState
-	applying  bool            // an appearance choice is being saved
-	listed    bool            // this device's workspaces have been read
-	removing  map[string]bool // workspaces whose removal is under way
-	webBases  sync.Map        // addresses of plugins' editor pages (string → true)
+	applying  bool                // an appearance choice is being saved
+	listed    bool                // this device's workspaces have been read
+	removing  map[string]bool     // workspaces whose removal is under way
+	webBases  sync.Map            // addresses of plugins' editor pages (string → true)
+	pages     map[string]*webPage // plugins' own pages that were opened, by page id
 
 	// saveHookCall stands in for the hosts' save hook in tests.
 	saveHookCall func(context.Context, mesh.PluginSaveHookRequest) (mesh.PluginSaveHookResponse, error)
@@ -80,10 +81,15 @@ func (s *Shell) extensionsFor(owner string) []host.Installed {
 // personal ones. What a user chose to look like (themes, fonts, language)
 // is the window's and asks extensions instead.
 func (s *Shell) extensionsHere() []host.Installed {
+	return s.extensionsFor(s.ownerHere())
+}
+
+// ownerHere is the owner of the workspace in front, the user before one is.
+func (s *Shell) ownerHere() string {
 	if w := s.find(s.curWS); w != nil {
-		return s.extensionsFor(w.OwnerName())
+		return w.OwnerName()
 	}
-	return s.extensionsFor(workspace.Personal)
+	return workspace.Personal
 }
 
 func (s *Shell) unsignedBuild() bool {
@@ -101,9 +107,16 @@ func panelPage(name, id string) string { return extensionPage + name + "#" + id 
 
 func (s *Shell) extensionNav() []navItem {
 	var out []navItem
-	for _, r := range s.extensionsHere() {
+	here := s.extensionsHere()
+	for _, r := range here {
+		for _, p := range r.Contributes.Pages {
+			out = append(out, navItem{page: webPageID(r.Name, p.ID), title: p.Title, icon: pageIcon(p)})
+		}
+	}
+	pages := len(out)
+	for _, r := range here {
 		for _, p := range r.Contributes.Panels {
-			if len(out) >= 4 {
+			if len(out)-pages >= 4 {
 				return out
 			}
 			out = append(out, navItem{page: panelPage(r.Name, p.ID), title: p.Title + " · " + r.Name, icon: icPanel})
@@ -138,6 +151,10 @@ func (s *Shell) addExtensionCommands(out []command) []command {
 				}
 			}
 			out = append(out, command{key: "ext:" + r.Name + "#" + cmd.ID, title: cmd.Title, icon: icPuzzle, sub: r.Name, hint: hint, run: func() { s.runExtension(r, cmd.ID, "") }})
+		}
+		for _, p := range r.Contributes.Pages {
+			page := webPageID(r.Name, p.ID)
+			out = append(out, command{key: page, title: p.Title, icon: pageIcon(p), sub: fmt.Sprintf(tx("插件网页 · %s"), s.packageTitle(r.Name)), run: func() { s.page = page }})
 		}
 		for _, p := range r.Contributes.Panels {
 			page := panelPage(r.Name, p.ID)
@@ -188,6 +205,8 @@ func (s *Shell) runExtension(r host.Installed, id, event string) {
 		switch cmd.Action {
 		case "panel.open":
 			s.page = panelPage(r.Name, cmd.Target)
+		case "page.open":
+			s.page = webPageID(r.Name, cmd.Target)
 		case "tasks.open":
 			s.page = PageTasks
 		case "plugins.open":

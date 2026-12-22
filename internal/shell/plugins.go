@@ -627,6 +627,7 @@ func (s *Shell) reloadPlugins() {
 			return
 		}
 		s.plugins, s.avatars = recs, avatars
+		s.retireWebPages()
 		for k, v := range st {
 			s.sidecars[k] = v
 		}
@@ -1030,7 +1031,8 @@ func displayName(pkg string) string {
 // capNames says in words what each capability lets a plugin do.
 var capNames = map[string]string{
 	"settings_page":       "在设置里加自己的页面",
-	"sidebar_item":        "在左边栏加一个入口",
+	"sidebar_item":        "在「更多页面」里加一个入口",
+	"web_page":            "给自己的网页提供数据，处理你在网页里的操作",
 	"inbox":               "在对话里给你发消息",
 	"background":          "在你不用它的时候也在后台跑",
 	"runtime_launch_hook": "在执行者启动前准备好环境变量",

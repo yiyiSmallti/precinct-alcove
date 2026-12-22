@@ -70,8 +70,8 @@ func TestSidebarListsTasks(t *testing.T) {
 	}
 }
 
-// TestRailMorePagesHavePage: every entry in morePages (技能, MCP, and plugin
-// pages) carries its target page so the rail button highlights when active.
+// TestRailMorePagesHavePage: every entry in morePages (插件, 技能, MCP)
+// carries its target page so that 更多页面 is lit while it is in front.
 func TestRailMorePagesHavePage(t *testing.T) {
 	s, tt := newShell(t)
 	s.mu.Lock()
@@ -98,12 +98,8 @@ func TestRailMorePagesHavePage(t *testing.T) {
 	}
 
 	tt.Frame()
-	if err := tt.Click("技能"); err != nil {
-		t.Fatalf("click 技能: %v", err)
-	}
+	openMore(t, tt, "技能")
 	until(t, tt, s, func() bool { return s.page == pageSkills })
-	if err := tt.Click("MCP"); err != nil {
-		t.Fatalf("click MCP: %v", err)
-	}
+	openMore(t, tt, "MCP")
 	until(t, tt, s, func() bool { return s.page == pageMCP })
 }

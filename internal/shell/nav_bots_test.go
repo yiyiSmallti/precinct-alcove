@@ -238,11 +238,14 @@ func TestInboxAnswersInPlace(t *testing.T) {
 	}
 }
 
-func TestBotStripWheel(t *testing.T) {
+// TestBotRosterScrolls: more bots than fit are scrolled to, and the tasks'
+// line stays in reach under them.
+func TestBotRosterScrolls(t *testing.T) {
 	s, tt := newShell(t)
 	offSettings(s)
-	tt.SetSize(1280, 900)
+	tt.SetSize(1280, 700)
 	s.mu.Lock()
+	s.settings.Interface.TasksOpen = false
 	s.loadContacts()
 	s.mu.Unlock()
 	until(t, tt, s, func() bool { return len(s.bots.contacts) > 1 && !s.bots.loading })
@@ -254,24 +257,17 @@ func TestBotStripWheel(t *testing.T) {
 	}
 	s.mu.Unlock()
 	tt.Frame()
-	r, ok := tt.Find("AAAB")
-	if !ok {
-		t.Fatal("missing second bot")
+	index, second := deskRect(t, tt, s.agentName()), deskRect(t, tt, "AAAB")
+	if index.Y >= second.Y || index.H != rosterRowH || index.W != second.W {
+		t.Fatalf("Index %v is not a row like the others, first of them (%v)", index, second)
 	}
-	x, y := r.X+15, r.Y+15
-	tt.Move(x, y)
+	line := deskRect(t, tt, "展开任务列表")
+	tt.Scroll(second.X+15, second.Y+15, 0, 100)
 	tt.Frame()
-	if got, _ := tt.Find("AAAB"); got != r {
-		t.Fatalf("hover changed bounds %v -> %v", r, got)
+	if got := deskRect(t, tt, "AAAB"); got.Y >= second.Y {
+		t.Fatalf("the bots do not scroll: %v -> %v", second, got)
 	}
-	tt.Wheel(x, y, 0, 20)
-	tt.Frame()
-	if got, _ := tt.Find("AAAB"); got.X != r.X-20 {
-		t.Fatalf("wheel %v -> %v, scroll %+v", r, got, s.bots.strip)
-	}
-	tt.Scroll(x, y, -20, 0)
-	tt.Frame()
-	if got, _ := tt.Find("AAAB"); got.X != r.X {
-		t.Fatalf("horizontal scroll %v -> %v", r, got)
+	if got := deskRect(t, tt, "展开任务列表"); got != line || got.Y+got.H > 700 {
+		t.Fatalf("the tasks' line moved with them: %v -> %v", line, got)
 	}
 }

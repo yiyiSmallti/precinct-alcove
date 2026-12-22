@@ -187,9 +187,18 @@ func Persona(soul string) string {
 	return soul + "\n\n" + personal.Baseline(false)
 }
 
-// CanAssign reports whether the bot may propose cards for to.
-func (b Bot) CanAssign(to string) bool {
-	return slices.Contains(b.Permissions.Assign, to) || slices.Contains(b.Permissions.Assign, "*")
+// CanAssign reports whether the bot may propose cards for to. Bots do not
+// hand work to each other: a grant kept from before counts for nothing. The
+// one left is Loom's, whose scripts past its own limit Mason writes, each
+// card waiting on the owner.
+func (b Bot) CanAssign(to string) bool { return slices.Contains(b.Assignees(), to) }
+
+// Assignees are the bots b may give cards to, see CanAssign.
+func (b Bot) Assignees() []string {
+	if b.ID == "maker" && b.Source == SourceFirstParty && slices.Contains(b.Permissions.Assign, "code") {
+		return []string{"code"}
+	}
+	return nil
 }
 
 var (

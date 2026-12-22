@@ -83,98 +83,96 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 		s.project.leave()
 	}
 	row.Padding(gutter).Gap(gutter).AlignItems(ui.Stretch).Children(func() {
-		rail := ui.Column(c).Width(railW).Shrink(0).Background(pal.sidebar)
-		rail.Children(func() { s.rail(c, pal, rail.LayoutBounds().H) })
-		if s.sidebarShown(c) {
-			ui.Column(c).Width(s.sidebarWidth()).Shrink(0).Background(pal.sidebar).Children(func() { s.sidebar(c, pal) })
+		sum := s.waitingSummary("")
+		s.setDockBadge(sum.n, false)
+		shown := s.sidebarShown(c)
+		if shown {
+			ui.Column(c).Key("sidebar").Width(s.sidebarWidth()).Shrink(0).Background(pal.sidebar).Children(func() { s.sidebar(c, pal, sum) })
 		}
-		if g := s.gitReview; g != nil && !s.isRemote() {
-			s.onSheet(c, pal, func() { s.gitOverlay(c, pal, g) })
-			return
-		}
-		if d := s.diff; d != nil {
-			s.onSheet(c, pal, func() { s.diffOverlay(c, pal, d) })
-			return
-		}
-		if s.gitHistoryCurrent() {
-			s.onSheet(c, pal, func() { s.gitHistoryOverlay(c, pal) })
-			return
-		}
-		switch {
-		case strings.HasPrefix(s.page, pageWS):
-			if v := s.view(strings.TrimPrefix(s.page, pageWS)); v != nil {
-				s.workspaceView(c, pal, v)
-				return
+		// The page keeps its place in the tree, and with it its scrolling and
+		// the caret, as the sidebar comes and goes.
+		ui.Column(c).Key("page").Grow(1).Basis(0).MinWidth(0).Children(func() {
+			if !shown {
+				s.foldedHead(c, pal, sum)
 			}
-			s.onSheet(c, pal, func() { s.welcomeView(c) })
-		case s.page == PageWaiting:
-			s.onSheet(c, pal, func() { s.waitingView(c, pal) })
-		case s.page == PageActivity:
-			s.onSheet(c, pal, func() { s.activityView(c, pal) })
-		case s.page == PageTasks:
-			s.onSheet(c, pal, func() { s.tasksView(c, pal) })
-		case s.page == pageSkills:
-			s.onSheet(c, pal, func() { s.skillsView(c, pal) })
-		case s.page == pageMCP:
-			s.onSheet(c, pal, func() { s.mcpView(c, pal) })
-		case s.page == PageAutomations:
-			s.onSheet(c, pal, func() { s.automationsView(c, pal) })
-		case s.page == PageIssues:
-			s.onSheet(c, pal, func() { s.issuesView(c, pal) })
-		case s.page == PageCloister:
-			s.onSheet(c, pal, func() { s.cloisterView(c, pal) })
-		case s.page == PageArtifacts:
-			s.onSheet(c, pal, func() { s.artifactsView(c, pal) })
-		case s.page == extensionTools:
-			s.onSheet(c, pal, func() { s.extensionToolsView(c, pal) })
-		case strings.HasPrefix(s.page, extensionPage):
-			s.onSheet(c, pal, func() { s.extensionPanel(c, pal) })
-		case s.page == PagePlugins:
-			s.onSheet(c, pal, func() { s.pluginsPageView(c, pal) })
-		case strings.HasPrefix(s.page, pagePlugin):
-			s.onSheet(c, pal, func() { s.pluginView(c, pal, strings.TrimPrefix(s.page, pagePlugin)) })
-		case strings.HasPrefix(s.page, pageView):
-			plugin, id, _ := strings.Cut(strings.TrimPrefix(s.page, pageView), "#")
-			s.onSheet(c, pal, func() { s.pluginPageView(c, pal, plugin, id) })
-		case s.page == pageBotImport:
-			s.onSheet(c, pal, func() { s.botImportView(c, pal) })
-		case strings.HasPrefix(s.page, pageBot):
-			s.onSheet(c, pal, func() { s.botView(c, pal) })
-		case strings.HasPrefix(s.page, pageInbox):
-			name := strings.TrimPrefix(s.page, pageInbox)
-			s.onSheet(c, pal, func() { s.inboxView(c, pal, name) })
-		case s.page == "":
-			// Alcove is starting: what opens first is not known yet (openFirst).
-			s.onSheet(c, pal, func() {
-				ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() { ui.Spinner(c) })
-			})
-		default:
-			s.onSheet(c, pal, func() { s.settingsView(c, pal) })
-		}
+			ui.Row(c).Key("sheets").Grow(1).Basis(0).MinHeight(0).Gap(gutter).AlignItems(ui.Stretch).Children(func() { s.pageInFront(c, pal) })
+		})
 	})
+}
+
+// pageInFront is the page chosen, on its sheet.
+func (s *Shell) pageInFront(c *ui.Context, pal *palette) {
+	if g := s.gitReview; g != nil && !s.isRemote() {
+		s.onSheet(c, pal, func() { s.gitOverlay(c, pal, g) })
+		return
+	}
+	if d := s.diff; d != nil {
+		s.onSheet(c, pal, func() { s.diffOverlay(c, pal, d) })
+		return
+	}
+	if s.gitHistoryCurrent() {
+		s.onSheet(c, pal, func() { s.gitHistoryOverlay(c, pal) })
+		return
+	}
+	switch {
+	case strings.HasPrefix(s.page, pageWS):
+		if v := s.view(strings.TrimPrefix(s.page, pageWS)); v != nil {
+			s.workspaceView(c, pal, v)
+			return
+		}
+		s.onSheet(c, pal, func() { s.welcomeView(c) })
+	case s.page == PageWaiting:
+		s.onSheet(c, pal, func() { s.waitingView(c, pal) })
+	case s.page == PageActivity:
+		s.onSheet(c, pal, func() { s.activityView(c, pal) })
+	case s.page == PageTasks:
+		s.onSheet(c, pal, func() { s.tasksView(c, pal) })
+	case s.page == pageSkills:
+		s.onSheet(c, pal, func() { s.skillsView(c, pal) })
+	case s.page == pageMCP:
+		s.onSheet(c, pal, func() { s.mcpView(c, pal) })
+	case s.page == PageAutomations:
+		s.onSheet(c, pal, func() { s.automationsView(c, pal) })
+	case s.page == PageIssues:
+		s.onSheet(c, pal, func() { s.issuesView(c, pal) })
+	case s.page == PageCloister:
+		s.onSheet(c, pal, func() { s.cloisterView(c, pal) })
+	case s.page == PageArtifacts:
+		s.onSheet(c, pal, func() { s.artifactsView(c, pal) })
+	case s.page == extensionTools:
+		s.onSheet(c, pal, func() { s.extensionToolsView(c, pal) })
+	case strings.HasPrefix(s.page, extensionPage):
+		s.onSheet(c, pal, func() { s.extensionPanel(c, pal) })
+	case strings.HasPrefix(s.page, extensionWeb):
+		s.onSheet(c, pal, func() { s.webPageView(c, pal) })
+	case s.page == PagePlugins:
+		s.onSheet(c, pal, func() { s.pluginsPageView(c, pal) })
+	case strings.HasPrefix(s.page, pagePlugin):
+		s.onSheet(c, pal, func() { s.pluginView(c, pal, strings.TrimPrefix(s.page, pagePlugin)) })
+	case strings.HasPrefix(s.page, pageView):
+		plugin, id, _ := strings.Cut(strings.TrimPrefix(s.page, pageView), "#")
+		s.onSheet(c, pal, func() { s.pluginPageView(c, pal, plugin, id) })
+	case s.page == pageBotImport:
+		s.onSheet(c, pal, func() { s.botImportView(c, pal) })
+	case strings.HasPrefix(s.page, pageBot):
+		s.onSheet(c, pal, func() { s.botView(c, pal) })
+	case strings.HasPrefix(s.page, pageInbox):
+		name := strings.TrimPrefix(s.page, pageInbox)
+		s.onSheet(c, pal, func() { s.inboxView(c, pal, name) })
+	case s.page == "":
+		// Alcove is starting: what opens first is not known yet (openFirst).
+		s.onSheet(c, pal, func() {
+			ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() { ui.Spinner(c) })
+		})
+	default:
+		s.onSheet(c, pal, func() { s.settingsView(c, pal) })
+	}
 }
 
 // onSheet lays a page on the sheet, under the window's notice when there is
 // one.
 func (s *Shell) onSheet(c *ui.Context, pal *palette, page func()) {
-	col := ui.Column(c).Grow(1).Basis(0).MinWidth(0)
-	// With the sidebar put away (by hand, by width, or on settings) the sheet
-	// stands right after the rail. Where the window's buttons reach past the
-	// rail it starts below them, as the rail and the sidebar do, and the
-	// strip above it moves the window.
-	if bar := c.TitleBar(); bar.Height > gutter && bar.Left > railW+2*gutter && !s.sidebarShown(c) {
-		col.Children(func() {
-			ui.Row(c).Height(bar.Height - gutter).Shrink(0).DragWindow()
-			s.sheetBody(c, pal, ui.Column(c).Grow(1).MinHeight(0), page)
-		})
-		return
-	}
-	s.sheetBody(c, pal, col, page)
-}
-
-// sheetBody is the page on the sheet itself.
-func (s *Shell) sheetBody(c *ui.Context, pal *palette, col ui.Element, page func()) {
-	sheet(pal, col).Children(func() {
+	sheet(pal, ui.Column(c).Grow(1).Basis(0).MinWidth(0)).Children(func() {
 		s.remoteBanner(c, pal)
 		s.noticeBar(c, pal)
 		s.statusHookBanner(c, pal)

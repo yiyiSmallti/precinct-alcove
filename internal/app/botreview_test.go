@@ -85,9 +85,6 @@ func TestReviewParentsAreRuntimeScoped(t *testing.T) {
 
 func TestReviewDispatchWorkspace(t *testing.T) {
 	a := invApp(t)
-	if _, err := a.SetBotAssignee("code", "maker", true); err != nil {
-		t.Fatal(err)
-	}
 	w, err := a.Workspaces.Create("demo", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -98,12 +95,12 @@ func TestReviewDispatchWorkspace(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	parent := board.Card{ID: "parent", Title: "测试", Home: a.Identity.ID, WorkspaceID: w.ID, Assignee: "code", State: board.Running, Origin: "index"}
-	child := board.Card{ID: "child", ParentID: parent.ID, Home: a.Identity.ID, WorkspaceID: w.ID, Assignee: "maker", State: board.Queued, Delivered: true, Origin: "bot:code", ReviewedChild: true}
+	parent := board.Card{ID: "parent", Title: "测试", Home: a.Identity.ID, WorkspaceID: w.ID, Assignee: "maker", State: board.Running, Origin: "index"}
+	child := board.Card{ID: "child", ParentID: parent.ID, Home: a.Identity.ID, WorkspaceID: w.ID, Assignee: "code", State: board.Queued, Delivered: true, Origin: "bot:maker", ReviewedChild: true}
 	put(parent)
 	put(child)
-	root := sidecar.TaskRequest{Bot: "code", Origin: "daily", ReviewCard: parent.ID}
-	sub := sidecar.TaskRequest{Bot: "maker", Origin: "daily", ReviewCard: child.ID}
+	root := sidecar.TaskRequest{Bot: "maker", Origin: "daily", ReviewCard: parent.ID}
+	sub := sidecar.TaskRequest{Bot: "code", Origin: "daily", ReviewCard: child.ID}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	var calls atomic.Int32
@@ -153,7 +150,7 @@ func TestReviewDispatchWorkspace(t *testing.T) {
 	other := parent
 	other.ID = "other"
 	put(other)
-	checkSeparate(sidecar.TaskRequest{Bot: "code", Origin: "daily", ReviewCard: other.ID})
+	checkSeparate(sidecar.TaskRequest{Bot: "maker", Origin: "daily", ReviewCard: other.ID})
 	child.ReviewedChild = false
 	put(child)
 	checkSeparate(sub)
@@ -163,9 +160,7 @@ func TestReviewDispatchWorkspace(t *testing.T) {
 	checkSeparate(sub)
 	child.FromPeer = false
 	put(child)
-	if _, err = a.SetBotAssignee("code", "maker", false); err != nil {
-		t.Fatal(err)
-	}
+	grantAssign(t, a, "maker")
 	checkSeparate(sub)
 	st, _ := a.Settings()
 	st.Bots.ManualReview = true

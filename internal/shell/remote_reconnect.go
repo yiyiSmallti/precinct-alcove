@@ -86,7 +86,7 @@ func (s *Shell) resumeDesktop(snap *mesh.Snapshot, seen map[string]bool) {
 	for ws, v := range s.views {
 		if pending, ok := s.remote.offlineDraft[v]; ok {
 			delete(s.remote.offlineDraft, v)
-			if s.canControlDesktop() && v.draft == pending.text && v.draftBot == "" && v.draftRuntime == pending.kind && s.taskPermission(v, nil) == pending.permission {
+			if s.canControlDesktop() && v.draft == pending.text && v.draftRuntime == pending.kind && s.taskPermission(v, nil) == pending.permission {
 				s.remoteSend(v, nil, pending.text, "", false)
 			}
 		}

@@ -151,6 +151,11 @@ func TestTerminalSessionsEndToEnd(t *testing.T) {
 	open := func() (*app.App, *Shell, *ui.Tester) {
 		a, err := app.New(app.Config{DataDir: data, AlcoveVersion: "0.1.0", IndexBin: index, Node: node, Secrets: secrets})
 		must(err)
+		st, _ := a.Settings()
+		st.Interface.TasksOpen = true // its steps read and click the sidebar's tasks
+		if err := a.SaveSettings(st); err != nil {
+			t.Fatal(err)
+		}
 		s := New(a)
 		s.Load()
 		return a, s, ui.NewTester(s.View, 1280, 860)

@@ -8,8 +8,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 )
 
-// The runtimes a bot's owner lets it hand work to (hands.executors, the
-// panel's 可交给) reach its brain; a bot without any says nothing.
+// The runtimes that may drive a bot's work (hands.executors) reach its brain; a bot without any says nothing.
 func TestBotInfoCarriesExecutors(t *testing.T) {
 	var b bots.Bot
 	b.ID = "claude"

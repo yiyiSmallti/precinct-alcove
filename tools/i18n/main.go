@@ -50,7 +50,7 @@ var tables = map[string]string{
 	"core/permission/permission.go":   "Hints Labels",
 	"plugins/sidecar/api.go":          "PanelTaskStates",
 	"app/alerts.go":                   "taskTransition",
-	"shell/contacts.go":               "tipExecutor tipDelegates",
+	"shell/contacts.go":               "tipExecutor",
 	"shell/diffview.go":               "diffStatusLabels",
 	"shell/language.go":               "terminalStartup",
 	"shell/appearance.go":             "sysUIFont sysChatFont sysEditorFont followAppTheme",

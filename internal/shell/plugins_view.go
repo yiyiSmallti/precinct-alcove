@@ -1950,7 +1950,7 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 			lead = func(fit composerFit) {
 				plus(fit)
 				lockedRun(c, pal, fit, s.pluginTitle(name),
-					fmt.Sprintf(tx("这条消息交给「%s」：它按自己的设定跑，执行者和权限都在插件的设定里"), s.pluginTitle(name)),
+					fmt.Sprintf(tx("「%s」按自己的设定跑，运行时和权限都在插件的设定里"), s.pluginTitle(name)),
 					func() { s.speakerMark(c, name, 16) })
 			}
 		}

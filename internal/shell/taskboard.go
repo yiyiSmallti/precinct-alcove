@@ -384,9 +384,9 @@ func (s *Shell) boardNew(c *ui.Context, pal *palette) {
 }
 
 // newEntryButton is the title bar's one main action: 新任务, split, its
-// chevron half the menu of who takes it — or a terminal session. Start in
+// chevron half the menu of the runtime that drives it — or a terminal session. Start in
 // the named workspace; only an explicit choice in the menu changes the
-// assignee of an existing draft. The menu drops under the button, its end
+// runtime of an existing draft. The menu drops under the button, its end
 // at the button's; on 看板 with a task's detail open it moves left by the
 // detail's width, so it ends at the list's edge and never covers the
 // detail's title (it cut it mid-word when it hung over it).
@@ -394,7 +394,7 @@ func (s *Shell) newEntryButton(c *ui.Context, pal *palette, v *wsView) {
 	name := s.wsName(v.ws)
 	main, b := splitButton(c, tx("新任务"), tx("新建"))
 	main.Tooltip(s.shortcutTip(fmt.Sprintf(tx("在「%s」里新建任务"), name), "new"))
-	b.Tooltip(tx("交给谁，或新建终端任务"))
+	b.Tooltip(tx("选择运行时，或新建终端任务"))
 	if main.Clicked() {
 		s.newTask(v.ws.ID)
 	}
@@ -407,28 +407,21 @@ func (s *Shell) newEntryButton(c *ui.Context, pal *palette, v *wsView) {
 			panel.Right(s.boardDetailW)
 		}
 		floatSurface(c, pal, panel.Margin(4, 0, 0, 0).Width(240).Padding(4))
-		// Two kinds of start, each under its word: 交给 someone, who does the
-		// task, or a new terminal task, where the user works the program
-		// themselves. Each name is in the one list of who can take it; a
-		// terminal row says what it is (终端 · Claude Code) and how it
-		// differs (在终端里自己操作), the picture the program's one face.
+		// Two kinds of start, each under its word: 交给 a runtime, which
+		// does the task, or a new terminal task, where the user works the
+		// program themselves. A terminal row says what it is (终端 · Claude
+		// Code) and how it differs (在终端里自己操作).
 		panelHeading(c, pal, tx("交给"))
-		if listRow(c, pal, "new:index", tx("交给 ")+s.agentName(), false, func() {
-			s.indexPicture(c, 18)
-			ui.Text(c, s.agentName()).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		}) {
-			s.newMenuOpen = false
-			v.draftBot = ""
-			s.newTask(v.ws.ID)
-		}
-		for _, ct := range s.otherContacts() {
-			ct := ct
-			if listRow(c, pal, "new:"+ct.Home+"/"+ct.ID, tx("交给 ")+ct.Name, false, func() {
-				s.botFace(c, ct, 18)
-				ui.Text(c, ct.Name).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		for _, rt := range s.runtimeChoices(v) {
+			if rt.why != "" {
+				continue // the new-task page's menu says why
+			}
+			if listRow(c, pal, "new:"+rt.kind, tx("交给 ")+s.runtimeTitle(rt.kind), false, func() {
+				s.executorMark(c, rt.kind, 18)
+				ui.Text(c, rt.label).FontSize(13).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			}) {
 				s.newMenuOpen = false
-				v.draftBot = ct.Home + "/" + ct.ID
+				s.pickRuntime(v, rt.kind)
 				s.newTask(v.ws.ID)
 			}
 		}

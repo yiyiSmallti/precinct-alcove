@@ -352,6 +352,7 @@ func TestUXJourneyEndToEnd(t *testing.T) {
 	}
 	st, _ := a.Settings()
 	st.DefaultCredential = cred.ID
+	st.Interface.TasksOpen = true // its steps read and click the sidebar's tasks
 	if err := a.SaveSettings(st); err != nil {
 		t.Fatal(err)
 	}

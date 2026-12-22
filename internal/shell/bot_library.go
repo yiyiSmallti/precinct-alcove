@@ -236,7 +236,7 @@ func (s *Shell) roomBody(c *ui.Context, pal *palette, d *botDialog) {
 				}
 			}
 		})
-		botHint(c, tx("独立群聊 · 仅讨论，不执行工具。点击成员点名，回复中的 @名字 会转交。最新消息在上方。"))
+		botHint(c, tx("独立群聊 · 仅讨论，不执行工具。点击成员点名，成员之间不会互相转交。最新消息在上方。"))
 		ui.Row(c).Wrap().Gap(4).Children(func() {
 			for _, m := range append(slices.Clone(d.room.Members), bots.Member{Name: "所有人"}) {
 				if smallButton(c, btnSecondary, "@"+m.Name).Clicked() {

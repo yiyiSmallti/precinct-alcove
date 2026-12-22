@@ -1,0 +1,15 @@
+{
+  "name": "web-page-example",
+  "version": "0.1.0",
+  "description": "在 Alcove 窗口里显示一个自己的网页。",
+  "alcove": {
+    "protocol": 1,
+    "host": "*",
+    "title": "网页示例",
+    "contributes": {
+      "pages": [{"id": "home", "title": "番茄钟", "entry": "web/index.html", "icon": "puzzle"}],
+      "commands": [{"id": "open", "title": "打开番茄钟", "action": "page.open", "target": "home"}],
+      "keybindings": [{"command": "open", "key": "Mod+Shift+P"}]
+    }
+  }
+}
