@@ -1764,7 +1764,7 @@ public final class MainActivity extends Activity {
               }));
     reader.transcript(historyView, all.subList(Math.max(0, all.size() - entriesLimit), all.size()));
     workspace.stats(historyView, all);
-    workspace.live(historyView);
+    workspace.live(historyView, all);
     if (!writable) label(waiting, tr("当前会话仅供查看"));
 
     ScrollView sc = scroll;

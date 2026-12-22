@@ -190,10 +190,18 @@ final class Reader {
     LinearLayout row = a.row();
     row.setMinimumHeight(a.dp(39));
     boolean edit = name.toLowerCase(Locale.ROOT).matches(".*(edit|patch|write|修改).*");
-    ImageView icon = a.pc.icon(edit ? R.drawable.ic_edit : R.drawable.ic_file, 24, a.MUTED);
-    icon.setBackground(a.shape(a.WHITE, 16));
-    a.pad(icon, 5, 5);
-    row.addView(icon);
+    if (!e.optBoolean("done") && !e.optBoolean("isError") && a.running(a.session)) {
+      FrameLayout mark = new FrameLayout(a);
+      mark.setBackground(a.shape(a.WHITE, 16));
+      a.pad(mark, 2, 2);
+      mark.addView(new Orb(a, Orb.running(e), a.dark), a.dp(20), a.dp(20));
+      row.addView(mark, a.dp(24), a.dp(24));
+    } else {
+      ImageView icon = a.pc.icon(edit ? R.drawable.ic_edit : R.drawable.ic_file, 24, a.MUTED);
+      icon.setBackground(a.shape(a.WHITE, 16));
+      a.pad(icon, 5, 5);
+      row.addView(icon);
+    }
     a.pc.gap(row, 9);
     a.grow(
         row,

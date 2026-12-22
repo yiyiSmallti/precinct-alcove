@@ -1,5 +1,6 @@
 import AlcoveKit
 import SwiftUI
+import ThinkingOrbsKit
 
 /// A conversation drawn as on the desktop: the user's words in a 笺 bubble,
 /// each agent turn under one header, consecutive tool steps in one block.
@@ -432,7 +433,7 @@ private struct StepRow: View {
         HStack(alignment: .top, spacing: 10) {
             Group {
                 if row.busy {
-                    Spinner(size: 13)
+                    ThinkingOrb(state: .running(row), size: .px20).accessibilityHidden(true)
                 } else if row.isError {
                     Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Pc.danger)
                 } else {

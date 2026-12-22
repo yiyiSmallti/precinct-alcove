@@ -84,16 +84,20 @@ func liveOrb(tk *taskView) orb.State {
 var thinkOrbs = [...]orb.State{orb.Breathing, orb.Weaving, orb.Shaping, orb.Listening}
 
 // thinkOrb is the state of the thinking going on now. Each stretch of it
-// takes the next one, counted by the messages and calls before it, so a
-// task's waits do not all look alike and none changes while it lasts.
+// takes the next one, counted by the turn's calls before it, so its waits
+// do not all look alike and none changes while it lasts. The phones count
+// the same way.
 func thinkOrb(tk *taskView) orb.State {
 	n := 0
 	for _, e := range tk.session.Entries {
-		if e.Kind == events.User || e.Kind == events.Tool && !e.Streaming {
+		switch {
+		case e.Kind == events.User:
+			n = 0
+		case e.Kind == events.Tool && !e.Streaming:
 			n++
 		}
 	}
-	return thinkOrbs[max(0, n-1)%len(thinkOrbs)]
+	return thinkOrbs[n%len(thinkOrbs)]
 }
 
 // toolOrb is the orb's state while a call of the named tool runs: reading
