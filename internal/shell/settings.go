@@ -193,7 +193,7 @@ func (s *Shell) leaveSettings() {
 // prefs.tab, and the directory follows it. Up and Down move the focus among
 // the rows; Enter opens the focused one.
 func (s *Shell) settingsDirectory(c *ui.Context, pal *palette, tabs []struct{ label string }) {
-	ui.Column(c).Width(208).Shrink(0).BorderWidth(0, 1, 0, 0).BorderColor(pal.edge).Children(func() {
+	ui.Column(c).Width(208).Shrink(0).BorderWidth(0, 1, 0, 0).BorderColor(pal.hairline).Children(func() {
 		if s.settingsSearch(c, pal) {
 			return
 		}
@@ -487,7 +487,7 @@ func (s *Shell) collapsibleGroup(c *ui.Context, pal *palette, key, title, summar
 	if s.foldRows {
 		box = ui.Column(c).Key("foldcard:"+key).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 	} else {
-		box = ui.Column(c).Key("foldcard:"+key).BorderWidth(1, 0, 1, 0).BorderColor(pal.hairline)
+		box = ui.Column(c).Key("foldcard:"+key).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 	}
 	box.Children(func() {
 		traceSetting("group", key, title)

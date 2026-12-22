@@ -251,7 +251,7 @@ func (s *Shell) remoteFilesColumn(c *ui.Context, pal *palette, v *wsView, tk *ta
 		s.remoteCommitView(c, pal, rv)
 		return
 	}
-	ui.Row(c).Key("remote-files-bar").Height(36).Shrink(0).Padding(0, 8).Gap(2).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+	ui.Row(c).Key("remote-files-bar").Height(paneHeadH).Shrink(0).Padding(0, 8).Gap(2).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		barButton(c, pal, icSearch, tx("搜索内容"), rv.pane == paneSearch, func() {
 			if rv.pane == paneSearch {
 				rv.pane = paneTree
@@ -638,7 +638,7 @@ func (s *Shell) remoteDocView(c *ui.Context, pal *palette, v *wsView, rv *remote
 	}
 	pane.Children(func() {
 		dirty := d.buf != nil && d.buf.Modified()
-		ui.Row(c).Height(36).Shrink(0).Padding(0, 8).Gap(4).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+		ui.Row(c).Height(paneHeadH).Shrink(0).Padding(0, 8).Gap(4).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			if smallIconButton(c, pal, icBack, tx("返回文件树")).Clicked() {
 				rv.pane = paneTree
 				if !dirty {
@@ -855,7 +855,7 @@ func (s *Shell) remoteMoreHistory(rv *remoteView) {
 
 func (s *Shell) remoteHistoryView(c *ui.Context, pal *palette, rv *remoteView) {
 	t := c.Theme()
-	ui.Row(c).Height(36).Shrink(0).Padding(0, 8).Gap(4).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+	ui.Row(c).Height(paneHeadH).Shrink(0).Padding(0, 8).Gap(4).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		if smallIconButton(c, pal, icBack, tx("返回")).Clicked() {
 			rv.pane = paneTree
 			if rv.doc != nil {
@@ -942,7 +942,7 @@ const maxDiffLines = 2000
 
 func (s *Shell) remoteCommitView(c *ui.Context, pal *palette, rv *remoteView) {
 	t := c.Theme()
-	ui.Row(c).Height(36).Shrink(0).Padding(0, 8).Gap(4).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+	ui.Row(c).Height(paneHeadH).Shrink(0).Padding(0, 8).Gap(4).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		if smallIconButton(c, pal, icBack, tx("返回")).Clicked() {
 			rv.pane = paneHistory
 			if rv.history == nil && rv.doc != nil {

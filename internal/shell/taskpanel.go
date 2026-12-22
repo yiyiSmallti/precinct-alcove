@@ -235,7 +235,7 @@ func (s *Shell) tasksView(c *ui.Context, pal *palette) {
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() { s.taskList(c, pal, visible, listW) })
 		if preview {
 			ui.Column(c).Key("task-preview").Width(previewW).Shrink(0).MinHeight(0).Background(pal.content).
-				BorderWidth(0, 0, 0, 1).BorderColor(pal.edge).Children(func() { s.taskPreview(c, pal, r) })
+				BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() { s.taskPreview(c, pal, r) })
 		}
 	})
 }

@@ -40,13 +40,17 @@ func (s *Shell) homeView(c *ui.Context, pal *palette, v *wsView) {
 	s.ensureLayerInfo(v)
 	as, qs := v.pending(nil)
 	// The question under the bar is this page's title, so the bar names
-	// nothing and draws no rule between the two.
-	topBar(c, pal, func() {
+	// nothing and draws no rule between the two, unless a pane stands beside
+	// the page: its line then has the bar's to meet.
+	bar := topBar(c, pal, func() {
 		ui.Spacer(c)
 		s.projectOverview(c, pal, v)
 		s.sideToggleButton(c, pal, v)
 		s.homeMenu(c, pal, v)
-	}).BorderWidth(0)
+	})
+	if !s.projectOverviewDocked(c, v) && (s.sideNarrow(c, v) || !s.sideShown(v)) {
+		bar.BorderWidth(0)
+	}
 	s.sideColumn(c, pal, v, nil, func() {
 		body := func() { s.homeBody(c, pal, v, s.wsName(v.ws), as, qs) }
 		if !s.projectOverviewDocked(c, v) {

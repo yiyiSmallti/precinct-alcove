@@ -70,8 +70,9 @@ type palette struct {
 
 	mono    string // the code font
 	vibrant bool   // the side columns show the window's material
-	// headRoom is the room a page's title bar leaves the window's own
-	// buttons, 0 while the sidebar or its rail has them over it.
+	// headRoom is the room the page leaves at its top left for the window's
+	// own buttons and the sidebar's switch, 0 while the sidebar has them. The
+	// first title bar drawn takes it (takeHeadRoom).
 	headRoom float32
 	editor   codeLook
 

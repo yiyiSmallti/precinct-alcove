@@ -46,15 +46,32 @@ func alcoveMark(c *ui.Context, pal *palette, size float32) {
 const headBtn float32 = 28
 
 // sidebarHead is the row at the sidebar's top, on one line with the window's
-// own buttons: 更多页面, 通知, 搜索, and the switch that folds the sidebar.
-func (s *Shell) sidebarHead(c *ui.Context, pal *palette, sum waitSum) {
-	ui.Row(c).Key("side-head").Height(barHeight(c)).Padding(0, 8, 0, c.TitleBar().Left+8).Gap(4).Shrink(0).
+// own buttons and the switch beside them (switchLeft): 更多页面, 通知, 搜索.
+func (s *Shell) sidebarHead(c *ui.Context, pal *palette) {
+	ui.Row(c).Key("side-head").Height(barHeight(c)).Padding(0, 8, 0, switchLeft(c)+headBtn).Gap(4).Shrink(0).
 		AlignItems(ui.Center).Justify(ui.End).DragWindow().Children(func() {
 		s.moreButton(c, pal)
 		s.notificationBell(c, pal)
 		s.searchButton(c, pal)
-		s.sidebarSwitch(c, pal, sum)
 	})
+}
+
+// switchLeft is where the sidebar's switch stands, folded or not: right after
+// the window's own buttons, on their line, and with none of them here, over
+// the middle of the rail.
+func switchLeft(c *ui.Context) float32 {
+	if c.TitleBar().Left > 0 {
+		return railWidth(c) + 4
+	}
+	return (railW - headBtn) / 2
+}
+
+// takeHeadRoom is headRoom for the title bar that asks first, the one at the
+// page's top left; what is drawn after it stands elsewhere and gets none.
+func (pal *palette) takeHeadRoom() float32 {
+	room := pal.headRoom
+	pal.headRoom = 0
+	return room
 }
 
 // railW is the sidebar's width folded, where no window buttons ask for more.
@@ -69,19 +86,13 @@ func railWidth(c *ui.Context) float32 {
 	return railW
 }
 
-// sidebarRail is the sidebar folded: the switch that brings it back under the
-// window's own buttons, the bots' pictures in the list's order, a click on
-// one opening its conversation, and at the foot the ways to the other pages,
-// 看板's count among them.
+// sidebarRail is the sidebar folded: the bots' pictures in the list's order
+// under the window's own buttons, a click on one opening its conversation,
+// and at the foot the ways to the other pages, 看板's count among them.
 func (s *Shell) sidebarRail(c *ui.Context, pal *palette, sum waitSum) {
-	if c.TitleBar().Height > 0 {
-		ui.Box(c).Key("rail-head").Height(barHeight(c)).Shrink(0).DragWindow()
-	}
-	ui.Column(c).Key("rail-switch").Padding(4, 0, 8).Shrink(0).AlignItems(ui.Center).Children(func() {
-		s.sidebarSwitch(c, pal, sum)
-	})
+	ui.Box(c).Key("rail-head").Height(barHeight(c)).Shrink(0).DragWindow()
 	s.botRoster(c, pal, true)
-	ui.Column(c).Key("rail-foot").Padding(8, 0, 12).Gap(4).Shrink(0).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+	ui.Column(c).Key("rail-foot").Padding(8, 0, (footH-headBtn)/2).Gap(4).Shrink(0).AlignItems(ui.Center).Children(func() {
 		s.pageButtons(c, pal, sum)
 	})
 }
@@ -198,17 +209,21 @@ func (s *Shell) moreButton(c *ui.Context, pal *palette) {
 // other pages are in 更多页面.
 func (s *Shell) sidebar(c *ui.Context, pal *palette, sum waitSum) {
 	t := c.Theme()
-	s.sidebarHead(c, pal, sum)
+	s.sidebarHead(c, pal)
 	ui.Column(c).Padding(0, 8, 4).Shrink(0).Children(func() { s.botHeading(c, pal) })
 	s.botRoster(c, pal, false)
 	s.taskSection(c, pal, sum)
-	ui.Column(c).Padding(8, 8, 8).Gap(4).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+	// What comes and goes stands over the foot's line, so that the line stays
+	// the one the status bar draws beside it.
+	ui.Column(c).Padding(0, 8).Gap(4).Shrink(0).Children(func() {
 		s.setupGuideSidebarEntry(c, pal)
 		s.relaunchButton(c)
 		s.deviceMenu(c, pal)
-		bar := ui.Row(c).Height(38).AlignItems(ui.Center).Radius(radL).Background(pal.content.Alpha(0.6)).Border(1, pal.hairline)
+	})
+	ui.Column(c).Key("sidebar-foot").Height(footH).Shrink(0).Justify(ui.Center).Padding(0, 8).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
+		bar := ui.Row(c).Height(36).AlignItems(ui.Center).Radius(radL)
 		if s.isRemote() {
-			bar.Background(t.Accent.Alpha(0.14)).Border(1, t.Accent.Alpha(0.35))
+			bar.Background(t.Accent.Alpha(0.14))
 		}
 		bar.Children(func() {
 			s.deviceSwitcher(c, pal)

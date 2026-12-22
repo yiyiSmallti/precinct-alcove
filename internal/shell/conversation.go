@@ -48,7 +48,8 @@ func (s *Shell) workspaceView(c *ui.Context, pal *palette, v *wsView) {
 // topBar is a page's title bar, on one line with the window's own buttons
 // (barHeight), draggable where the window has no title bar of its own.
 func topBar(c *ui.Context, pal *palette, fn func()) ui.Element {
-	r := ui.Row(c).Height(barHeight(c)).Shrink(0).Padding(0, 12, 0, max(20, pal.headRoom)).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+	left := max(20, pal.takeHeadRoom())
+	r := ui.Row(c).Height(barHeight(c)).Shrink(0).Padding(0, 12, 0, left).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 	if c.TitleBar().Height > 0 {
 		r.DragWindow()
 	}

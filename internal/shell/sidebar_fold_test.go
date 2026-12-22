@@ -121,6 +121,7 @@ func TestFoldedSidebarKeepsTheFaces(t *testing.T) {
 	s.mu.Unlock()
 	until(t, tt, s, func() bool { return len(s.bots.contacts) > 1 && !s.bots.loading })
 	tt.Frame()
+	place := deskRect(t, tt, "收起侧栏")
 	if err := tt.Click("收起侧栏"); err != nil {
 		t.Fatal(err)
 	}
@@ -133,10 +134,10 @@ func TestFoldedSidebarKeepsTheFaces(t *testing.T) {
 			t.Errorf("%s's picture is at %v (%v), not on the rail", name, r, ok)
 		}
 	}
-	// The window's buttons, 14 to 74 across and centred at 26, have the rail's
-	// top to themselves, and the page's name stands on their line.
-	if r := deskRect(t, tt, "展开侧栏"); r.Y < 52 || !onRail(r) {
-		t.Errorf("the way back is not under the window's buttons: %v", r)
+	// The switch stands beside the window's buttons (14 to 74 across, centred
+	// at 26) and does not move as the sidebar folds.
+	if r := deskRect(t, tt, "展开侧栏"); r != place || r.X < 74 || r.Y+r.H/2 != 26 {
+		t.Errorf("the switch went from %v to %v", place, r)
 	}
 	shot(t, tt, "sidebar-rail")
 	if err := tt.Click("Loom"); err != nil {
@@ -153,5 +154,39 @@ func TestFoldedSidebarKeepsTheFaces(t *testing.T) {
 	tt.Frame()
 	if !folded || sidebarDrawn(tt) {
 		t.Errorf("the fold is not remembered (saved %v)", folded)
+	}
+}
+
+// TestLinesMeet: what stands on the two sides of a line is on one line: the
+// sidebar's foot with the status bar, and the split page's tabs, whose first
+// line is the title bar's.
+func TestLinesMeet(t *testing.T) {
+	s, v, tt := testDesk(t)
+	tt.SetTitleBar(ui.TitleBar{Height: 52, Left: 74})
+	tt.SetSize(1440, 860)
+	tt.Frame()
+	tt.Frame()
+	mid := func(name string) float32 {
+		r := deskRect(t, tt, name)
+		return r.Y + r.H/2
+	}
+	if a, b := mid("切换设备"), mid("账号与额度"); a-b > 0.5 || b-a > 0.5 {
+		t.Errorf("the sidebar's foot is centred at %v, the status bar at %v", a, b)
+	}
+	if err := tt.RightClick("显示右栏"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("左右分屏"); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.openTask(v, "chat-b")
+	s.mu.Unlock()
+	tt.Frame()
+	tt.Frame()
+	for _, name := range []string{"关闭标签「任务甲」", "关闭标签「任务乙」"} {
+		if y := mid(name); y < 25 || y > 27 {
+			t.Errorf("%s is centred at %v, not on the window's buttons' line", name, y)
+		}
 	}
 }

@@ -95,6 +95,7 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 			side("sidebar", s.sidebarWidth()).Children(func() { s.sidebar(c, pal, sum) })
 		case s.sidebarRailed(c):
 			side("rail", railWidth(c)).Children(func() { s.sidebarRail(c, pal, sum) })
+			pal.headRoom = max(0, switchLeft(c)+headBtn+8-railWidth(c))
 		case c.TitleBar().Left > 0:
 			pal.headRoom = c.TitleBar().Left + TrafficLightX
 		}
@@ -104,6 +105,12 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 			ui.Row(c).Key("sheets").Grow(1).Basis(0).MinHeight(0).AlignItems(ui.Stretch).Children(func() { s.pageInFront(c, pal) })
 			s.cliBar(c, pal)
 		})
+		if s.page != PageSettings {
+			// Over both, so that it stands still as the sidebar folds.
+			ui.Box(c).Key("side-switch-place").Absolute().Left(switchLeft(c)).Top((barHeight(c) - headBtn) / 2).Children(func() {
+				s.sidebarSwitch(c, pal, sum)
+			})
+		}
 	})
 }
 
@@ -180,10 +187,12 @@ func (s *Shell) pageInFront(c *ui.Context, pal *palette) {
 // one.
 func (s *Shell) onSheet(c *ui.Context, pal *palette, page func()) {
 	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Clip().Children(func() {
-		s.remoteBanner(c, pal)
-		s.noticeBar(c, pal)
-		s.statusHookBanner(c, pal)
-		s.contextualTipBanner(c, pal)
+		ui.Column(c).Shrink(0).Padding(0, 0, 0, pal.headRoom).Children(func() {
+			s.remoteBanner(c, pal)
+			s.noticeBar(c, pal)
+			s.statusHookBanner(c, pal)
+			s.contextualTipBanner(c, pal)
+		})
 		page()
 	})
 }

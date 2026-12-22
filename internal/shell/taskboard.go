@@ -347,10 +347,10 @@ const boardPad float32 = 20
 // boardBar is the line under 看板's title bar: its views, and at the right
 // what narrows the one shown.
 func (s *Shell) boardBar(c *ui.Context, pal *palette, tools func()) {
-	ui.Row(c).Key("board-bar").Height(48).Shrink(0).Padding(0, 12, 0, boardPad).Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+	ui.Row(c).Key("board-bar").Height(paneHeadH).Shrink(0).Padding(0, 12, 0, boardPad).Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 		// The tabs stand on the bar's hairline, so the line under the one
 		// shown lies on it.
-		ui.Column(c).Height(48).Justify(ui.End).Shrink(0).Children(func() { s.boardTabs(c, pal) })
+		ui.Column(c).Height(paneHeadH).Justify(ui.End).Shrink(0).Children(func() { s.boardTabs(c, pal) })
 		ui.Row(c).Grow(1).Basis(0).MinWidth(0).Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(tools)
 	})
 }

@@ -11,9 +11,13 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
-func (s *Shell) deskNode(c *ui.Context, pal *palette, v *wsView, n *tabs.Node, weight float32) {
+// deskNode is one pane of the split page, or two with a line between them.
+// barH is the height of its tabs' line: the title bar's for the panes at the
+// window's top, on one line with the window's own buttons, else a pane
+// head's.
+func (s *Shell) deskNode(c *ui.Context, pal *palette, v *wsView, n *tabs.Node, weight, barH float32) {
 	if n.First == nil {
-		s.deskGroup(c, pal, v, n, weight)
+		s.deskGroup(c, pal, v, n, weight, barH)
 		return
 	}
 	box := ui.Row(c)
@@ -21,25 +25,34 @@ func (s *Shell) deskNode(c *ui.Context, pal *palette, v *wsView, n *tabs.Node, w
 		box.Column()
 	}
 	box.AlignItems(ui.Stretch).Grow(weight).Basis(0).MinWidth(0).MinHeight(0).Clip().Children(func() {
-		s.deskNode(c, pal, v, n.First, n.Ratio)
+		s.deskNode(c, pal, v, n.First, n.Ratio, barH)
+		// The line between the two is one point wide, so the lines across
+		// them meet it on both sides; what drags it lies over it, wider.
+		line := ui.Box(c).Shrink(0).Background(pal.hairline)
+		if n.Vertical {
+			line.Height(1)
+			s.deskNode(c, pal, v, n.Second, 1-n.Ratio, paneHeadH)
+		} else {
+			line.Width(1)
+			s.deskNode(c, pal, v, n.Second, 1-n.Ratio, barH)
+		}
 		r := box.LayoutBounds()
 		size := r.W
-		edge := ui.Box(c).Shrink(0).Label(tx("拖动调整分栏，双击均分"))
+		edge := ui.Box(c).Absolute().Label(tx("拖动调整分栏，双击均分"))
 		if n.Vertical {
 			size = r.H
-			edge.Height(sideEdgeW).Cursor(ui.CursorResizeNS).BorderWidth(1, 0, 0, 0)
+			edge.Left(0).Right(0).TopPercent(n.Ratio*100).Margin(-(sideEdgeW-1)/2, 0, 0).Height(sideEdgeW).Cursor(ui.CursorResizeNS)
 		} else {
-			edge.Width(sideEdgeW).Cursor(ui.CursorResizeEW).BorderWidth(0, 0, 0, 1)
+			edge.Top(0).Bottom(0).LeftPercent(n.Ratio*100).Margin(0, 0, 0, -(sideEdgeW-1)/2).Width(sideEdgeW).Cursor(ui.CursorResizeEW)
 		}
-		edge.BorderColor(pal.hairline)
 		if edge.Hovered() || edge.Dragging() {
 			edge.Background(pal.selected)
 		}
-		if dx, dy, ok := edge.Dragged(); ok && size > sideEdgeW {
+		if dx, dy, ok := edge.Dragged(); ok && size > 1 {
 			if n.Vertical {
 				dx = dy
 			}
-			n.Resize(n.Ratio + dx/(size-sideEdgeW))
+			n.Resize(n.Ratio + dx/(size-1))
 		}
 		if _, _, ok := edge.DragEnded(); ok {
 			v.desk.dirty = true
@@ -49,16 +62,15 @@ func (s *Shell) deskNode(c *ui.Context, pal *palette, v *wsView, n *tabs.Node, w
 			v.desk.dirty = true
 			c.AnimationFrame()
 		}
-		s.deskNode(c, pal, v, n.Second, 1-n.Ratio)
 	})
 }
 
-func (s *Shell) deskGroup(c *ui.Context, pal *palette, v *wsView, n *tabs.Node, weight float32) {
+func (s *Shell) deskGroup(c *ui.Context, pal *palette, v *wsView, n *tabs.Node, weight, barH float32) {
 	d := &v.desk
 	l := d.layout
 	col := ui.Column(c).Key(deskKey(n.ID)).Grow(weight).Basis(0).MinHeight(0).MinWidth(0).Clip()
 	col.Children(func() {
-		bar := ui.Row(c).Height(paneHeadH).Shrink(0).Padding(0, 4).Gap(4).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
+		bar := ui.Row(c).Height(barH).Shrink(0).Padding(0, 4, 0, max(4, pal.takeHeadRoom())).Gap(4).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline)
 		if l.Focus == n.ID {
 			bar.BorderColor(c.Theme().Accent)
 		}
@@ -70,7 +82,7 @@ func (s *Shell) deskGroup(c *ui.Context, pal *palette, v *wsView, n *tabs.Node, 
 		}
 		bar.Children(func() {
 			ui.ScrollHorizontal(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-				ui.Row(c).Height(paneHeadH).AlignItems(ui.Center).Gap(4).Children(func() {
+				ui.Row(c).Height(barH - 1).AlignItems(ui.Center).Gap(4).Children(func() {
 					for i, t := range n.Tabs {
 						s.deskCell(c, pal, v, n, i, t)
 					}

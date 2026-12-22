@@ -14,8 +14,11 @@ import (
 // and every page's share, and the room what floats over the window keeps from
 // its edge.
 const (
-	gutter            = 8
-	sideW             = 256
+	gutter = 8
+	sideW  = 256
+	// footH is the line at the window's foot: the sidebar's device bar and
+	// the page's status bar, whose top lines are one line across the window.
+	footH     float32 = 40
 	titleBarH float32 = 52
 )
 
