@@ -11,6 +11,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
+	"github.com/yiyiSmallti/precinct-alcove/internal/orb"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
@@ -379,7 +380,7 @@ func (s *Shell) botAgent(c *ui.Context, pal *palette, t *botTurn, e *events.Entr
 		row.Children(func() {
 			switch mk {
 			case markRun:
-				stepGutter(c, pal, gutterRun)
+				thinkingOrb(c, pal, orb.Connecting)
 			case markDone:
 				stepGutter(c, pal, gutterDone)
 			case markFail:

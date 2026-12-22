@@ -4,6 +4,7 @@ on:
     paths:
       - 'mobile/android/**'
       - 'internal/mesh/**'
+      - 'internal/orb/**'
       - 'internal/iui/IntelligentUI/**'
       - '.github/workflows/android.yml'
   workflow_dispatch:

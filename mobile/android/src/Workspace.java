@@ -733,12 +733,18 @@ final class Workspace {
     }
   }
 
-  void live(LinearLayout v) {
+  void live(LinearLayout v, List<JSONObject> entries) {
     stream = a.text(partial, a.prefs.chatSize(), a.INK, false);
     stream.setLineSpacing(a.dp(a.prefs.lineGap(5)), 1);
     if (partial.isEmpty()) stream.setVisibility(View.GONE);
     a.fill(v, stream);
-    if (a.running(a.session) && !needs(a.session)) a.label(v, tr("正在执行…"));
+    if (a.running(a.session) && !needs(a.session)) {
+      LinearLayout now = a.row();
+      now.addView(new Orb(a, Orb.now(entries), a.dark), a.dp(20), a.dp(20));
+      a.pc.gap(now, 8);
+      a.label(now, tr("正在执行…"));
+      a.fill(v, now);
+    }
   }
 
   void stats(LinearLayout v, List<JSONObject> all) {
