@@ -2185,13 +2185,13 @@ func (s *Shell) stepRow(c *ui.Context, pal *palette, v *wsView, tk *taskView, e 
 	}
 	row.Children(func() {
 		// Every step's state stands in the one gutter before its words: the
-		// spinner while it runs, a check once it is done, so the words never
+		// orb of its kind while it runs, a check once it is done, so the words never
 		// move as it ends.
 		switch {
 		case cut:
 			stepGutter(c, pal, gutterStop)
 		case busy:
-			stepGutter(c, pal, gutterRun)
+			thinkingOrb(c, pal, toolOrb(e.ToolName))
 		case note == recoveredCommand:
 			stepGutter(c, pal, gutterDone)
 		case note != "":
@@ -2314,7 +2314,6 @@ type rowState uint8
 
 const (
 	gutterNone rowState = iota
-	gutterRun
 	gutterDone
 	gutterFail
 	gutterStop  // cut short by the user's stop
@@ -2335,14 +2334,13 @@ func stepChevron(c *ui.Context, pal *palette, open bool) {
 }
 
 // stepGutter is the one column every row of a turn's timeline keeps for its
-// state, right after the chevron: one width whatever stands in it, so a row's
+// state, right after the chevron: one width whatever stands in it (a row at
+// work has the thinking orb there, thinkingOrb), so a row's
 // words start at the same place running, done, failed or with no mark.
 func stepGutter(c *ui.Context, pal *palette, g rowState) {
 	t := c.Theme()
 	ui.Row(c).Size(slotW, slotW).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 		switch g {
-		case gutterRun:
-			ui.Spinner(c).Size(11, 11).TextColor(t.TextMuted)
 		case gutterDone:
 			ui.Icon(c, icCheck).Size(12, 12).TextColor(pal.subtle)
 		case gutterFail:
