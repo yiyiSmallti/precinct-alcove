@@ -338,10 +338,13 @@ func openLegacyDSHTask(t *testing.T, tt *ui.Tester, a *app.App, seed legacyDSHSe
 	if !ok || task.Runtime != "" {
 		t.Fatal("missing legacy task with an empty runtime")
 	}
-	// The sidebar lists no sessions (IA v2): the task is opened from 任务.
+	// The sidebar's tasks are folded: the task is opened from 看板, whose row
+	// shows it beside the list first.
 	tt.Key(ui.Cmd, ui.Key2)
 	tt.Frame()
 	mustDSH(t, tt.Click(task.Title))
+	tt.Frame()
+	mustDSH(t, tt.Click("打开"))
 	tt.Frame()
 }
 

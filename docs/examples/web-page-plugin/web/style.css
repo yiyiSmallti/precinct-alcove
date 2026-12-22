@@ -1,0 +1,9 @@
+/* Alcove 在 <html> 上维护 dark 或 light 类名，跟随窗口外观。 */
+:root { --paper: #fffefa; --ink: #14263c; --muted: #6b7480; --line: #dcdad2; }
+:root.dark { --paper: #1b1e23; --ink: #e8e6df; --muted: #9aa1aa; --line: #3a3f47; }
+html, body { height: 100%; margin: 0; }
+body { display: grid; place-items: center; background: var(--paper); color: var(--ink); font: 14px system-ui, sans-serif; }
+main { display: grid; gap: 16px; justify-items: center; }
+#phase { margin: 0; color: var(--muted); }
+#clock { font-size: 88px; font-weight: 600; font-variant-numeric: tabular-nums; }
+button { padding: 8px 20px; border: 1px solid var(--line); border-radius: 8px; background: none; color: inherit; font: inherit; }

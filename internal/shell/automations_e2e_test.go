@@ -315,9 +315,7 @@ func TestAutomationEntryInSidebar(t *testing.T) {
 	s.page = PageTasks
 	s.mu.Unlock()
 	tt.Frame()
-	if err := tt.Click("自动化"); err != nil {
-		t.Fatalf("the 自动化 entry cannot be clicked: %v", err)
-	}
+	openMore(t, tt, "自动化")
 	until(t, tt, s, func() bool { return s.page == PageAutomations })
 	tt.Frame()
 	if !tt.HasText("新建") {

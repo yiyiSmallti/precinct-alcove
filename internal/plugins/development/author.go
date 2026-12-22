@@ -96,6 +96,9 @@ func ReadDev(dir string, env pkg.Env) (*Snapshot, error) {
 		return nil, err
 	}
 	if a := p.Alcove; a != nil && a.Contributes != nil {
+		if len(a.Contributes.Pages) > 0 {
+			return nil, errors.New("插件网页会运行代码，只能从已签名的插件包安装，不能用未签名的开发目录加载")
+		}
 		for _, e := range a.Contributes.Editors {
 			if e.Entry != "" {
 				return nil, errors.New("网页编辑器会运行代码，只能从已签名的插件包安装，不能用未签名的开发目录加载")

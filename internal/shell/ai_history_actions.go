@@ -97,7 +97,7 @@ func (s *Shell) historyDraft(v *wsView, row aivault.Session, dest string) {
 	if !s.historyAllowed(v) || len(row.Messages) == 0 {
 		return
 	}
-	if v.draft != "" || len(composerAttach[&v.draft]) != 0 || v.handing {
+	if v.draft != "" || len(composerAttach[&v.draft]) != 0 {
 		s.history.problem = tx("目标项目已有草稿，请先处理后再交接")
 		return
 	}
@@ -110,7 +110,7 @@ func (s *Shell) historyDraft(v *wsView, row aivault.Session, dest string) {
 		brief.Entries = append(brief.Entries, e)
 	}
 	s.newTask(v.ws.ID)
-	v.draftBot, v.draftRuntime = "", dest
+	v.draftRuntime = dest
 	v.work = workOptions{}
 	setDraft(&v.draft, brief.Brief())
 	v.homeSide.hide()

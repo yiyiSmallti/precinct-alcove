@@ -73,7 +73,7 @@ func TestExtensionSafety(t *testing.T) {
 		t.Fatal("https")
 	}
 	dir := t.TempDir()
-	for _, body := range []string{`"capabilities":["browser"]`, `"sidecar":{"node":"run.js"}`, `"contributes":{"commands":[{"id":"x","title":"x","action":"ui.action","target":"other"}]}`, `"contributes":{"keybindings":[{"command":"missing","key":"Mod+Shift+L"}]}`, `"contributes":{"shell":"foo"}`} {
+	for _, body := range []string{`"capabilities":["browser"]`, `"sidecar":{"node":"run.js"}`, `"contributes":{"commands":[{"id":"x","title":"x","action":"ui.action","target":"other"}]}`, `"contributes":{"keybindings":[{"command":"missing","key":"Mod+Shift+L"}]}`, `"contributes":{"shell":"foo"}`, `"contributes":{"pages":[{"id":"home","title":"x","entry":"index.html"}]}`} {
 		raw := `{"name":"hello","version":"1.0.0","alcove":{"host":"*","protocol":1,"contributes":{},` + body + `}}`
 		if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(raw), 0600); err != nil {
 			t.Fatal(err)

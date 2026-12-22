@@ -49,9 +49,7 @@ func TestCloisterNativeBoard(t *testing.T) {
 		t.Fatal("unexpected membership before join")
 	}
 	state("pending")
-	if err := tt.Click("连廊"); err != nil {
-		t.Fatal(err)
-	}
+	openMore(t, tt, "连廊")
 	tt.Frame()
 	if !slices.Contains(tt.Texts(), "设备待审批") || !slices.Contains(tt.Texts(), "等待组织管理员批准这台设备。获批后会自动显示项目。") {
 		t.Fatal(tt.Texts())

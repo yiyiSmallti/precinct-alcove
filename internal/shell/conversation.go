@@ -735,13 +735,13 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 		return
 	}
 	disabled, unavailable := false, false
-	if _, toBot := s.draftBot(v); tk == nil && !toBot {
+	if tk == nil {
 		kind := s.settings.ProjectRuntime(v.ws.ID)
 		if v.draftRuntime != "" {
 			kind = v.draftRuntime
 		}
 		unavailable = !s.isRuntimeReady(kind) && !strings.HasPrefix(kind, draftTerminal)
-	} else if tk != nil {
+	} else {
 		disabled = tk.meta.RuntimeKind() == "dsh" && s.legacyDSHState() != legacyReady
 	}
 	if !compact {
@@ -806,11 +806,7 @@ func (s *Shell) composerRunning(c *ui.Context, pal *palette, v *wsView, tk *task
 				s.directoryChip(c, pal, v, fit)
 			}
 		},
-		trail: func(fit composerFit) {
-			if _, toBot := s.draftBot(v); tk != nil || !toBot {
-				s.runTrail(c, pal, v, tk, fit)
-			}
-		},
+		trail: func(fit composerFit) { s.runTrail(c, pal, v, tk, fit) },
 	})
 }
 

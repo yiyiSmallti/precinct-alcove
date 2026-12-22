@@ -519,16 +519,16 @@ func composerHeadBar(c *ui.Context, pal *palette, h composerHead) {
 }
 
 // lockedRun is the foot's who-runs-it where the user has nothing to pick: a
-// bot's own conversation runs on that bot's settings, and a plugin's inbox on
-// the plugin's. It is a task's executor chip — the mark, 交给 and the name, in
-// the same place right after the ＋ — without the ⌄, since there is no menu;
-// the tooltip says why.
+// bot whose settings are kept elsewhere, and a plugin's inbox, which runs on
+// the plugin's. It is a task's executor chip — the mark and the name, in the
+// same place right after the ＋ — without the ⌄, since there is no menu; the
+// tooltip says why.
 func lockedRun(c *ui.Context, pal *palette, fit composerFit, name, tip string, mark func()) {
 	t := c.Theme()
 	ui.Row(c).Key("rt-locked").Height(composerCtlH).Padding(0, t.Space(1.5)).Gap(4).AlignItems(ui.Center).Shrink(0).Tooltip(tip).Children(func() {
 		mark()
 		if fit.executor && name != "" {
-			ui.Text(c, tx("交给 ")+name).FontSize(12).FontWeight(600).TextColor(t.Text).SingleLine().Ellipsis("…").MaxWidth(fit.wide(180))
+			ui.Text(c, name).FontSize(12).FontWeight(600).TextColor(t.Text).SingleLine().Ellipsis("…").MaxWidth(fit.wide(180))
 		}
 	})
 }

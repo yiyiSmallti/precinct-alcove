@@ -64,9 +64,6 @@ func (s *Shell) worktreeMenu(m *ui.Menu, v *wsView) {
 	if s.isRemote() || s.worktreeReason(v) != "" {
 		return
 	}
-	if _, bot := s.draftBot(v); bot {
-		return
-	}
 	label := tx("独立副本 · 已关闭")
 	if v.wtOptions.auto {
 		label = tx("独立副本 · 自动创建")
@@ -77,7 +74,7 @@ func (s *Shell) worktreeMenu(m *ui.Menu, v *wsView) {
 }
 
 func (s *Shell) worktreeHint(c *ui.Context, pal *palette, v *wsView) {
-	if _, bot := s.draftBot(v); bot || s.isRemote() || s.worktreeReason(v) != "" {
+	if s.isRemote() || s.worktreeReason(v) != "" {
 		return
 	}
 	o := v.wtOptions

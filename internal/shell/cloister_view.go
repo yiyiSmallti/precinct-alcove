@@ -94,7 +94,7 @@ func (s *Shell) cloisterView(c *ui.Context, pal *palette) {
 		return
 	}
 	w, _ := c.Size()
-	w -= railW + 3*gutter
+	w -= 2 * gutter
 	if s.sidebarShown(c) {
 		w -= s.sidebarWidth() + gutter
 	}

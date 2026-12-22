@@ -231,7 +231,7 @@ func (a *App) reviewProposal(ctx context.Context, parent, child board.Card) (sta
 			}
 		}
 		b, ok := a.localBot(by)
-		return ok && slices.Contains(b.Permissions.Assign, child.Assignee)
+		return ok && b.CanAssign(child.Assignee)
 	}
 	if ctx.Err() != nil || !current() {
 		return pending, ""
@@ -459,7 +459,7 @@ func (a *App) dispatchGroup(req sidecar.TaskRequest, runtime, tier string) (disp
 			return none, ""
 		}
 		sender, ok := a.localBot(parent.Assignee)
-		if !ok || !slices.Contains(sender.Permissions.Assign, c.Assignee) {
+		if !ok || !sender.CanAssign(c.Assignee) {
 			return none, ""
 		}
 		c = parent

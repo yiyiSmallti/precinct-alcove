@@ -29,7 +29,7 @@ func TestAIHistorySidebar(t *testing.T) {
 	s.history.scanner = &aivault.Scanner{Home: home, DataDir: s.App.Layout.Root}
 	s.agents.report = &agents.Report{}
 	tt.Frame()
-	boardClick(t, tt, "历史")
+	openMore(t, tt, "历史")
 	wait := func() { until(t, tt, s, func() bool { return !s.history.busy && !s.history.searching }); tt.Frame() }
 	wait()
 	if frontTitle(t, s, v) != "历史" || !tt.HasText("检查猫粮") {

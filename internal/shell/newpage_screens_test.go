@@ -236,7 +236,7 @@ func TestNewPageScreens(t *testing.T) {
 		click("收起概览")
 
 		// 看板: a card with Mason, a request waiting, one task previewed and
-		// the 新建 menu open on who to hand a new task to.
+		// the 新建 menu open on the runtimes a new task can take.
 		// The bots are the ones every other shot has: the sidebar's row
 		// does not change from screen to screen.
 		if _, err := s.App.Board.Put(board.Card{ID: "card-1", Title: "整理 12 月的周报素材", Assignee: "code", Home: s.App.Identity.ID, Origin: "me", State: board.Running}); err != nil {
@@ -247,7 +247,7 @@ func TestNewPageScreens(t *testing.T) {
 		s.mu.Unlock()
 		tt.Frame()
 		click("新建")
-		shot("board", "交给 Mason")
+		shot("board", "交给 Index")
 		tt.Key(0, ui.KeyEscape)
 		if strings.Contains(strings.Join(tt.Texts(), "\n"), "加载失败") {
 			t.Error("board shows a load failure")

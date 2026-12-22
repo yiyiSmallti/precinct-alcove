@@ -114,3 +114,40 @@ func TestExtensionReviewKey(t *testing.T) {
 		t.Error("what an editor opens is not what is reviewed")
 	}
 }
+
+func TestWebPageDeclarations(t *testing.T) {
+	files := map[string]bool{"web/index.html": true, "web/main.js": true}
+	check := func(raw string) error {
+		t.Helper()
+		var c Contributions
+		if err := json.Unmarshal([]byte(raw), &c); err != nil {
+			t.Fatal(err)
+		}
+		return c.Check(false, files)
+	}
+	const page = `{"id":"home","title":"首页","entry":"web/index.html"}`
+	if err := check(`{"pages":[` + page + `],"commands":[{"id":"open","title":"打开","action":"page.open","target":"home"}]}`); err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{
+		`{"pages":[{"id":"home","title":"首页","entry":"web/main.js"}]}`,
+		`{"pages":[{"id":"home","title":"首页","entry":"web/missing.html"}]}`,
+		`{"pages":[{"id":"home","title":"首页","entry":"../index.html"}]}`,
+		`{"pages":[{"id":"home","title":"首页","entry":"https://example.com/index.html"}]}`,
+		`{"pages":[{"id":"home","title":"","entry":"web/index.html"}]}`,
+		`{"pages":[{"id":"home","title":"首页","entry":"web/index.html","icon":"skull"}]}`,
+		`{"pages":[` + page + `,` + page + `]}`,
+		`{"pages":[` + page + `],"commands":[{"id":"open","title":"打开","action":"page.open","target":"other"}]}`,
+	} {
+		if check(raw) == nil {
+			t.Error("accepted", raw)
+		}
+	}
+	key := func(entry string) string {
+		return (&Contributions{Pages: []WebPage{{Named: Named{ID: "home"}, Entry: entry}}}).ReviewKey()
+	}
+	var none *Contributions
+	if key("a.html") == none.ReviewKey() || key("a.html") == key("b.html") {
+		t.Error("a new page is not reviewed")
+	}
+}

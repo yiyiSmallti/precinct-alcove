@@ -68,11 +68,12 @@ func TestBotDiscussionIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 写手 names 审阅 in its reply: members do not bring in each other.
 	if err = a.SendRoom(ctx, r.ID, "@写手 写一份提纲"); err != nil {
 		t.Fatal(err)
 	}
 	rooms, err := a.BotRooms()
-	if err != nil || len(rooms) != 1 || len(rooms[0].Posts) != 3 || rooms[0].Posts[2].Text != "已检查" {
+	if err != nil || len(rooms) != 1 || len(rooms[0].Posts) != 2 {
 		t.Fatal(err, rooms)
 	}
 	if err = a.SavePatrol(b.ID, Patrol{On: true}); err != nil {

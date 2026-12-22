@@ -254,7 +254,7 @@ func (s *Shell) savePanelSeen(gen int, keys []string) {
 const waitingNote = "alcove:waiting"
 
 // waitSum is what 待处理 holds, as every surface that speaks of it reads
-// it: 看板's badge in the sidebar, the board's 待处理 N, the rail's dot, the
+// it: 看板's badge in the sidebar, the board's 待处理 N, its switch's dot, the
 // home page's line, a task's overview, the palette, the dock's count and the
 // alerts count all of it (every entry of 待处理, waitingWhere), in one colour
 // (status.go's 待处理). Index's line counts only her share (indexWaiting):

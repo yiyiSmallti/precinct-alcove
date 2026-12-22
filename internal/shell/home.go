@@ -1,7 +1,6 @@
 package shell
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -12,7 +11,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fileops"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
@@ -70,11 +68,7 @@ func (s *Shell) homeBody(c *ui.Context, pal *palette, v *wsView, name string, as
 				ui.Column(c).Width(pal.chatW()).MaxWidthPercent(100).Gap(12).Children(func() {
 					ui.Column(c).Gap(8).Padding(0, 0, 8).Children(func() {
 						serifTitle(c, tx("要做什么？"), titleHero)
-						description := fmt.Sprintf(tx("描述一个任务，Alcove 会在「%s」里完成；要动文件夹外的东西会先问你。"), name)
-						if ct, ok := s.draftBot(v); ok {
-							description = fmt.Sprintf(tx("描述一个任务，「%s」会在「%s」里完成；要动文件夹外的东西会先问你。"), ct.Name, name)
-						}
-						openingBody(c, description).MaxWidth(pal.chatW())
+						openingBody(c, fmt.Sprintf(tx("描述一个任务，Alcove 会在「%s」里完成；要动文件夹外的东西会先问你。"), name)).MaxWidth(pal.chatW())
 					})
 					s.homeLayerCompactCard(c, pal, v)
 					if len(s.creds) == 0 && v.ws.OwnerName() == workspace.Personal && !strings.HasPrefix(v.draftRuntime, draftTerminal) && !s.nativeModel(v, nil) {
@@ -93,11 +87,7 @@ func (s *Shell) homeBody(c *ui.Context, pal *palette, v *wsView, name string, as
 					s.orgDraftWriteLine(c, pal, v)
 					s.sessionNotice(c, v)
 					s.worktreeHint(c, pal, v)
-					s.composer(c, pal, v, nil, &v.draft, "new:"+v.ws.ID, tx("例如：把 data/ 下的报表汇总成季度报告"), 3, v.handing, func(text string) {
-						if ct, ok := s.draftBot(v); ok {
-							s.handToBot(v, ct, text)
-							return
-						}
+					s.composer(c, pal, v, nil, &v.draft, "new:"+v.ws.ID, tx("例如：把 data/ 下的报表汇总成季度报告"), 3, false, func(text string) {
 						s.sendComposer(v, nil, text)
 					}, nil)
 					s.waitingHere(c, pal, v)
@@ -206,56 +196,6 @@ func (s *Shell) homeStarts(c *ui.Context, pal *palette, v *wsView) {
 			}
 		})
 	})
-}
-
-// draftBot is the bot the new task goes to, if one is picked and is
-// still a contact.
-func (s *Shell) draftBot(v *wsView) (app.Contact, bool) {
-	if v.draftBot == "" {
-		return app.Contact{}, false
-	}
-	for _, ct := range s.otherContacts() {
-		if ct.Home+"/"+ct.ID == v.draftBot {
-			return ct, true
-		}
-	}
-	return app.Contact{}, false
-}
-
-// handToBot gives the new task to a bot: a card bound to this workspace,
-// the first line its title and the words its body; the bot's page then
-// shows its conversation and the card in its hands.
-func (s *Shell) handToBot(v *wsView, ct app.Contact, text string) {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return
-	}
-	if v.handing {
-		if v.draft == "" {
-			setDraft(&v.draft, text) // the box cleared it; keep it for after
-		}
-		return
-	}
-	title, _, _ := strings.Cut(text, "\n")
-	title = clipRunes(strings.TrimSpace(title), 60)
-	v.handing, v.err = true, ""
-	wsID := v.ws.ID
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		_, err := s.App.CreateCard(ctx, app.CardInput{Title: title, Body: text, Assignee: ct.ID, Home: ct.Home, WorkspaceID: wsID})
-		s.post(func() {
-			v.handing = false
-			if err != nil {
-				v.err = tx("没交给「") + ct.Name + "」：" + err.Error()
-				if v.draft == "" {
-					setDraft(&v.draft, text)
-				}
-				return
-			}
-			s.openBot(ct)
-		})
-	}()
 }
 
 // waitingHere is, on the new-task page, what of the workspace waits on the

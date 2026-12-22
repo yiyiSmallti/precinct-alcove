@@ -33,6 +33,9 @@ func describeContributions(x *pkg.Contributions) string {
 	for _, v := range x.Panels {
 		lines = append(lines, tx("面板 · ")+v.Title)
 	}
+	for _, v := range x.Pages {
+		lines = append(lines, tx("网页（在窗口里显示插件自己的页面）· ")+v.Title)
+	}
 	for _, v := range x.Status {
 		lines = append(lines, tx("状态栏 · ")+v.Text)
 	}

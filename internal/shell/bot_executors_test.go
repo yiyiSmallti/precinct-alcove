@@ -5,12 +5,13 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
-// The menu stays reachable even with no grants. Native and managed modes
-// are separate grants, and adding a contact must not replace either one.
-func TestBotPageTicksExecutors(t *testing.T) {
+// A bot's box picks the runtime that drives its work, native and managed
+// apart; its settings no longer list who it may hand work to.
+func TestBotPicksRuntime(t *testing.T) {
 	s, tt := newShell(t)
 	tt.SetSize(1280, 900)
 	autoBot(t, s, "helper", "小助手")
@@ -33,53 +34,59 @@ func TestBotPageTicksExecutors(t *testing.T) {
 		}
 		tt.Frame()
 	}
-	check := func(assign, exec []string) {
+	check := func(exec ...string) {
 		t.Helper()
 		until(t, tt, s, func() bool {
-			return !s.botChatState(s.page).savingAccess && !s.bots.loading
+			return !s.botChatState(s.page).savingRuntime && !s.bots.loading
 		})
 		b, err := s.App.Bots.Get("helper")
-		if err != nil || !slices.Equal(b.Permissions.Assign, assign) || !slices.Equal(b.Hands.Executors, exec) {
-			t.Fatalf("saved assignments %v, executors %v, error %v", b.Permissions.Assign, b.Hands.Executors, err)
+		if err != nil || !slices.Equal(b.Hands.Executors, exec) {
+			t.Fatalf("saved executors %v, error %v", b.Hands.Executors, err)
 		}
 	}
-	const add = "添加 Bot 或运行时"
-	click(add)
-	if !tt.HasText("可交给") || !tt.HasText("可交给的 Bot") || tt.HasText("Pi") || !tt.HasText("Codex · 本机") {
+	if tt.HasText("可交给") || tt.HasText("添加 Bot 或运行时") || !tt.HasText("选择运行时") {
+		t.Fatalf("the bot's page: %v", tt.Texts())
+	}
+	click("运行时")
+	if tt.HasText("Pi") || !tt.HasText("Codex · 托管") || !tt.HasText("Codex · 本机") {
 		t.Fatalf("wrong choices: %v", tt.Texts())
 	}
-	shot(t, tt, "bot-add")
+	shot(t, tt, "bot-runtime-menu")
 	click("Codex · 本机")
-	check(nil, []string{"codex-native"})
-	click(add)
-	// Loom and Index also label sidebar buttons. Choose in the open menu.
-	tt.Key(0, ui.KeyHome)
-	tt.Key(0, ui.KeyEnter)
-	check([]string{"maker"}, []string{"codex-native"})
-	click(add)
+	check("codex-native")
+	tt.Frame()
+	if !tt.HasText("交给 Codex · 本机") {
+		t.Fatalf("the chip does not name the pick: %v", tt.Texts())
+	}
+	shot(t, tt, "bot-runtime")
+	click("运行时")
 	click("Codex · 托管")
-	check([]string{"maker"}, []string{"codex-native", "codex"})
-	openBotPage(s, "helper")
-	check([]string{"maker"}, []string{"codex-native", "codex"})
-	shot(t, tt, "bot-grants")
-	click("移除 Loom")
-	check(nil, []string{"codex-native", "codex"})
-	// A missing native mode keeps its own removal and installation chip.
+	check("codex")
+
+	// Two allowed in the editor stay until one is picked.
+	if _, err := s.App.SetBotExecutors("helper", []string{"codex-native", "codex"}); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.loadContacts()
+	s.mu.Unlock()
+	check("codex-native", "codex")
+	tt.Frame()
+	if !tt.HasText("交给 Codex · 本机、Codex · 托管") {
+		t.Fatalf("the chip hides one of two: %v", tt.Texts())
+	}
+	// One this device has not got is said to be missing, and replaceable.
 	s.mu.Lock()
 	s.availRuntimes[2].Ready = false
 	s.mu.Unlock()
 	tt.Frame()
-	if !tt.HasText("未安装") || !tt.HasText("安装") || tt.HasText("托管 · 本机") {
-		t.Fatalf("missing native runtime: %v", tt.Texts())
+	if !tt.HasText("Codex · 本机（未就绪）") {
+		t.Fatalf("a missing runtime reads as ready: %v", tt.Texts())
 	}
-	click("移除 Codex · 本机")
-	check(nil, []string{"codex"})
-	click("移除 Codex · 托管")
-	check(nil, nil)
-	click(add)
+	click("运行时")
+	// The sidebar names Index too: choose in the open menu.
 	tt.Key(0, ui.KeyHome)
-	tt.Key(0, ui.KeyDown)
-	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)
-	check(nil, []string{"index"})
+	tt.Frame()
+	check("index")
 }

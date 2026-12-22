@@ -59,8 +59,8 @@ func codingTask(ctx context.Context) bool {
 }
 
 // givesOutCode reports whether the bot whose folder dir is gives out coding
-// work: its hands run executors (each a coding task, see withTask) or it
-// may give cards to 编码. Its brain then gets pstack as those executors do,
+// work: its hands run executors (each a coding task, see withTask) or, as
+// Loom, it gives cards to 编码. Its brain then gets pstack as those executors do,
 // so the owner can ask it for /poteto-mode; the organisation's bots count
 // too, 编码's instance there among them.
 func (a *App) givesOutCode(dir string) bool {

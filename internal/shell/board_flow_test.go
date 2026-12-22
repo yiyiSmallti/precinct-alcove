@@ -13,6 +13,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
@@ -25,12 +26,16 @@ func boardClick(t *testing.T, tt *ui.Tester, label string) {
 }
 
 // Both entry points should land on the same draft, ready for typing. A
-// menu choice changes the assignee without creating a card before Enter.
+// menu choice changes the runtime without starting a task before Enter.
 func TestBoardFlowNewTask(t *testing.T) {
 	s, tt := newShell(t)
 	v := taskPage(t, s, t.TempDir())
 	s.mu.Lock()
 	s.bots.contacts = []app.Contact{{ID: "code", Home: "here", Name: "Mason"}}
+	s.availRuntimes = []alrt.ProviderInfo{
+		{Kind: alrt.KindIndex, Title: "Index", Builtin: true, Ready: true},
+		{Kind: "claude-code", Title: "Claude Code", Ready: true},
+	}
 	s.page = PageTasks
 	s.mu.Unlock()
 	tt.Frame()
@@ -40,20 +45,17 @@ func TestBoardFlowNewTask(t *testing.T) {
 	tt.Key(ui.Cmd, ui.Key2)
 	tt.Frame()
 	boardClick(t, tt, "新建")
-	boardClick(t, tt, "交给 Mason")
+	if tt.HasText("交给 Mason") {
+		t.Fatalf("a bot is among the runtimes: %v", tt.Texts())
+	}
+	boardClick(t, tt, "交给 Claude Code")
 	tt.Type("和风险")
 	tt.Frame()
 	s.mu.Lock()
-	page, bot, draft := s.page, v.draftBot, v.draft
-	// A background refresh may replace the planted contact with the app's
-	// own list, which homes Mason on this device: the choice is Mason either way.
-	picked := false
-	for _, ct := range s.bots.contacts {
-		picked = picked || (ct.ID == "code" && bot == ct.Home+"/"+ct.ID)
-	}
+	page, kind, draft := s.page, v.draftRuntime, v.draft
 	s.mu.Unlock()
-	if page != pageWS+v.ws.ID || !picked || draft != "本周进度和风险" {
-		t.Fatalf("page=%q, bot=%q, draft=%q", page, bot, draft)
+	if page != pageWS+v.ws.ID || kind != "claude-code" || draft != "本周进度和风险" {
+		t.Fatalf("page=%q, runtime=%q, draft=%q", page, kind, draft)
 	}
 	if tt.HasText("或者，从这些开始") || tt.HasText("最近的任务") || tt.HasText("看看最近的改动有没有问题") || tt.HasText("最近的个人任务") {
 		t.Fatal(tt.Texts())
@@ -70,8 +72,8 @@ func TestBoardFlowNewTask(t *testing.T) {
 	boardClick(t, tt, "交给 Index")
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if v.draftBot != "" || !strings.HasPrefix(v.draft, draft+"\n\n") || !strings.Contains(v.draft, "核对安装包签名") || len(v.tasks) != 1 || v.current != "" {
-		t.Fatalf("unexpected draft or submission: bot=%q draft=%q tasks=%d", v.draftBot, v.draft, len(v.tasks))
+	if v.draftRuntime != "" || !strings.HasPrefix(v.draft, draft+"\n\n") || !strings.Contains(v.draft, "核对安装包签名") || len(v.tasks) != 1 || v.current != "" {
+		t.Fatalf("unexpected draft or submission: runtime=%q draft=%q tasks=%d", v.draftRuntime, v.draft, len(v.tasks))
 	}
 }
 
@@ -155,7 +157,7 @@ func TestBoardFlowRenameAndCompactFilters(t *testing.T) {
 	}
 	tt.Frame()
 	boardClick(t, tt, "重命名")
-	if rect, ok := tt.Find("重命名任务"); !ok || rect.X < sideW+railW {
+	if rect, ok := tt.Find("重命名任务"); !ok || rect.X < sideW {
 		t.Fatalf("editor is not in the board: %v", rect)
 	}
 	tt.Type("取消此名称")

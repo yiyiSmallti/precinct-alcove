@@ -23,8 +23,7 @@ func (s *Shell) showsWorkMode(v *wsView, t *taskView) bool {
 		return false
 	}
 	if t == nil {
-		_, bot := s.draftBot(v)
-		return !bot
+		return true
 	}
 	return t.meta.HeldBy == "" && t.meta.HandedTo == "" && !s.readOnly(t)
 }

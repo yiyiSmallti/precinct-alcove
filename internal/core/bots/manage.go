@@ -52,7 +52,6 @@ func (s *Store) SaveEditor(e Editor) (Bot, error) {
 	}
 	d := cur.Def
 	d.Signature, d.Skills, d.Tools, d.MCPOff, d.Triggers = e.Signature, e.Skills, e.Tools, e.MCPOff, e.Triggers
-	d.Permissions.Assign = e.Permissions.Assign
 	d.Hands.Executors = e.Hands.Executors
 	if err := Validate(d); err != nil {
 		return Bot{}, err

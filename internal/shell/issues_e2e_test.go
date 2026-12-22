@@ -210,7 +210,7 @@ func issuePage(t *testing.T, remotes ...string) (*Shell, *ui.Tester, *fakeTracke
 	s.workspaces, s.page = append(s.workspaces, ws...), PageTasks
 	s.mu.Unlock()
 	tt.Frame()
-	clickOn(t, tt, "Issue")
+	openMore(t, tt, "Issue")
 	until(t, tt, s, func() bool {
 		return len(s.issues.items) == 25 && !s.issues.probeJob.running() && !s.issues.metaJob.running()
 	})

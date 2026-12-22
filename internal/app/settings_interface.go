@@ -2,13 +2,14 @@ package app
 
 // InterfaceOptions are the user's choices for what the window shows and what asks first. Zero values are the defaults.
 type InterfaceOptions struct {
-	// HiddenNav are the sidebar's and the rail's entries put away, by key
+	// HiddenNav are the sidebar's entries, its menu's too, put away, by key
 	// (shell.navEntries). The palette and the shortcuts still open them.
 	HiddenNav []string `json:"hiddenNav,omitempty"`
 	// SidebarWidth is "narrow", "wide" or "" (standard).
 	SidebarWidth string `json:"sidebarWidth,omitempty"`
-	// BotsFolded folds the bots away under their heading in the sidebar.
-	BotsFolded bool `json:"botsFolded,omitempty"`
+	// TasksOpen lists the tasks under the bots in the sidebar; they are folded
+	// under one line until the user opens them.
+	TasksOpen bool `json:"tasksOpen,omitempty"`
 	// TaskDetail gives a task in the sidebar a second line.
 	TaskDetail bool `json:"taskDetail,omitempty"`
 	// SideOpen opens the right column when a task is first shown.
