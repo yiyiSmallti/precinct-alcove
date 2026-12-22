@@ -85,7 +85,12 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 	row.Padding(gutter).Gap(gutter).AlignItems(ui.Stretch).Children(func() {
 		sum := s.waitingSummary("")
 		s.setDockBadge(sum.n, false)
-		shown := s.sidebarShown(c)
+		shown, rail := s.sidebarShown(c), s.sidebarRailed(c)
+		headLeft := float32(gutter)
+		if rail {
+			headLeft += railW + gutter
+			ui.Column(c).Key("rail").Width(railW).Shrink(0).Background(pal.sidebar).Children(func() { s.sidebarRail(c, pal) })
+		}
 		if shown {
 			ui.Column(c).Key("sidebar").Width(s.sidebarWidth()).Shrink(0).Background(pal.sidebar).Children(func() { s.sidebar(c, pal, sum) })
 		}
@@ -93,7 +98,7 @@ func (s *Shell) window(c *ui.Context, pal *palette, row ui.Element) {
 		// the caret, as the sidebar comes and goes.
 		ui.Column(c).Key("page").Grow(1).Basis(0).MinWidth(0).Children(func() {
 			if !shown {
-				s.foldedHead(c, pal, sum)
+				s.foldedHead(c, pal, sum, headLeft)
 			}
 			ui.Row(c).Key("sheets").Grow(1).Basis(0).MinHeight(0).Gap(gutter).AlignItems(ui.Stretch).Children(func() { s.pageInFront(c, pal) })
 		})

@@ -89,10 +89,8 @@ type botsState struct {
 	detailW   float32
 	diffW     float32
 	diffTreeW float32
-	// localLaunching / localErr track directory-picker CLI launches on a
-	// local-agent page.
-	localLaunching bool
-	localErr       string
+	// localErr is why a local agent's new conversation did not start.
+	localErr string
 }
 
 // botAutomation is the small form a bot's page opens to give it a schedule
@@ -294,8 +292,12 @@ func (s *Shell) loadContacts() {
 	}()
 }
 
-// openBot shows a contact's conversation and marks it read.
+// openBot shows a contact's conversation and marks it read. A coding CLI's
+// is the latest one held with it in the default folder.
 func (s *Shell) openBot(ct app.Contact) {
+	if ct.Source == bots.SourceLocalAgent && s.openLocalAgentChat(ct) {
+		return
+	}
 	s.page = botPage(ct.Home, ct.ID)
 	s.bots.localErr = ""
 	delete(s.bots.marking, s.page)

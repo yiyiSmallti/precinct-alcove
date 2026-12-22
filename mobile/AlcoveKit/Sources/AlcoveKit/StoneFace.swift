@@ -5,6 +5,8 @@ import Foundation
 /// `"builtin:<name>"`; bots without one get a deterministic stone from their id.
 public struct StoneFace: Equatable, Hashable, Sendable {
     public static let prefix = "stone:"
+    /// The same stone, drawn flat in the desktop window.
+    public static let flatPrefix = "flat:"
 
     public enum Shape: String, CaseIterable, Sendable {
         case pebble
@@ -78,8 +80,8 @@ public struct StoneFace: Equatable, Hashable, Sendable {
         guard let raw = avatar?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             return nil
         }
-        if raw.hasPrefix(prefix) {
-            let rest = raw.dropFirst(prefix.count)
+        if let named = [prefix, flatPrefix].first(where: { raw.hasPrefix($0) }) {
+            let rest = raw.dropFirst(named.count)
             let parts = rest.split(separator: "/", maxSplits: 1)
             guard parts.count == 2,
                   let sh = Shape(rawValue: String(parts[0])),

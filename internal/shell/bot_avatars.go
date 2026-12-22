@@ -12,10 +12,11 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/stoneface"
 )
 
-// The bots' pictures are little stones with eyes, drawn here: bot.json's
-// avatar names a shape and a colour (Loom picks them, the owner can change
-// them); without one, the bot's id picks them, so a bot keeps its face
-// across restarts and devices.
+// The bots' pictures are little plush creatures, each in its own colour:
+// bot.json's avatar names a shape and a colour (Loom picks them, the owner
+// can change them); without one, the bot's id picks them, so a bot keeps its
+// face across restarts and devices. The shape shows once the owner asks for
+// the flat drawing (stoneface.FlatPrefix).
 
 // stoneSize is the side a stone is drawn at; the window scales it down.
 const stoneSize = 128
@@ -66,7 +67,18 @@ func botFaceOf(ct app.Contact) stoneface.Face {
 	if ct.ID == bots.IndexID {
 		return stoneface.Index
 	}
-	return stoneface.ForID(ct.ID)
+	f := stoneface.ForID(ct.ID)
+	if id, ok := localAgentID(ct); ok && localAgentColours[id] != "" {
+		f.Colour = localAgentColours[id]
+	}
+	return f
+}
+
+// localAgentColours are the colours of the coding agents most often installed
+// side by side: their ids alone pick greens too alike to tell apart.
+var localAgentColours = map[string]string{
+	"claude": "ochre", "codex": "jade", "agy": "lapis", "gemini": "aqua",
+	"pi": "rose", "opencode": "obsidian", "copilot": "amethyst", "cursor-agent": "granite",
 }
 
 // localAgentID is the catalog agent a bot is the local CLI of (Claude
@@ -91,13 +103,14 @@ func (s *Shell) botAvatar(ct app.Contact) *ui.Bitmap {
 	return stoneBitmap(botFaceOf(ct))
 }
 
-// botPicture draws the uploaded image first, then the selected Plush or Flat face.
+// botPicture draws the uploaded image first, then the face: the plush, unless
+// the owner chose the flat drawing.
 func (s *Shell) botPicture(c *ui.Context, ct app.Contact, size float32) {
 	if b := s.bots.faces[ct.Home+"/"+ct.ID]; b != nil {
 		avatar(c, b, size)
 		return
 	}
-	if ct.Avatar == app.PlushNexoAvatar {
+	if !stoneface.IsFlat(ct.Avatar) {
 		s.plushFace(c, ct, s.botMood(ct), size)
 		return
 	}
@@ -136,33 +149,40 @@ func (s *Shell) avatarMenu(c *ui.Context, pal *palette, ct app.Contact) {
 	b.PopoverMenuButton(func(m *ui.Menu) {
 		cur := botFaceOf(ct)
 		stone := ct.AvatarFile == ""
-		plushOn := ct.Avatar == app.PlushNexoAvatar
+		nexo := ct.Avatar == app.PlushNexoAvatar
+		plushOn := !stoneface.IsFlat(ct.Avatar)
 		if stone {
 			m.Submenu(tx("Style"), func(m *ui.Menu) {
 				if m.Item(tx("Flat")).Radio(!plushOn).Chosen() && plushOn {
-					s.setAvatar(ct, stoneface.Face{Shape: cur.Shape, Colour: cur.Colour}.String(), "")
+					s.setAvatar(ct, cur.Flat(), "")
 				}
 				if m.Item(tx("Plush")).Radio(plushOn).Chosen() && !plushOn {
-					s.setAvatar(ct, app.PlushNexoAvatar, "")
+					s.setAvatar(ct, cur.String(), "")
 				}
 			})
 			m.Submenu(tx("Plush character"), func(m *ui.Menu) {
-				if m.Item(tx("Nexo")).Radio(plushOn).Chosen() {
+				if m.Item(tx("Nexo")).Radio(nexo).Chosen() {
 					s.setAvatar(ct, app.PlushNexoAvatar, "")
 				}
 			})
 		}
 		m.Submenu(tx("形状"), func(m *ui.Menu) {
 			for _, sh := range bloubShapeChoices {
-				if m.Item(tx(sh.label)).Radio(stone && bloubShape(cur) == sh.id).Chosen() {
-					s.setAvatar(ct, stoneface.Face{Shape: sh.stone, Colour: cur.Colour}.String(), "")
+				if m.Item(tx(sh.label)).Radio(stone && !plushOn && bloubShape(cur) == sh.id).Chosen() {
+					s.setAvatar(ct, stoneface.Face{Shape: sh.stone, Colour: cur.Colour}.Flat(), "")
 				}
 			}
 		})
 		m.Submenu(tx("颜色"), func(m *ui.Menu) {
 			for _, co := range bloubColorChoices {
-				if m.Item(tx(co.label)).Radio(stone && bloubColor(cur) == bloubColor(stoneface.Face{Colour: co.stone})).Chosen() {
-					s.setAvatar(ct, stoneface.Face{Shape: cur.Shape, Colour: co.stone}.String(), "")
+				if m.Item(tx(co.label)).Radio(stone && !nexo && bloubColor(cur) == bloubColor(stoneface.Face{Colour: co.stone})).Chosen() {
+					// The style stays: the plush is dyed, the flat one filled.
+					f := stoneface.Face{Shape: cur.Shape, Colour: co.stone}
+					if plushOn {
+						s.setAvatar(ct, f.String(), "")
+					} else {
+						s.setAvatar(ct, f.Flat(), "")
+					}
 				}
 			}
 		})

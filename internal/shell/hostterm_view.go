@@ -366,6 +366,7 @@ func (s *Shell) hostTerminalView(c *ui.Context, pal *palette, v *wsView, tk *tas
 				}
 			})
 		}
+		s.newAgentChatButton(c, v, tk)
 		if wideActions {
 			s.switchAgentButton(c, pal, v, tk)
 		}

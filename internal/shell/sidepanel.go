@@ -626,16 +626,30 @@ func (s *Shell) sheetW(c *ui.Context) float32 {
 		return s.deskWidth
 	}
 	w, _ := c.Size()
-	w -= 2 * gutter
-	if s.sidebarShown(c) {
-		w -= s.sidebarWidth() + gutter
+	return w - 2*gutter - s.sidebarTakes(c)
+}
+
+// sidebarTakes is the width the sidebar, whole or folded to its rail, takes
+// from the page, the gutter between them included.
+func (s *Shell) sidebarTakes(c *ui.Context) float32 {
+	switch {
+	case s.sidebarShown(c):
+		return s.sidebarWidth() + gutter
+	case s.sidebarRailed(c):
+		return railW + gutter
 	}
-	return w
+	return 0
+}
+
+// sidebarRailed reports whether the sidebar is folded to the bots' pictures.
+// Settings has a directory of its own and no rail beside it.
+func (s *Shell) sidebarRailed(c *ui.Context) bool {
+	return s.page != PageSettings && !s.sidebarShown(c)
 }
 
 // sidebarShown reports whether the window draws the sidebar's list: folded
-// away by hand, or a window under narrowWin, leaves its head as a row over the page and
-// gives the page the width. A window too narrow to show the list beside the page
+// by hand, or a window under narrowWin, leaves the bots' pictures (sidebarRail)
+// and its head as a row over the page, and gives the page the width. A window too narrow to show the list beside the page
 // still shows it when the switch there asks for it, which is the way back
 // once either the person or the width has folded it.
 func (s *Shell) sidebarShown(c *ui.Context) bool {
@@ -647,7 +661,7 @@ func (s *Shell) sidebarShown(c *ui.Context) bool {
 	if s.sidebarOn {
 		return true
 	}
-	if s.sidebarOff {
+	if s.sidebarOff || s.deviceSettings().Interface.SidebarFolded {
 		return false
 	}
 	w, _ := c.Size()

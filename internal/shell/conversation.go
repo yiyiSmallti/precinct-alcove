@@ -111,6 +111,7 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 		if !narrowHeader {
 			tk.chat.reader.buttons(c, pal)
 		}
+		s.newAgentChatButton(c, v, tk)
 		// The bot whose work it is (ownerOf): the one that dispatched it, or
 		// whose card's hand runs it; a bot not among the contacts by name.
 		if o, ok := s.ownerOf(v, tk); ok {

@@ -70,7 +70,7 @@ func TestSidebarShowsIndexAndTheBots(t *testing.T) {
 }
 
 // TestLocalAgentBotsInSidebar: detected local agents registered via
-// SyncLocalAgentBots show up in the sidebar bot strip and open their page.
+// SyncLocalAgentBots show up in the sidebar bot strip and open their chat.
 func TestLocalAgentBotsInSidebar(t *testing.T) {
 	s, tt := newShell(t)
 	offSettings(s)
@@ -103,8 +103,8 @@ func TestLocalAgentBotsInSidebar(t *testing.T) {
 	}
 	until(t, tt, s, func() bool { return !s.bots.loading })
 	tt.Frame()
-	if !tt.HasText("选择目录启动") || !tt.HasText("本机 CLI") {
-		t.Fatalf("local agent directory launcher did not open; texts: %v", tt.Texts())
+	if _, ok := tt.Find("消息"); !ok || !tt.HasText("本机 CLI") {
+		t.Fatalf("the local agent's chat did not open; texts: %v", tt.Texts())
 	}
 	if tt.HasText("Gemini CLI 的设定") || tt.HasText("执行者") {
 		t.Fatalf("local agent should not show LLM bot settings; texts: %v", tt.Texts())

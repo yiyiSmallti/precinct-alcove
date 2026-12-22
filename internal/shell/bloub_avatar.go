@@ -26,11 +26,6 @@ var bloubSVGCache struct {
 	items map[string]*ui.SVG
 }
 
-var bloubPlushCache struct {
-	sync.Mutex
-	items map[string]*ui.Bitmap
-}
-
 type bloubState string
 
 type bloubChoice struct {
@@ -158,28 +153,6 @@ func bloubSVG(shape string, state bloubState, frame int, color, paper string) *u
 	return svg
 }
 
-func bloubPlushBitmap(character string, state bloubState, frame int) *ui.Bitmap {
-	key := character + "|" + string(state) + "|" + strconv.Itoa(frame)
-	bloubPlushCache.Lock()
-	defer bloubPlushCache.Unlock()
-	if bloubPlushCache.items == nil {
-		bloubPlushCache.items = map[string]*ui.Bitmap{}
-	}
-	if b := bloubPlushCache.items[key]; b != nil {
-		return b
-	}
-	raw, err := bloubAssets.ReadFile("bloub-assets/plush/" + string(state) + "-" + strconv.Itoa(frame) + ".png")
-	if err != nil {
-		return nil
-	}
-	b, err := ui.DecodeBitmap(raw)
-	if err != nil {
-		return nil
-	}
-	bloubPlushCache.items[key] = b
-	return b
-}
-
 func (s *Shell) bloubFace(c *ui.Context, ct app.Contact, f stoneface.Face, mood faceMood, size float32) {
 	state := bloubStateForMood(mood)
 	still := s.faces.still || c.Preferences().ReduceMotion || s.settings.Appearance.ReduceMotion
@@ -222,10 +195,15 @@ func (s *Shell) plushFace(c *ui.Context, ct app.Contact, mood faceMood, size flo
 		frame = int(elapsed / step)
 		c.After(step - elapsed%step)
 	}
-	b := bloubPlushBitmap(ct.Avatar, state, frame)
+	dye := ""
+	if ct.Avatar != app.PlushNexoAvatar {
+		dye = bloubColor(botFaceOf(ct))
+	}
+	b := plushBitmap(dye, state, frame)
 	if b == nil {
 		s.bloubFace(c, ct, botFaceOf(ct), mood, size)
 		return
 	}
-	avatar(c, b, size)
+	// The fur's own outline is the picture's: no circle cuts its corners.
+	ui.Image(c, b).Fit(ui.Contain).Size(size, size).Shrink(0)
 }

@@ -107,3 +107,48 @@ func TestNarrowWindowKeepsTheWayBack(t *testing.T) {
 		t.Fatalf("the sidebar did not fold away again; texts: %v", tt.Texts())
 	}
 }
+
+// TestFoldedSidebarKeepsTheFaces: folded, the sidebar is the bots' pictures
+// alone, each still opening its conversation, and it stays folded the next
+// time the window opens.
+func TestFoldedSidebarKeepsTheFaces(t *testing.T) {
+	s, tt := newShell(t)
+	offSettings(s)
+	tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
+	tt.SetSize(1280, 860)
+	s.mu.Lock()
+	s.loadContacts()
+	s.mu.Unlock()
+	until(t, tt, s, func() bool { return len(s.bots.contacts) > 1 && !s.bots.loading })
+	tt.Frame()
+	if err := tt.Click("收起侧栏"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Move(900, 600)
+	tt.Frame()
+	for _, name := range []string{s.agentName(), "Loom", "Mason"} {
+		r, ok := tt.Find(name)
+		if !ok || r.X < gutter || r.X+r.W > gutter+railW {
+			t.Errorf("%s's picture is at %v (%v), not on the rail", name, r, ok)
+		}
+	}
+	if r := deskRect(t, tt, "展开侧栏"); r.X < 78 {
+		t.Errorf("the way back is under the window's buttons: %v", r)
+	}
+	shot(t, tt, "sidebar-rail")
+	if err := tt.Click("Loom"); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	ct, ok := s.contact(s.page)
+	folded := s.settings.Interface.SidebarFolded
+	s.sidebarOff, s.sidebarOn = false, false // as the window opens anew
+	s.mu.Unlock()
+	if !ok || ct.ID != "maker" {
+		t.Errorf("Loom's picture opened %q", ct.ID)
+	}
+	tt.Frame()
+	if !folded || sidebarDrawn(tt) {
+		t.Errorf("the fold is not remembered (saved %v)", folded)
+	}
+}

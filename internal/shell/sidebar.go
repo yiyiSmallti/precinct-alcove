@@ -61,11 +61,23 @@ func (s *Shell) sidebarHead(c *ui.Context, pal *palette, sum waitSum) {
 	})
 }
 
-// foldedHead is what is left of the sidebar while it is put away (by hand, by
-// the window's width, or for settings): one row over the page, with the way
-// back first and 看板's count still in sight.
-func (s *Shell) foldedHead(c *ui.Context, pal *palette, sum waitSum) {
-	ui.Row(c).Key("folded-head").Height(headHeight(c)).Padding(0, 8, 0, max(0, c.TitleBar().Left-gutter)).Gap(4).Shrink(0).
+// railW is the sidebar's width folded: the bots' pictures and nothing else.
+const railW float32 = rosterFace + 2*8
+
+// sidebarRail is the sidebar folded: the bots' pictures in the list's order,
+// a click on one opening its conversation, their names on hover. The window's
+// own buttons keep the room over it.
+func (s *Shell) sidebarRail(c *ui.Context, pal *palette) {
+	ui.Box(c).Key("rail-head").Height(headHeight(c)).Shrink(0).DragWindow()
+	s.botRoster(c, pal, true)
+}
+
+// foldedHead is what is left of the sidebar's head while it is folded (by
+// hand, by the window's width, or for settings): one row over the page, with
+// the way back first and 看板's count still in sight. left is the room
+// between the window's edge and the row.
+func (s *Shell) foldedHead(c *ui.Context, pal *palette, sum waitSum, left float32) {
+	ui.Row(c).Key("folded-head").Height(headHeight(c)).Padding(0, 8, 0, max(0, c.TitleBar().Left-left)).Gap(4).Shrink(0).
 		AlignItems(ui.Center).DragWindow().Children(func() {
 		s.sidebarSwitch(c, pal, sum)
 		s.searchButton(c, pal)
@@ -81,8 +93,8 @@ func (s *Shell) searchButton(c *ui.Context, pal *palette) {
 	}
 }
 
-// sidebarSwitch folds the sidebar away to give the page its width, and brings
-// it back. A window too narrow for the list beside the page folds it by
+// sidebarSwitch folds the sidebar to the bots' pictures to give the page its
+// width, and brings it back; folded by hand, it is still so the next time. A window too narrow for the list beside the page folds it by
 // itself, but the switch stays: folded by hand or by the window's width, the
 // way back is this same button.
 func (s *Shell) sidebarSwitch(c *ui.Context, pal *palette, sum waitSum) {
@@ -111,6 +123,9 @@ func (s *Shell) sidebarSwitch(c *ui.Context, pal *palette, sum waitSum) {
 	}
 	s.sidebarOff = shown
 	s.sidebarOn = !shown
+	if w, _ := c.Size(); w >= narrowWin && s.deviceSettings().Interface.SidebarFolded != shown {
+		s.setInterface(func(o *app.InterfaceOptions) { o.SidebarFolded = shown })
+	}
 }
 
 // cornerDot is a mark on the corner of an icon button.
@@ -182,7 +197,7 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette, sum waitSum) {
 	t := c.Theme()
 	s.sidebarHead(c, pal, sum)
 	ui.Column(c).Padding(0, 8, 4).Shrink(0).Children(func() { s.botHeading(c, pal) })
-	s.botRoster(c, pal)
+	s.botRoster(c, pal, false)
 	s.taskSection(c, pal, sum)
 	ui.Column(c).Padding(8, 8, 8).Gap(4).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 		s.setupGuideSidebarEntry(c, pal)
@@ -929,7 +944,7 @@ func (s *Shell) underPlugins() bool {
 
 // indexRow is Index herself, first of the bots: her picture, what she is
 // doing, and when she last answered; a click opens her conversation.
-func (s *Shell) indexRow(c *ui.Context, pal *palette) {
+func (s *Shell) indexRow(c *ui.Context, pal *palette, rail bool) {
 	// Her line says what of 待处理 is hers (indexWaiting: what no bot owns),
 	// else what of hers is at work (indexWork), the same on every page. A
 	// bot's requests are on the bot's row, so her number can be smaller than
@@ -941,7 +956,11 @@ func (s *Shell) indexRow(c *ui.Context, pal *palette) {
 	if last, ok := s.indexLastReply(); ok {
 		at = rosterTime(last)
 	}
-	r := rosterRow(c, pal, rosterEntry{key: "index-card", name: s.agentName(), line: indexState(rt, sum, work), at: at,
+	line, tip := indexState(rt, sum, work), ""
+	if rail {
+		tip = s.agentName() + "\n" + line
+	}
+	r := rosterRow(c, pal, rosterEntry{key: "index-card", name: s.agentName(), line: line, at: at, tip: tip, rail: rail,
 		face: func() { s.indexPicture(c, rosterFace) }, on: page != "" && s.page == page, busy: work.running > 0})
 	if r.Clicked() {
 		s.openIndex()
@@ -1221,13 +1240,18 @@ func (s *Shell) botHeading(c *ui.Context, pal *palette) {
 }
 
 // botRoster is the bots, one row each: Index on top, then the others, those
-// at work or waiting on the user first, then by when they last spoke.
-func (s *Shell) botRoster(c *ui.Context, pal *palette) {
+// at work or waiting on the user first, then by when they last spoke. On the
+// rail each is its picture alone.
+func (s *Shell) botRoster(c *ui.Context, pal *palette, rail bool) {
 	ui.Scroll(c).Key("bots").Grow(1).Basis(0).MinHeight(0).Children(func() {
-		ui.Column(c).Padding(0, 8, 8).Gap(2).Children(func() {
-			s.indexRow(c, pal)
+		col := ui.Column(c).Padding(0, 8, 8).Gap(2)
+		if rail {
+			col.Padding(0, 0, 8)
+		}
+		col.Children(func() {
+			s.indexRow(c, pal, rail)
 			for _, ct := range s.sidebarBots() {
-				s.botRow(c, pal, ct)
+				s.botRow(c, pal, ct, rail)
 			}
 		})
 	})
@@ -1246,6 +1270,7 @@ type rosterEntry struct {
 	tags                     func() // at the end of the second line
 	on, busy, off            bool   // the page in front, at work, away
 	strong                   bool   // it has news
+	rail                     bool   // the picture alone, its tags on its corner
 }
 
 // rosterRow is one bot in the sidebar: its picture with a dot while it is at
@@ -1270,6 +1295,9 @@ func rosterRow(c *ui.Context, pal *palette, e rosterEntry) ui.Element {
 	if e.off {
 		r.Opacity(0.5)
 	}
+	if e.rail {
+		r.Justify(ui.Center)
+	}
 	r.Children(func() {
 		ui.Box(c).Size(rosterFace, rosterFace).Shrink(0).Children(func() {
 			e.face()
@@ -1277,7 +1305,13 @@ func rosterRow(c *ui.Context, pal *palette, e rosterEntry) ui.Element {
 				// design-value: 圆点: 半径是边长的一半
 				ui.Box(c).Size(10, 10).Radius(5).Background(pal.running).Border(2, ground).Absolute().Left(0).Top(0).Label(tx(wordRunning))
 			}
+			if e.rail && e.tags != nil {
+				ui.Row(c).Absolute().Right(-4).Top(-4).Children(e.tags)
+			}
 		})
+		if e.rail {
+			return
+		}
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, e.name).FontSize(13.5).FontWeight(600).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
@@ -1370,7 +1404,7 @@ func (s *Shell) indexWork() indexLoad {
 }
 
 // botRow is a bot in the sidebar: a click opens its conversation.
-func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
+func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact, rail bool) {
 	page := botPage(ct.Home, ct.ID)
 	waiting, running := s.botWork(ct)
 	reqs := s.requestsFor(ct)
@@ -1382,8 +1416,8 @@ func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact) {
 	if ct.Last != nil && !ct.Last.TS.IsZero() {
 		at = rosterTime(ct.Last.TS)
 	}
-	sel := s.page == page
-	r := rosterRow(c, pal, rosterEntry{key: page, name: ct.Name, line: line, at: at, tip: ct.Name + "\n" + line,
+	sel := s.page == page || s.localAgentInFront(ct)
+	r := rosterRow(c, pal, rosterEntry{key: page, rail: rail, name: ct.Name, line: line, at: at, tip: ct.Name + "\n" + line,
 		face: func() { s.botFace(c, ct, rosterFace) }, on: sel, busy: ct.Status == "busy" || len(running) > 0,
 		off: ct.Status == "offline" || ct.Status == "disabled", strong: ct.Unread > 0,
 		tags: func() {
@@ -1544,7 +1578,7 @@ type sidebarState struct {
 	sideRows      []ui.Rect       // the list's rows as the frame before laid them out (sideListFoot)
 	sideRowNew    bool            // a row of the list is laid out for the first time
 	sideListShape [3]float32      // the list's top, height and rows the frame before
-	sidebarOff    bool            // the sidebar is folded away
+	sidebarOff    bool            // the sidebar is folded
 	sidebarOn     bool            // the sidebar is asked for in a window too narrow for it
 	fromSettings  string          // the page settings went over, where its way back leads
 	wsFolded      map[string]bool // workspaces whose tasks the sidebar folds away
