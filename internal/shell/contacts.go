@@ -107,6 +107,7 @@ type botAutomation struct {
 
 // botChat is one bot's composer and what is being sent or clicked.
 type botChat struct {
+	next        nextPrompt
 	outputs     *botOutputList
 	doc         *chatDocument
 	docVersion  string
@@ -606,19 +607,8 @@ func (s *Shell) botComposer(c *ui.Context, pal *palette, ct app.Contact, ch *bot
 		editor: s.chatEditor(nil, nil, &ch.editor, func() []chatLine { return botLines(s.bots.convs[botPage(ct.Home, ct.ID)]) }),
 		input:  input, draft: draft, placeholder: placeholder, lines: 1,
 		busy: ch.sending, disabled: ct.Status == "disabled", compact: compact,
-		files: s.draftFiles(input),
-		history: func() []string {
-			// The bot conversation's own words, for the box's prediction.
-			var out []string
-			for _, m := range s.bots.convs[botPage(ct.Home, ct.ID)].Messages {
-				if m.From == "me" {
-					if text := botMessageText(m); strings.TrimSpace(text) != "" {
-						out = append(out, text)
-					}
-				}
-			}
-			return out
-		},
+		files:   s.draftFiles(input),
+		suggest: s.botSuggestion(ct, ch, compact),
 		send: func(text string) {
 			full, err := s.withAttachments(input, text)
 			if err != nil {

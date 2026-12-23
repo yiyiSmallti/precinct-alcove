@@ -315,6 +315,11 @@ func TestChatAsksModelService(t *testing.T) {
 	saveChat(t, s, tt, func(o *app.ChatOptions) { o.ModelTitles, o.SuggestPrompts = true, true })
 	finish()
 	until(t, tt, s, func() bool { return a.meta.Title == "修登录页" && a.chat.next.text == "补上测试" })
+	if len(asked) != 2 {
+		t.Fatalf("expected one title and one suggestion, got %d requests", len(asked))
+	}
+	<-asked
+	<-asked
 	if first == "修登录页" {
 		t.Fatal("title was there before")
 	}
@@ -330,8 +335,11 @@ func TestChatAsksModelService(t *testing.T) {
 	s.renameTask(v, a, "我起的名字")
 	s.mu.Unlock()
 	finish()
-	<-asked
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-asked:
+		t.Fatal("asked twice for the same turn")
+	case <-time.After(50 * time.Millisecond):
+	}
 	tt.Frame()
 	if a.meta.Title != "我起的名字" {
 		t.Fatalf("renamed to %q", a.meta.Title)

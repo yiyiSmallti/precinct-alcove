@@ -1,224 +1,148 @@
 package shell
 
 import (
+	"context"
 	"strings"
-	"unicode"
-	"unicode/utf8"
-
-	"github.com/egoist/mygo/ui"
+	"time"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
+	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
-// The box's prediction: what the user's own past words in this conversation
-// go on with, drawn as one dim line above the words; Tab puts it in. Local
-// only: no model is asked, nothing leaves the window, and nothing is sent by
-// itself.
-//
-// Ways it can go wrong, and what guards against each:
-//   - Tab lands on a key another part of the box wanted: an editor hook, the
-//     「/」 menu's slashKey and voice.takesKey run ahead of predictKey in
-//     every composer, so a key they take never comes here; the box's own
-//     next-message hint (suggest) asks for an empty box, where no
-//     prediction shows, and none is drawn while a command is being typed
-//     (predictRow);
-//   - a suffix drawn for words no longer in the box fills into words the
-//     user did not type: the drawn suffix only takes Tab on the very words
-//     it was drawn for, and words that ran ahead of the frame ask history
-//     again, the way the 「/」 menu re-matches its list (predictKey);
-//   - Enter fills instead of sending: only Tab fills, and Enter goes the way
-//     it went;
-//   - Esc meant for a panel above: the line takes Esc only while it shows,
-//     and words other than the ones it was closed on clear the closing, so
-//     coming back to them shows it again (predictRow).
-type predictState struct {
-	text      string // the words the suffix was shown for
-	suffix    string // what Tab puts in after them
-	dismissed string // the words Esc closed it on; other words showing clears it
+// nextPrompt belongs to one conversation. Remember the completed turn even
+// after dismissal, a failed request or NONE, so redrawing cannot ask again.
+type nextPrompt struct {
+	turn, answer, text string
+	cancel             context.CancelFunc
 }
 
-// predictStates are the composers' predictions as last drawn, by composer
-// (UI thread: frames and OnTextKey both run there).
-var predictStates = map[*string]*predictState{}
-
-// dropPredict forgets input's prediction: none shows now.
-func dropPredict(input *string) { delete(predictStates, input) }
-
-// Prefer a whole-message prefix, newest first. Preserve exactly what
-// the user typed, even if the casing of a product name differs.
-func predictSuffix(history []string, text string) string {
-	text = strings.TrimLeftFunc(text, unicode.IsSpace)
-	if text == "" || slashTyped(text) {
-		return ""
-	}
-	for i := len(history) - 1; i >= 0; i-- {
-		h := strings.TrimLeftFunc(history[i], unicode.IsSpace)
-		if len(h) > len(text) && strings.EqualFold(h[:len(text)], text) && strings.TrimSpace(h[len(text):]) != "" {
-			return h[len(text):]
-		}
-	}
-	return predictPhrase(history, text)
+func (s *Shell) canSuggest() bool {
+	return s.App != nil && s.App.Creds != nil && !s.isRemote() && s.chatPrefs().SuggestPrompts
 }
 
-// Match the end of a differently worded prompt. Look up the last four
-// letters first, then extend backwards to prefer longer matches. Only
-// offer the rest of this clause, never a whole unrelated paragraph.
-func predictPhrase(history []string, text string) string {
-	const minPhrase = 4
-	start := len(text)
-	for range minPhrase {
-		r, n := utf8.DecodeLastRuneInString(text[:start])
-		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
-			return ""
-		}
-		start -= n
-	}
-	anchor := text[start:]
-	best, suffix := 0, ""
-	for i := len(history) - 1; i >= 0; i-- {
-		h := history[i]
-		if strings.HasPrefix(h, "/") || len(h) > 8192 {
-			continue
-		}
-		for end := len(h); end >= len(anchor); {
-			at := strings.LastIndex(h[:end], anchor)
-			if at < 0 {
-				break
-			}
-			end = at
-			matched := minPhrase
-			for left, right := start, at; left > 0 && right > 0 && matched < 40; matched++ {
-				r, n := utf8.DecodeLastRuneInString(text[:left])
-				if r == '\n' || right < n || h[right-n:right] != text[left-n:left] {
-					break
-				}
-				left -= n
-				right -= n
-			}
-			if matched <= best {
-				continue
-			}
-			rest := h[at+len(anchor):]
-			const maxSuffix = 80
-			// Keep the scan bounded even when a long paste repeats the anchor.
-			window := rest[:min(len(rest), maxSuffix*utf8.UTFMax+1)]
-			if j := strings.IndexAny(window, "，。！？；、,!?;\r\n"); j >= 0 {
-				rest = rest[:j]
-			} else if len(window) < len(rest) {
-				continue
-			}
-			rest = strings.TrimRightFunc(rest, unicode.IsSpace)
-			if rest == "" || utf8.RuneCountInString(rest) > maxSuffix {
-				continue
-			}
-			best, suffix = matched, rest
-		}
-	}
-	return suffix
-}
-
-// predictKey is a composer's key while a prediction shows for the words in
-// it: Tab puts the suffix in (the caret ends after it), Escape closes it
-// until the words change. It reports whether it took k. Words that ran ahead
-// of the last drawn frame ask history what they go on with, so Tab fills on
-// the very keystroke it comes on, the way the 「/」 menu re-matches its list.
-func predictKey(input *string, k ui.TextKey, history func() []string) bool {
-	p := predictStates[input]
-	if p == nil || k.Mods != 0 || history == nil || (k.Key != ui.KeyTab && k.Key != ui.KeyEscape) {
-		return false
-	}
-	text := k.Text()
-	if p.dismissed == text || slashTyped(text) {
-		return false
-	}
-	suffix := p.suffix
-	if text != p.text {
-		suffix = predictSuffix(history(), text)
-	}
-	switch k.Key {
-	case ui.KeyTab:
-		if suffix == "" {
-			return false
-		}
-		k.SetText(text + suffix)
-		// The editor made anew puts the caret after the words.
-		refocusInput = input
-		return true
-	case ui.KeyEscape:
-		// The drawn line takes Esc; a suffix asked anew has none to close.
-		if text != p.text {
-			return false
-		}
-		p.dismissed = text
-		return true
-	}
-	return false
-}
-
-// predictRow draws a composer's prediction: one dim line above the words,
-// what Tab would put in. history is asked only while the box holds words of
-// its own.
-func predictRow(c *ui.Context, pal *palette, input *string, history func() []string) {
-	if input == nil || history == nil {
-		return
-	}
-	text := *input
-	suffix := ""
-	if strings.TrimSpace(text) != "" && !slashTyped(text) {
-		suffix = predictSuffix(history(), text)
-	}
-	p := predictStates[input]
-	if suffix == "" {
-		if p != nil {
-			dropPredict(input)
-		}
-		return
-	}
-	if p == nil {
-		p = &predictState{}
-		predictStates[input] = p
-	}
-	p.text, p.suffix = text, suffix
-	if p.dismissed == text {
-		return
-	}
-	// Other words showing clear the closing, the 「/」 menu's way: Esc
-	// closed the line for the words it was closed on, not for good.
-	p.dismissed = ""
-	row := ui.Row(c).Key("predict-row").Label(tx("预测")).Cursor(ui.CursorPointer).Gap(8).AlignItems(ui.Center)
-	row.Children(func() {
-		ui.Text(c, tx("预测")).FontSize(11.5).TextColor(c.Theme().Accent).Shrink(0)
-		ui.Text(c, suffix).FontSize(12.5).TextColor(c.Theme().TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		ui.Text(c, tx("Tab 填入 · Esc 关闭")).FontSize(11).TextColor(pal.subtle).Shrink(0)
-	})
-	if row.Clicked() && *input == text {
-		setDraft(input, text+suffix)
-		dropPredict(input)
-	}
-}
-
-// userWords are the words the user sent into tk's session, oldest first,
-// each without its files.
-func userWords(tk *taskView) []string {
-	if tk == nil || tk.session == nil {
+// Only completed messages reach the model. The draft and attachment paths
+// never form part of the request. Superseded replies cannot replace a hint.
+func (s *Shell) requestNext(dst *nextPrompt, turn, asked, answered string) *nextPrompt {
+	if turn == "" || strings.TrimSpace(answered) == "" {
 		return nil
 	}
-	var out []string
-	for _, e := range tk.session.Entries {
-		if e.Kind != events.User || e.From != "" || e.WorkRound > 1 || planConfirm(e) {
+	if dst.turn == turn && dst.answer == answered {
+		return dst
+	}
+	asked, _ = splitAttachments(agents.StripRebuild(asked))
+	if strings.TrimSpace(asked) == "" {
+		return nil
+	}
+	if dst.cancel != nil {
+		dst.cancel()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	*dst = nextPrompt{turn: turn, answer: answered, cancel: cancel}
+	go func() {
+		defer cancel()
+		text, err := s.App.NextPrompt(ctx, asked, answered)
+		s.post(func() {
+			if dst.turn != turn || dst.answer != answered {
+				return
+			}
+			dst.cancel = nil
+			if !s.canSuggest() {
+				*dst = nextPrompt{}
+				return
+			}
+			if err != nil {
+				s.prefs.chatAskErr = describe(err)
+				return
+			}
+			s.prefs.chatAskErr = ""
+			dst.text = text
+		})
+	}()
+	return dst
+}
+
+func (s *Shell) suggestionFor(tk *taskView, compact bool) *nextPrompt {
+	if tk == nil || compact || !s.canSuggest() || tk.session.Running() || tk.starting ||
+		tk.chat.next.text == "" || tk.chat.next.turn != lastTurnKey(tk.session.Entries) {
+		return nil
+	}
+	return &tk.chat.next
+}
+
+func (s *Shell) botSuggestion(ct app.Contact, ch *botChat, compact bool) *nextPrompt {
+	if compact || !s.canSuggest() || ch.input != "" || ch.sending || ct.Home != s.App.Identity.ID || ct.Source == bots.SourceOrg || strings.HasPrefix(ct.ID, "org:") ||
+		ct.Status == "disabled" || s.liveDraft(ct) != nil || s.botTurnRunning(s.botTurnsOf(ct)) || len(s.asksOfBot(ct)) > 0 {
+		return nil
+	}
+	msgs := s.bots.convs[botPage(ct.Home, ct.ID)].Messages
+	if len(msgs) < 2 {
+		return nil
+	}
+	last := msgs[len(msgs)-1]
+	if last.From != "bot" || last.Kind == "card" || len(last.Card) != 0 || strings.HasPrefix(last.ID, "task-") {
+		return nil
+	}
+	for i := len(msgs) - 2; i >= 0; i-- {
+		if msgs[i].From == "me" {
+			return s.requestNext(&ch.next, msgs[i].ID, msgs[i].Text, last.Text)
+		}
+	}
+	return nil
+}
+
+func (s *Shell) inboxSuggestion(name string, ch *chat) *nextPrompt {
+	if !s.canSuggest() || !s.inboxHers(name) || ch.input != "" || len(ch.attached) > 0 || len(ch.entries) < 2 || s.inboxStepping(name) || len(s.asksOf(name)) > 0 {
+		return nil
+	}
+	last := ch.entries[len(ch.entries)-1].item
+	if last == nil || last.Kind != "message" || last.Issue != nil || strings.HasPrefix(last.ID, "task-") {
+		return nil
+	}
+	for i := len(ch.entries) - 2; i >= 0; i-- {
+		e := ch.entries[i]
+		if e.item != nil && e.item.Issue != nil {
+			return nil
+		}
+		if e.out != nil {
+			if e.out.state != outDelivered || last.ReplyTo != "" && last.ReplyTo != e.out.id {
+				return nil
+			}
+			return s.requestNext(&ch.next, e.out.id, e.out.text, last.Text)
+		}
+	}
+	return nil
+}
+
+func (s *Shell) terminalSuggestion(v *wsView, tk *taskView) *nextPrompt {
+	if !s.canSuggest() || tk.input != "" || tk.session.Running() || tk.starting || tk.botTurn || tk.meta.Source != "" ||
+		v.ws.OwnerName() != workspace.Personal || s.hiddenWS[v.ws.ID] || tk.term.needsTerminal ||
+		tk.term.conv != nil && tk.term.conv.Running || endedShort(tk.session) != nil {
+		return nil
+	}
+	es := tk.session.Entries
+	if len(es) < 2 {
+		return nil
+	}
+	last := es[len(es)-1]
+	if last.Kind != events.Assistant || last.Streaming {
+		return nil
+	}
+	for i := len(es) - 2; i >= 0; i-- {
+		e := es[i]
+		if e.Kind != events.User {
 			continue
 		}
-		if _, ok := dispatchFor(tk, e); ok {
-			continue
+		if e.From != "" || e.WorkRound > 1 || planConfirm(e) {
+			return nil
 		}
-		text, _ := splitAttachments(agents.StripRebuild(e.Text))
+		text := e.Text
 		if tk.isACP() {
 			text, _, _ = strings.Cut(text, "\n附件 · ")
 		}
-		if strings.TrimSpace(text) != "" {
-			out = append(out, text)
-		}
+		return s.requestNext(&tk.chat.next, e.Key, text, last.Text)
 	}
-	return out
+	return nil
 }

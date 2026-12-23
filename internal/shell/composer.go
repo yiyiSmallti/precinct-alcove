@@ -98,9 +98,8 @@ type composerSpec struct {
 	busy        bool
 	disabled    bool
 	send        func(string)
-	suggest     string          // what the user may say next, offered in the empty box (Tab takes it)
-	history     func() []string // the page's own past words, for the prediction's line; nil: none
-	immediate   func(string)    // Cmd+Enter: the way send does not take while a turn runs, in it or after it (nil: none)
+	suggest     *nextPrompt  // grey placeholder only, never draft text
+	immediate   func(string) // Cmd+Enter: the way send does not take while a turn runs, in it or after it (nil: none)
 	stop        func()
 	stopTip     string                // the stop's tooltip when it ends more than the turn
 	stopQuiet   bool                  // the turn waits on a card above: no stop in the box
@@ -198,8 +197,10 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 	t := c.Theme()
 	voice := composerVoice(pal, &sp)
 	hint := sp.placeholder
-	if sp.suggest != "" {
-		hint = sp.suggest + "　Tab ⇥"
+	suggestion := ""
+	if sp.suggest != nil && sp.suggest.text != "" && !sp.disabled && !sp.busy && *sp.input == "" && (sp.files.pending == nil || !sp.files.pending()) {
+		suggestion = sp.suggest.text
+		hint = suggestion
 	}
 	// Keyed: a card or menu showing up above it (the 「/」 menu as "/" is
 	// typed) must not take the typing away. The card keeps colW and
@@ -266,13 +267,6 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 			composerHeadBar(c, pal, *sp.head)
 		}
 		voice.strip(c, pal)
-		// The prediction's line above the words, when the page has words of
-		// its own to go on with.
-		if sp.disabled {
-			dropPredict(sp.input)
-		} else if sp.history != nil {
-			predictRow(c, pal, sp.input, sp.history)
-		}
 		// A text area reports no Submitted: Enter sends through OnTextKey,
 		// Shift+Enter (any modifier) breaks the line, and an input method's
 		// own Enter never reaches it.
@@ -324,15 +318,16 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 				if voice.takesKey(k) {
 					return true
 				}
-				if predictKey(sp.input, k, sp.history) {
+				if suggestion != "" && k.Mods == 0 && (k.Key == ui.KeyTab || k.Key == ui.KeyEscape) && k.Text() == "" && sp.suggest.text == suggestion {
+					if k.Key == ui.KeyTab {
+						k.SetText(suggestion)
+						refocusInput = sp.input
+					}
+					sp.suggest.text = ""
 					return true
 				}
 				if k.Key == ui.KeyEscape && k.Mods == 0 && k.Text() == "" && sp.stop != nil && !sp.stopQuiet {
 					sp.stop()
-					return true
-				}
-				if k.Key == ui.KeyTab && k.Mods == 0 && k.Text() == "" && sp.suggest != "" {
-					k.SetText(sp.suggest)
 					return true
 				}
 				if k.Key != ui.KeyEnter {

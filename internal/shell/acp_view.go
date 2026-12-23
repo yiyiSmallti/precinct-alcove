@@ -79,7 +79,7 @@ func (s *Shell) acpComposer(c *ui.Context, pal *palette, v *wsView, tk *taskView
 				}
 			})
 		}
-	}, nil, false, s.draftFiles(&tk.input), s.taskEditor(v, tk), func() []string { return userWords(tk) })
+	}, nil, false, s.draftFiles(&tk.input), s.taskEditor(v, tk), s.terminalSuggestion(v, tk))
 }
 
 func (s *Shell) selectACP(tk *taskView, sel acp.Selector, id string) {
