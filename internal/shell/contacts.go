@@ -107,6 +107,7 @@ type botAutomation struct {
 
 // botChat is one bot's composer and what is being sent or clicked.
 type botChat struct {
+	outputs     *botOutputList
 	doc         *chatDocument
 	docVersion  string
 	reader      chatReader
@@ -507,6 +508,7 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 // and panel layout. Each keeps its own message list, input and actions.
 func (s *Shell) botLayout(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, h head, messages, composer func()) {
 	work := s.collaboration(ct)
+	s.loadBotOutputs(ch, s.outputSources(ct, work))
 	wide := s.sheetW(c) >= sidePanelW+460
 	if wide {
 		ch.narrowPanel = false
@@ -519,7 +521,7 @@ func (s *Shell) botLayout(c *ui.Context, pal *palette, ct app.Contact, ch *botCh
 		if ct.ID != bots.IndexID {
 			rail = "settings"
 		}
-		if work.active() {
+		if work.active() || len(ch.outputs.files) > 0 {
 			rail = "progress"
 			ch.rail = rail
 		}

@@ -358,6 +358,9 @@ func (s *Shell) botPanel(c *ui.Context, pal *palette, ct app.Contact, ch *botCha
 				return
 			}
 			for _, history := range []bool{false, true} {
+				if history {
+					s.botOutputsPanel(c, pal, ch)
+				}
 				count := 0
 				section := func() {
 					if count == 0 {
