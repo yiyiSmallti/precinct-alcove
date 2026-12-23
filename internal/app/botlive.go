@@ -158,6 +158,11 @@ func (a *App) botLiveEvent(id string, e alrt.Event) {
 		return
 	}
 	switch env.Event.Type {
+	case "user/message", "tool/call", "tool/result":
+		if strings.HasPrefix(env.SessionID, "orchestrator-") {
+			a.trialSkillEvent(id, env.SessionID, env.Event.Type, env.Event.Data)
+		}
+		return
 	case "assistant/live-chunk":
 	case "assistant/message":
 		// The step is over: its reply call runs now, and its message
