@@ -426,7 +426,7 @@ struct VisualMenu: View {
 
     var body: some View {
         Menu {
-            Button("智能界面") { append("/intelligent-ui 请用 Intelligent UI 直接画在回复里。") }
+            Button("智能界面") { append(String(localized: "/intelligent-ui 请用 Intelligent UI 直接画在回复里。")) }
             chart("柱状图", "bar")
             chart("折线图", "line")
             chart("饼图", "pie")

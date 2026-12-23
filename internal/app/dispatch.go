@@ -289,7 +289,7 @@ func (a *App) acceptDispatch(ctx context.Context, peer mesh.TrustedPeer, req mes
 		return sidecar.TaskStart{Reason: why}, nil
 	}
 	a.pluginLog(req.Plugin, "info", fmt.Sprintf("task %s handed over by %s", sid, peer.DeviceName))
-	return a.startIn(ctx, req.Plugin, req.Request, sid, rtKind, tier, ws, false)
+	return a.startIn(ctx, req.Plugin, req.Request, sid, rtKind, tier, ws, taskPersonal)
 }
 
 // dispatchWorkspace is where a handed-over task runs here: a device that

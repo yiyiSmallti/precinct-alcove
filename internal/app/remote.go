@@ -464,6 +464,26 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 			}
 		}
 	}
+	// Include older conversations too. Match the host grant on workspace
+	// and session, never by title or by the most recently opened bot.
+	a.loadGrants()
+	type taskKey struct{ workspace, session string }
+	botFor := make(map[taskKey]string)
+	a.grantsMu.Lock()
+	for _, g := range a.grants {
+		if g.Plugin == dailyBrain && g.Bot != "" && !isOrgBot(g.Bot) {
+			botFor[taskKey{g.Workspace, g.Session}] = g.Bot
+		}
+	}
+	a.grantsMu.Unlock()
+	for ws, list := range taskMap {
+		for i, t := range list {
+			list[i].BotID = ""
+			if t.Source == dailyBrain {
+				list[i].BotID = botFor[taskKey{ws, t.ID}]
+			}
+		}
+	}
 	creds, _ := a.Creds.List()
 	var models []mesh.ModelChoice
 	for _, cr := range creds {

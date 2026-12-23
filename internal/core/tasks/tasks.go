@@ -29,6 +29,7 @@ type Task struct {
 
 	ID      string `json:"id"` // the runtime session id
 	Title   string `json:"title"`
+	BotID   string `json:"botId,omitempty"`   // set on remote snapshots from the host grant
 	Source  string `json:"source,omitempty"`  // "" for the user, else the plugin that started it
 	Runtime string `json:"runtime,omitempty"` // "" means "dsh"
 	// Git actions pin a model for this conversation without changing defaults.

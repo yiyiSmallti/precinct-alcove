@@ -97,6 +97,7 @@ public struct TerminalMeta: Codable, Sendable, Equatable {
 public struct TaskMeta: Codable, Sendable, Identifiable, Equatable {
     public var id: String
     public var title: String
+    public var botId: String?
     public var source: String?
     public var runtime: String?
     public var worktree: WorktreeInfo?
@@ -858,6 +859,20 @@ public struct BotSummary: Codable, Sendable, Equatable, Identifiable {
     public var assign: [String]?
 }
 
+public struct BotMessageCard: Codable, Sendable, Equatable {
+    public struct Action: Codable, Sendable, Equatable, Identifiable {
+        public var id: String
+        public var label: String
+        public var style: String?
+    }
+    public var kind: String?
+    public var title: String?
+    public var body: String?
+    public var question: String?
+    public var options: [String]?
+    public var actions: [Action]?
+}
+
 /// One message in a bot's conversation (bots.Message).
 public struct BotMessage: Codable, Sendable, Equatable, Identifiable {
     public var id: String
@@ -867,6 +882,21 @@ public struct BotMessage: Codable, Sendable, Equatable, Identifiable {
     public var text: String?
     public var ts: Date?
     public var status: String?
+
+    public var card: BotMessageCard?
+
+    // Card payloads belong to the plugin. An unfamiliar one must not
+    // prevent the rest of the conversation from loading.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        from = try c.decode(String.self, forKey: .from)
+        kind = try c.decodeIfPresent(String.self, forKey: .kind)
+        text = try c.decodeIfPresent(String.self, forKey: .text)
+        ts = try c.decodeIfPresent(Date.self, forKey: .ts)
+        status = try c.decodeIfPresent(String.self, forKey: .status)
+        card = try? c.decode(BotMessageCard.self, forKey: .card)
+    }
 
     public init(id: String, from: String, kind: String? = "message", text: String? = nil, ts: Date? = Date(), status: String? = nil) {
         self.id = id

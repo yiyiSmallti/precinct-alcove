@@ -297,6 +297,38 @@ final class PairAndApproveUITests: XCTestCase {
         XCTAssertTrue(row.waitForNonExistence(timeout: 5))
     }
 
+    func testBotWorkflow() throws {
+        guard ProcessInfo.processInfo.environment["ALCOVE_BOT_UI"] == "1" else {
+            throw XCTSkip("需要独立的演示模拟器")
+        }
+        out = ProcessInfo.processInfo.environment["ALCOVE_UI_OUT"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        app = Self.installed(language: "zh-Hans")
+        app.launchArguments.append("-BotWorkflowDemo")
+        app.launch()
+        pairDemoIfNeeded()
+        let bot = element("bot-row-helper")
+        XCTAssertTrue(bot.waitForExistence(timeout: 15))
+        if !bot.isHittable { app.swipeUp() }
+        bot.tap()
+        let table = element("markdown-table")
+        XCTAssertTrue(table.waitForExistence(timeout: 10))
+        XCTAssertTrue(element("approval-allow").exists)
+        XCTAssertFalse(app.staticTexts["你想要哪种配色？"].exists)
+        shot("bot-table")
+        table.swipeLeft()
+        shot("bot-table-scrolled")
+        app.buttons["采用 A"].tap()
+        XCTAssertTrue(app.staticTexts["采用 A"].waitForExistence(timeout: 5))
+        app.buttons["确认方案"].tap()
+        XCTAssertTrue(app.staticTexts["已确认方案"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["采用 B"].exists)
+        element("approval-allow").tap()
+        XCTAssertTrue(element("approval-allow").waitForNonExistence(timeout: 5))
+        element("bot-open-task").tap()
+        XCTAssertTrue(element("conversation-header").waitForExistence(timeout: 10))
+        shot("bot-task")
+    }
+
     func testDemoNavigation() throws {
         guard ProcessInfo.processInfo.environment["ALCOVE_DEMO_UI"] == "1" else {
             throw XCTSkip("需要独立的未配对模拟器")
