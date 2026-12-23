@@ -13,6 +13,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/e2e/fakemodel"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
@@ -102,7 +103,7 @@ func TestDailyEscalatedQuestionIndex(t *testing.T) {
 	}
 	req := sidecar.TaskRequest{ID: "daily-escalate", Origin: "daily", Title: card.Title, Bot: card.Assignee, ReviewCard: card.ID, Prompt: "执行离线任务"}
 	sid := TaskSessionID(dailyBrain, req.ID)
-	if _, err = a.startIn(ctx, dailyBrain, req, sid, alrt.KindIndex, permission.Workspace, ws.ID, false); err != nil {
+	if _, err = a.startIn(ctx, dailyBrain, req, sid, alrt.KindIndex, permission.Workspace, ws.ID, taskPersonal); err != nil {
 		t.Fatal(err)
 	}
 	expect := func(want string) {
@@ -148,4 +149,90 @@ func TestDailyEscalatedQuestionIndex(t *testing.T) {
 	expect("resumed")
 	ask()
 	expect("clear")
+}
+
+// Exercise a real Index process against an offline model, from task.start
+// through the first tool call. No workspace picker is installed.
+func TestDailyFreshBotIndex(t *testing.T) {
+	cfg := Config{DataDir: t.TempDir(), MeshListenAddr: "-", Secrets: &memSecrets{m: map[string][]byte{}}, Node: os.Getenv("ALCOVE_E2E_NODE"), IndexBin: os.Getenv("ALCOVE_E2E_INDEX_BIN"), RuntimeModules: os.Getenv("ALCOVE_RUNTIME_MODULES")}
+	if cfg.IndexBin == "" || cfg.Node == "" || cfg.RuntimeModules == "" {
+		t.Skip("Index runtime not staged")
+	}
+	model, err := fakemodel.Start(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer model.Close()
+
+	cfg.ScratchDir = t.TempDir()
+	seen := make(chan string, 1)
+	model.Respond = func(body []byte) (*fakemodel.ToolCall, string) {
+		if strings.Contains(string(body), "tool_result") {
+			return nil, "完成"
+		}
+		select {
+		case seen <- string(body):
+		default:
+		}
+		return &fakemodel.ToolCall{Name: "write", Input: map[string]any{"file_path": "demo.txt", "content": "isolated"}}, ""
+	}
+	a, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	if err = a.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cred, err := a.Creds.Add("test", "deepseek-official", model.URL, "sk-test", "deepseek-v4-flash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, _ := a.Settings()
+	st.DefaultCredential = cred.ID
+	if err = a.SaveSettings(st); err != nil {
+		t.Fatal(err)
+	}
+
+	b, err := a.Bots.Put(bots.Def{ID: "maker", Name: "测试", Source: bots.SourceSelf, Hands: bots.Hands{Workspaces: "bound", Executors: []string{"index"}}}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(b.Dir, "scripts")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	req := sidecar.TaskRequest{ID: "isolated", Bot: b.ID, Origin: "daily", Title: "任务", Prompt: "write file demo.txt", Executor: "index", Worktree: "independent"}
+	start, err := a.startTask(ctx, dailyBrain, req)
+	if err != nil || !start.Accepted {
+		t.Fatalf("start %+v %v", start, err)
+	}
+	w, err := a.Workspaces.Find(start.WorkspaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case prompt := <-seen:
+		if !strings.Contains(prompt, dir) {
+			t.Fatal("missing installed scripts path")
+		}
+	case <-ctx.Done():
+		t.Fatal("no model request")
+	}
+	for {
+		if data, err := os.ReadFile(filepath.Join(w.Dir, "demo.txt")); err == nil && strings.TrimSpace(string(data)) == "isolated" {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("no file in the dedicated project")
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	retry, err := a.startTask(ctx, dailyBrain, req)
+	if err != nil || retry.WorkspaceID != start.WorkspaceID || retry.SessionID != start.SessionID {
+		t.Fatalf("retry %+v %v", retry, err)
+	}
 }

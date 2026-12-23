@@ -10,11 +10,15 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/worktree"
@@ -26,7 +30,8 @@ import (
 // Workspace tasks (task.start, workspace_task capability): a plugin asks to
 // run a task in one of the user's own workspaces, e.g. the daily assistant
 // handing off work that needs files or commands. Alcove asks the user, who
-// picks the workspace or declines; the plugin never chooses. An agreed task
+// picks an existing workspace or declines. Eligible personal bots can
+// instead receive a new empty folder chosen by the host. An agreed task
 // runs as the plugin's session task-<id> there, on the workspace's own
 // model and rules, and from then on the plugin may prompt and cancel that
 // one session (a grant), as it may in workspaces it owns. The session id
@@ -49,6 +54,8 @@ type TaskGrant struct {
 	// that failed is tried again when the plugin asks again, without
 	// asking the user again.
 	Unstarted bool `json:"unstarted,omitempty"`
+	// Dedicated is inherited only when a subtask reuses a host-created folder.
+	Dedicated bool `json:"dedicated,omitempty"`
 	// Worktree is the worktree name the task asked for; "" none. Its
 	// identity is (plugin, workspace, name): a later task.start naming it
 	// again reuses WorktreeInfo.
@@ -184,6 +191,49 @@ func checkTaskShape(req sidecar.TaskRequest) error {
 	return nil
 }
 
+// Only a locally authored bot may start unbound personal work in a
+// fresh folder. This never grants a plugin access to an existing project.
+// Explicit workspace choices, card routing and task-tree reuse take priority.
+func (a *App) freshBotProject(plugin string, r sidecar.TaskRequest, runtime string) bool {
+	if plugin != dailyBrain || r.Origin != "daily" || r.Bot == "" || r.Bot == bots.IndexID || isOrgBot(r.Bot) ||
+		r.WorkspaceID != "" || (r.Device != "" && r.Device != a.Identity.ID) || r.ReviewCard != "" || r.CardID != "" ||
+		r.ReuseOf != "" || r.LayerFrom != "" || r.Base == baseRemoteDefault || r.Branch != "" ||
+		strings.HasPrefix(r.ID, "from.") || a.Bots == nil || !filepath.IsAbs(a.ScratchDir()) {
+		return false
+	}
+	b, ok := a.localBot(r.Bot)
+	return ok && b.Home == a.Identity.ID && b.Source == bots.SourceSelf && b.Hands.Workspaces == "bound" &&
+		slices.Contains(b.Hands.Executors, runtime)
+}
+
+func (a *App) createBotProject(ctx context.Context, title string) (*workspace.Workspace, error) {
+	parent := a.ScratchDir()
+	name := strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || strings.ContainsRune(`/\:*?"<>|`, r) {
+			return '-'
+		}
+		return r
+	}, title))
+	if name == "" || name == Scratch {
+		name = "新任务"
+	}
+	if chars := []rune(name); len(chars) > 40 {
+		name = string(chars[:40])
+	}
+	if err := os.MkdirAll(parent, 0700); err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp(parent, "Bot · "+name+"-")
+	if err != nil {
+		return nil, err
+	}
+	w, err := a.CreateWorkspace(ctx, name, dir)
+	if err != nil {
+		_ = os.Remove(dir)
+	}
+	return w, err
+}
+
 // startTask is the sidecars' task.start.
 func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequest) (sidecar.TaskStart, error) {
 	sid := TaskSessionID(plugin, req.ID)
@@ -224,6 +274,23 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 	if why != "" {
 		return sidecar.TaskStart{Reason: why}, nil
 	}
+	fresh := a.freshBotProject(plugin, req, rtKind)
+	if fresh {
+		// Concurrent retries of a single ticket must see its first grant.
+		done := make(chan struct{})
+		if pending, loaded := a.botStarts.LoadOrStore(sid, done); loaded {
+			select {
+			case <-ctx.Done():
+				return sidecar.TaskStart{}, ctx.Err()
+			case <-pending.(chan struct{}):
+				if g, ok := a.grantFor(plugin, sid); ok && !g.Unstarted {
+					return grantStart(g, sid), nil
+				}
+				return sidecar.TaskStart{}, errors.New("同一任务尚未启动成功，请重试")
+			}
+		}
+		defer func() { a.botStarts.Delete(sid); close(done) }()
+	}
 	// Asked again after the plugin restarted: the answer stands, and a
 	// start that failed is tried again.
 	if g, ok := a.grantFor(plugin, sid); ok {
@@ -241,13 +308,13 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 	// The owner runs tasks in its own attached workspace without a
 	// confirmation (ADR 0008 决定 8), under the org rules evaluated now.
 	ws := ""
-	orgOwner := false
+	mode := taskPersonal
 	if req.WorkspaceID != "" {
 		if ow, err := a.Workspaces.Find(req.WorkspaceID); err == nil && ow.OwnerName() == plugin {
 			if reason := a.orgStartCheck(ctx, ow, rtKind); reason != "" {
 				return sidecar.TaskStart{Reason: reason}, nil
 			}
-			ws, orgOwner = req.WorkspaceID, true
+			ws, mode = req.WorkspaceID, taskOrgOwner
 		} else {
 			return sidecar.TaskStart{Reason: "workspaceId 不是这个插件的组织工作区"}, nil
 		}
@@ -260,8 +327,22 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 		if g2, ok := a.grantFor(plugin, TaskSessionID(plugin, req.ReuseOf)); ok {
 			if w, err := a.Workspaces.Find(g2.Workspace); err == nil && !w.Missing() {
 				ws = g2.Workspace
+				if g2.Dedicated {
+					if req.Base == baseRemoteDefault || req.Branch != "" {
+						return sidecar.TaskStart{Reason: "独立文件夹不能用作代码仓库的分支"}, nil
+					}
+					mode = taskDedicated
+					tier = permission.Min(tier, permission.Norm(g2.Permission))
+				}
 			}
 		}
+	}
+	if ws == "" && fresh {
+		w, err := a.createBotProject(ctx, req.Title)
+		if err != nil {
+			return sidecar.TaskStart{}, fmt.Errorf("新建 Bot 工作区：%w", err)
+		}
+		ws, mode = w.ID, taskDedicated
 	}
 	if ws == "" {
 		if a.cfg.ConfirmTask == nil {
@@ -277,23 +358,34 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 			return sidecar.TaskStart{Reason: reason}, nil
 		}
 	}
-	return a.startIn(ctx, plugin, req, sid, rtKind, tier, ws, orgOwner)
+	return a.startIn(ctx, plugin, req, sid, rtKind, tier, ws, mode)
 }
 
-// startIn runs a plugin's task.start in workspace ws, chosen by the user, the
-// plugin's own org workspace (orgOwner), or a device that sent it (dispatch).
-func (a *App) startIn(ctx context.Context, plugin string, req sidecar.TaskRequest, sid, rtKind, tier, ws string, orgOwner bool) (sidecar.TaskStart, error) {
+type taskWorkspaceMode int
+
+const (
+	taskPersonal  taskWorkspaceMode = iota // an existing, user-approved project
+	taskOrgOwner                           // the plugin owns the attached project
+	taskDedicated                          // an independent folder created by Alcove
+)
+
+func (a *App) startIn(ctx context.Context, plugin string, req sidecar.TaskRequest, sid, rtKind, tier, ws string, mode taskWorkspaceMode) (sidecar.TaskStart, error) {
 	w, err := a.Workspaces.Find(ws)
 	if err != nil {
 		return sidecar.TaskStart{}, err
 	}
-	if !orgOwner && w.OwnerName() != workspace.Personal {
+	if mode != taskOrgOwner && w.OwnerName() != workspace.Personal {
 		return sidecar.TaskStart{}, errors.New("tasks run only in the user's own workspaces")
+	}
+	if mode == taskDedicated {
+		// Never check out a repository containing the default projects folder.
+		req.Worktree = ""
+		tier = permission.Min(tier, permission.Workspace)
 	}
 	tier = a.projectTier(ws, tier)
 	now := time.Now().UTC()
-	g := TaskGrant{Plugin: plugin, Workspace: ws, Session: sid, Runtime: rtKind, At: now, Unstarted: true, Worktree: req.Worktree, Permission: tier}
-	if !orgOwner && plugin == dailyBrain && req.Origin == "daily" && !strings.HasPrefix(req.ID, "from.") {
+	g := TaskGrant{Plugin: plugin, Workspace: ws, Session: sid, Runtime: rtKind, At: now, Unstarted: true, Dedicated: mode == taskDedicated, Worktree: req.Worktree, Permission: tier}
+	if mode != taskOrgOwner && plugin == dailyBrain && req.Origin == "daily" && !strings.HasPrefix(req.ID, "from.") {
 		g.Bot, g.ReviewCard = req.Bot, req.ReviewCard
 	}
 	// wtMu covers lookup, creation and recording together: two concurrent
@@ -316,6 +408,9 @@ func (a *App) startIn(ctx context.Context, plugin string, req sidecar.TaskReques
 	a.wtMu.Unlock()
 	if err != nil {
 		return sidecar.TaskStart{}, err
+	}
+	if g.Bot != "" {
+		a.TasksChanged("task.created")
 	}
 	if req.LayerFrom != "" && req.Worktree == "" {
 		// Only a task of this plugin's in the same workspace.
@@ -513,6 +608,16 @@ func whyNotReady(err error) string {
 
 // firstPrompt sends a granted task its prompt and records that it started.
 func (a *App) firstPrompt(ctx context.Context, g TaskGrant, prompt string) (sidecar.TaskStart, error) {
+	// A new project contains no copy of the bot. Resolve bundled tools
+	// against its installation, keeping normal permission checks in force.
+	if g.Dedicated && g.Plugin == dailyBrain && g.Bot != "" && !isOrgBot(g.Bot) && a.Bots != nil {
+		if b, ok := a.localBot(g.Bot); ok && b.Source == bots.SourceSelf && b.Home == a.Identity.ID {
+			dir := filepath.Join(b.Dir, "scripts")
+			if info, err := os.Lstat(dir); err == nil && info.IsDir() {
+				prompt += fmt.Sprintf("\n\n本次助手随附的 scripts/ 位于 %q。按需从此处调用，项目文件写在本次工作区内。", dir)
+			}
+		}
+	}
 	// The plugin's request may end with the user's answer; the prompt is
 	// Alcove's to finish.
 	if _, err := a.promptForPlugin(context.WithoutCancel(ctx), g.Plugin, g.Workspace, g.Session, prompt); err != nil {
@@ -532,6 +637,7 @@ func (a *App) firstPrompt(ctx context.Context, g TaskGrant, prompt string) (side
 
 // grantState is the workspace task grants kept on App.
 type grantState struct {
+	botStarts sync.Map // session -> chan struct{}, while creating a fresh bot task
 	// grants are the workspace tasks the user agreed to (task.start),
 	// loaded on first use.
 	grantsMu sync.Mutex

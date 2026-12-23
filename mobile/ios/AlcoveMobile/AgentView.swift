@@ -637,14 +637,22 @@ struct BotChatPage: View {
 
     init(botID: String) { self.botID = botID }
 
+    @Environment(Navigator.self) private var nav
+
     private func send() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !sending else { return }
-        draft = ""
+        let original = draft
+        guard !original.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        submit {
+            if await model.sendToBot(botID, text: original), draft == original { draft = "" }
+        }
+    }
+
+    private func submit(_ action: @escaping @MainActor () async -> Void) {
+        guard !sending, !model.readOnly, model.online, model.bot(id: botID)?.status != "disabled" else { return }
         sending = true
         Task {
-            _ = await model.sendToBot(botID, text: text)
-            sending = false
+            defer { sending = false }
+            await action()
         }
     }
 
@@ -654,6 +662,14 @@ struct BotChatPage: View {
         let loading = model.botLoading.contains(botID)
         let disabled = model.readOnly || !model.online || bot?.status == "disabled"
 
+        let related = model.recentConversations(limit: .max, botID: botID)
+        let lastReply = messages.lastIndex { $0.from == "me" } ?? -1
+        let approvals = model.approvals.filter { a in
+            related.contains { $0.workspace == a.workspaceId && $0.task.id == a.request.sessionId }
+        }
+        let questions = model.questions.filter { q in
+            related.contains { $0.workspace == q.workspaceId && $0.task.id == q.request.sessionId }
+        }
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
@@ -675,10 +691,21 @@ struct BotChatPage: View {
                             .frame(maxWidth: .infinity)
                             .padding(.top, 36)
                     } else {
-                        ForEach(messages) { msg in
-                            BotMessageBubble(message: msg)
-                                .id(msg.id)
+                        ForEach(Array(messages.enumerated()), id: \.element.id) { index, msg in
+                            BotMessageBubble(message: msg, answered: index < lastReply, disabled: disabled || sending) { option in
+                                submit { _ = await model.sendToBot(botID, text: option) }
+                            } action: { id in
+                                submit { await model.performBotAction(botID, messageID: msg.id, action: id) }
+                            }
+                            .environment(\.visualDraft, disabled ? nil : $draft)
+                            .id(msg.id)
                         }
+                    }
+                    ForEach(approvals) { a in
+                        ApprovalCard(approval: a) { nav.open(a.workspaceId, a.request.sessionId) }
+                    }
+                    ForEach(questions) { q in
+                        QuestionCard(question: q) { nav.answering = q }
                     }
                     Color.clear.frame(height: 1).id("bot-bottom")
                 }
@@ -687,7 +714,11 @@ struct BotChatPage: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .background(Pc.paper.ignoresSafeArea())
-            .onChange(of: messages.count) {
+            .refreshable {
+                await model.refresh()
+                await model.loadBotHistory(botID)
+            }
+            .onChange(of: messages.last?.id) {
                 withAnimation(.snappy) { proxy.scrollTo("bot-bottom", anchor: .bottom) }
             }
             .onAppear {
@@ -697,6 +728,9 @@ struct BotChatPage: View {
         .navigationTitle(bot?.name ?? botID)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            BotTaskBar(tasks: related)
+        }
         .safeAreaInset(edge: .bottom) {
             if !model.readOnly {
                 HStack(alignment: .bottom, spacing: 8) {
@@ -726,38 +760,111 @@ struct BotChatPage: View {
         }
         .task(id: botID) {
             await model.loadBotHistory(botID)
+            await model.refresh()
         }
+    }
+}
+
+private struct BotTaskBar: View {
+    @Environment(AppModel.self) private var model
+    @Environment(Navigator.self) private var nav
+    let tasks: [(workspace: String, task: TaskMeta)]
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if let current = tasks.first(where: { model.waiting($0.task.id) }) ?? tasks.first {
+                Button {
+                    nav.open(current.workspace, current.task.id)
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "doc.text")
+                        Text(current.task.title).lineLimit(1).foregroundStyle(Pc.ink)
+                        Spacer(minLength: 0)
+                        Text(model.waitLabel(current.task.id) ?? String(localized: "打开任务"))
+                            .fontWeight(.semibold)
+                        Image(systemName: "chevron.right")
+                    }
+                }
+                .accessibilityIdentifier("bot-open-task")
+                if tasks.count > 1 {
+                    Menu {
+                        ForEach(tasks, id: \.task.id) { item in
+                            Button {
+                                nav.open(item.workspace, item.task.id)
+                            } label: {
+                                Text(item.task.title)
+                                Text(model.waitLabel(item.task.id) ?? model.place(item.workspace))
+                            }
+                        }
+                    } label: {
+                        Text("全部任务")
+                    }
+                }
+            } else {
+                Spacer()
+                Button { nav.showWaiting() } label: { Label("待办", systemImage: "tray") }
+            }
+        }
+        .font(.subheadline)
+        .tint(Pc.accent)
+        .padding(.horizontal, 16)
+        .frame(minHeight: 44)
+        .background(Pc.well)
     }
 }
 
 private struct BotMessageBubble: View {
     let message: BotMessage
+    let answered: Bool
+    let disabled: Bool
+    let choose: (String) -> Void
+    let action: (String) -> Void
     private let style = ChatStyle()
-
-    init(message: BotMessage) { self.message = message }
 
     var body: some View {
         let isMe = message.from == "me"
         let text = message.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        HStack {
-            if isMe { Spacer(minLength: 44) }
-            VStack(alignment: isMe ? .trailing : .leading, spacing: 4) {
-                Text(text.isEmpty ? String(localized: "（卡片消息）") : text)
+        let card = message.card
+        VStack(alignment: isMe ? .trailing : .leading, spacing: 6) {
+            if isMe {
+                Text(text)
                     .font(style.body)
                     .lineSpacing(style.bubbleLine)
-                    .foregroundStyle(isMe ? Pc.onAccent : Pc.ink)
+                    .foregroundStyle(Pc.onAccent)
                     .textSelection(.enabled)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
-                    .background(isMe ? Pc.accent : Pc.well, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                if let ts = message.ts {
-                    Text(When.ago(ts))
-                        .font(.caption2)
-                        .foregroundStyle(Pc.ink3)
-                        .padding(.horizontal, 4)
+                    .background(Pc.accent, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .padding(.leading, 44)
+            } else {
+                if let title = card?.title, !title.isEmpty {
+                    Text(title).font(.headline).foregroundStyle(Pc.ink)
+                }
+                let content = [card?.body, card?.question, text].compactMap { $0 }.first { !$0.isEmpty }
+                if let content {
+                    AssistantText(text: content, streaming: false)
+                } else if card?.title == nil && card?.options == nil && card?.actions == nil {
+                    Text("（卡片消息）").foregroundStyle(Pc.ink3)
+                }
+                if card?.kind == "choice" {
+                    if !answered {
+                        ForEach(Array((card?.options ?? []).enumerated()), id: \.offset) { _, option in
+                            Button(option) { choose(option) }.buttonStyle(.bordered).disabled(disabled)
+                        }
+                    }
+                } else {
+                    ForEach(card?.actions ?? []) { item in
+                        Button(item.label) { action(item.id) }
+                            .disabled(disabled)
+                            .buttonStyle(.bordered)
+                            .tint(item.style == "danger" ? Pc.danger : Pc.accent)
+                    }
                 }
             }
-            if !isMe { Spacer(minLength: 44) }
+            if let ts = message.ts {
+                Text(When.ago(ts)).font(.caption2).foregroundStyle(Pc.ink3)
+            }
         }
+        .frame(maxWidth: .infinity, alignment: isMe ? .trailing : .leading)
     }
 }

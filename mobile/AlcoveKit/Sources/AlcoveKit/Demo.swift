@@ -152,6 +152,10 @@ final class DemoHost: @unchecked Sendable {
 
     private var workspaces: [Workspace] = []
     private var convs: [String: Conv] = [:]
+    #if DEBUG
+    private var demoActionDone = false
+    private let botFixture = ProcessInfo.processInfo.arguments.contains("-BotWorkflowDemo")
+    #endif
     private var approvals: [PendingApproval] = []
     private var questions: [PendingQuestion] = []
     private var settings: JSONValue = .null
@@ -244,6 +248,36 @@ final class DemoHost: @unchecked Sendable {
         let empty = RPCConnection.Empty()
         do {
             switch method {
+            #if DEBUG
+            case RemoteMethod.botHistory where botFixture:
+                let reply = BotMessage(id: "proposal", from: "bot", text: """
+                ## 方案对比
+                | 维度 | A 稳重办事门户 | B 亲和引导办事 | C 数据智能大厅 |
+                |---|---|---|---|
+                | 配色 | **深蓝**与白色 | 青绿与米白 | 靛蓝与浅灰 |
+                | 首屏 | 常用入口和待办 | 逐步引导 | 统计与趋势 |
+                """)
+                let card = BotMessageCard(kind: "choice", question: "选择方案", options: ["采用 A", "采用 B"])
+                var choice = BotMessage(id: "choice", from: "bot")
+                choice.card = card
+                var action = BotMessage(id: "confirm", from: "bot")
+                if demoActionDone {
+                    action.text = "已确认方案"
+                } else {
+                    action.card = BotMessageCard(actions: [.init(id: "confirm-choice", label: "确认方案")])
+                }
+                ok(BotHistoryResponse(botId: "helper", messages: [reply, choice, action]))
+            case RemoteMethod.botAction where botFixture:
+                struct Click: Decodable { var botId: String; var messageId: String; var action: String }
+                let click = try params(Click.self)
+                guard click.botId == "helper", click.messageId == "confirm", click.action == "confirm-choice" else {
+                    return fail(-32602, "Invalid action")
+                }
+                demoActionDone = true
+                ok(empty)
+            case RemoteMethod.botSend where botFixture:
+                ok(empty)
+            #endif
             case RemoteMethod.snapshot:
                 ok(snapshot())
             case RemoteMethod.transcriptGet:
@@ -368,6 +402,7 @@ final class DemoHost: @unchecked Sendable {
         var scratchId: String
         var workspaces: [Workspace]
         var tasks: [String: [TaskMeta]]
+        var bots: [BotSummary] = []
         var pendingApprovals: [PendingApproval]
         var pendingQuestions: [PendingQuestion]
         var runningRuntimes: [RuntimeInfo]
@@ -385,7 +420,7 @@ final class DemoHost: @unchecked Sendable {
         var tasks: [String: [TaskMeta]] = [:]
         for w in workspaces { tasks[w.id] = [] }
         for c in convs.values { tasks[c.ws, default: []].append(c.meta) }
-        return Snapshot(
+        var result = Snapshot(
             device: DeviceInfo(deviceId: DemoDesktop.deviceID, deviceName: DemoDesktop.name, alcoveVersion: "演示版",
                                goos: "darwin", goarch: "arm64", fingerprint: Fingerprints.fingerprint(DemoDesktop.publicKey)),
             scratchId: Self.scratch,
@@ -405,6 +440,15 @@ final class DemoHost: @unchecked Sendable {
             panelTasks: [],
             terminalSessions: [shellInfo()],
             capturedAt: Date())
+        #if DEBUG
+        if botFixture {
+            result.bots = [BotSummary(id: "helper", name: "项目助手", source: "self", home: DemoDesktop.deviceID, status: "online")]
+            if let i = result.tasks[Self.sample]?.firstIndex(where: { $0.id == "chat-demo-approve" }) {
+                result.tasks[Self.sample]?[i].botId = "helper"
+            }
+        }
+        #endif
+        return result
     }
 
     private func runtimeID(_ ws: String) -> String { "rt-\(ws)" }

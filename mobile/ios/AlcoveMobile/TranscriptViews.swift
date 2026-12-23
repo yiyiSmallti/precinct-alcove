@@ -238,6 +238,31 @@ private struct MarkdownBlockView: View {
                 CodeBlock(lang: lang, text: s)
             }
             if caret { Text("▍").foregroundStyle(Pc.accent) }
+        case .table(let table):
+            ScrollView(.horizontal) {
+                Grid(alignment: .topLeading, horizontalSpacing: 1, verticalSpacing: 1) {
+                    ForEach(Array(table.rows.enumerated()), id: \.offset) { row, fields in
+                        GridRow {
+                            ForEach(Array(fields.enumerated()), id: \.offset) { col, cell in
+                                Text(Markdown.inline(cell))
+                                    .font(row == 0 ? .subheadline.bold() : .subheadline)
+                                    .foregroundStyle(Pc.ink)
+                                    .textSelection(.enabled)
+                                    .frame(width: col == 0 ? 96 : 170, alignment: .leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(10)
+                                    .frame(maxHeight: .infinity, alignment: .topLeading)
+                                    .background(row == 0 ? Pc.well : Pc.paper)
+                            }
+                        }
+                    }
+                }
+                .padding(1)
+                .background(Pc.line)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .padding(.bottom, 5)
+            }
+            .accessibilityIdentifier("markdown-table")
         case .rule:
             Rectangle().fill(Pc.line).frame(height: 1).padding(.vertical, 4)
         }
@@ -593,6 +618,7 @@ enum Markdown {
         case list([Item])
         case quote(String)
         case code(String, String, closed: Bool)
+        case table(MarkdownTable)
         case rule
     }
 
@@ -610,7 +636,11 @@ enum Markdown {
             if !items.isEmpty { out.append(.list(items)); items = [] }
         }
 
-        for line in s.split(separator: "\n", omittingEmptySubsequences: false) {
+        let lines = s.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        var index = 0
+        while index < lines.count {
+            let line = lines[index]
+            index += 1
             let t = line.trimmingCharacters(in: .whitespaces)
             if var c = code {
                 if t.hasPrefix("```") {
@@ -629,6 +659,12 @@ enum Markdown {
                 continue
             }
             if t.isEmpty { flush(); continue }
+            if let table = MarkdownTable(lines: lines, start: index - 1) {
+                flush()
+                out.append(.table(table))
+                index += table.rows.count // divider and data after the header
+                continue
+            }
             if t == "---" || t == "***" || t == "___" { flush(); out.append(.rule); continue }
             let indent = line.prefix { $0 == " " || $0 == "\t" }.count
             if let h = heading(t) { flush(); out.append(.heading(h.0, h.1)); continue }

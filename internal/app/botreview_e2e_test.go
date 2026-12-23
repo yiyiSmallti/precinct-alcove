@@ -163,7 +163,7 @@ func TestDispatchReviewIndex(t *testing.T) {
 	}
 	req := sidecar.TaskRequest{ID: "dispatch-test", Origin: "daily", Title: "验证", Bot: "maker", ReviewCard: parent.ID, Prompt: "子任务验证"}
 	sid := TaskSessionID(dailyBrain, req.ID)
-	if _, err = a.startIn(ctx, dailyBrain, req, sid, alrt.KindIndex, permission.AcceptEdits, ws.ID, false); err != nil {
+	if _, err = a.startIn(ctx, dailyBrain, req, sid, alrt.KindIndex, permission.AcceptEdits, ws.ID, taskPersonal); err != nil {
 		t.Fatal(err)
 	}
 	// A bot's task has a process of its own, not the first task's.

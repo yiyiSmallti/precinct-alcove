@@ -823,9 +823,11 @@ final class AppModel {
 
     /// The conversations that moved last, across all workspaces: running
     /// ones first, then by when they last moved.
-    func recentConversations(limit: Int) -> [(workspace: String, task: TaskMeta)] {
+    func recentConversations(limit: Int, botID: String? = nil) -> [(workspace: String, task: TaskMeta)] {
         guard let snap = snapshot else { return [] }
-        let all = snap.tasks.flatMap { ws, ts in ts.map { (workspace: ws, task: $0) } }
+        let all = snap.tasks.flatMap { ws, ts in
+            ts.lazy.filter { botID == nil || $0.botId == botID }.map { (workspace: ws, task: $0) }
+        }
         return Array(all.sorted { a, b in
             let ra = isRunning(a.task.id), rb = isRunning(b.task.id)
             if ra != rb { return ra }
@@ -1264,16 +1266,29 @@ final class AppModel {
     func sendToBot(_ botID: String, text: String) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
+        let desk = activeID
         let id = UUID().uuidString
         let now = Date()
-        upsertBotMessage(botID: botID, message: BotMessage(id: id, from: "me", kind: "message", text: trimmed, ts: now, status: "queued"))
         do {
             try await live().botSend(botID: botID, id: id, text: trimmed, ts: now)
-            upsertBotMessage(botID: botID, message: BotMessage(id: id, from: "me", kind: "message", text: trimmed, ts: now, status: "sent"))
+            guard desk == activeID else { return false }
+            upsertBotMessage(botID: botID, message: BotMessage(id: id, from: "me", text: trimmed, ts: now, status: "sent"))
             return true
         } catch {
-            report(error)
+            if desk == activeID { report(error) }
             return false
+        }
+    }
+
+    func performBotAction(_ botID: String, messageID: String, action: String) async {
+        let desk = activeID
+        do {
+            try await live().botAction(botID: botID, messageID: messageID, action: action)
+            guard desk == activeID else { return }
+            scheduleRefresh()
+            await loadBotHistory(botID)
+        } catch {
+            if desk == activeID { report(error) }
         }
     }
 
