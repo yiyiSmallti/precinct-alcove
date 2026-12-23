@@ -206,17 +206,16 @@ func (a *App) hostCodeTaskStart(ctx context.Context, home string, h *mesh.Hosted
 	return mesh.TaskStartResponse{WorkspaceID: w.ID, SessionID: sid, RuntimeID: rt, WorktreePath: ts.WorktreePath, Branch: ts.Branch, BaseSHA: ts.BaseSHA}, nil
 }
 
-// handRuns are the executor sessions cards' hands started here, by card,
-// from their grants: the hand forgets them when it closes, the grants keep
-// them (the oldest go past maxTaskGrants).
-func (a *App) handRuns() map[string][]board.HandExec {
+// handRuns includes local Daily tasks, which have a card grant but no
+// open Hand. Keep the bot and workspace for matching against the card.
+func (a *App) handRuns() map[string][]TaskGrant {
 	a.loadGrants()
 	a.grantsMu.Lock()
 	defer a.grantsMu.Unlock()
-	out := map[string][]board.HandExec{}
+	out := map[string][]TaskGrant{}
 	for _, g := range a.grants {
-		if _, _, hand := splitHandPlugin(g.Plugin); hand && g.ReviewCard != "" {
-			out[g.ReviewCard] = append(out[g.ReviewCard], board.HandExec{WorkspaceID: g.Workspace, SessionID: g.Session, Executor: g.Runtime})
+		if _, _, hand := splitHandPlugin(g.Plugin); g.ReviewCard != "" && (hand || g.Plugin == dailyBrain && !g.Unstarted) {
+			out[g.ReviewCard] = append(out[g.ReviewCard], g)
 		}
 	}
 	return out

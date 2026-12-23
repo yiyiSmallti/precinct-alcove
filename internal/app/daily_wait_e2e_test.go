@@ -1,0 +1,151 @@
+//go:build e2e
+
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/yiyiSmallti/precinct-alcove/e2e/fakemodel"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
+	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
+)
+
+// A Daily worker asks a question that the assigning bot escalates. While
+// session.wait is blocked the assignee's next turn must see the wait, and
+// after a human answer the very same worker must finish.
+func TestDailyEscalatedQuestionIndex(t *testing.T) {
+	cfg := Config{DataDir: t.TempDir(), MeshListenAddr: "-", Secrets: &memSecrets{m: map[string][]byte{}}, Node: os.Getenv("ALCOVE_E2E_NODE"), IndexBin: os.Getenv("ALCOVE_E2E_INDEX_BIN"), RuntimeModules: os.Getenv("ALCOVE_RUNTIME_MODULES")}
+	if cfg.IndexBin == "" || cfg.Node == "" || cfg.RuntimeModules == "" {
+		t.Skip("Index runtime not staged")
+	}
+	model, err := fakemodel.Start(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer model.Close()
+	observed := make(chan string, 8)
+	model.Respond = func(body []byte) (*fakemodel.ToolCall, string) {
+		s := string(body)
+		switch {
+		case strings.Contains(s, "派单的主 Bot"):
+			observed <- "review"
+			return nil, `{"decision":"escalate"}`
+		case strings.Contains(s, "询问卡片进度"):
+			if strings.Contains(s, "正在等用户回答问题") && strings.Contains(s, "card-demo") {
+				observed <- "waiting"
+			} else {
+				observed <- "clear"
+			}
+			return nil, "已检查"
+		case strings.Contains(s, "tool_result"):
+			if strings.Contains(s, "只做离线测试") {
+				observed <- "resumed"
+			}
+			return nil, "完成"
+		default:
+			return &fakemodel.ToolCall{Name: "ask_user_question", Input: map[string]any{"questions": []any{map[string]string{"id": "testing", "question": "如何测试依赖？"}}}}, ""
+		}
+	}
+	a, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	if err = a.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cred, err := a.Creds.Add("test", "deepseek-official", model.URL, "sk-test", "deepseek-v4-flash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, _ := a.Settings()
+	st.DefaultCredential = cred.ID
+	if err = a.SaveSettings(st); err != nil {
+		t.Fatal(err)
+	}
+	ws, err := a.Workspaces.Create("测试", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	brain := func(dir string) *alrt.Process {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		p, err := a.launchWith(ctx, runtimeCmd{kind: alrt.KindIndex, command: cfg.Node, args: []string{cfg.IndexBin, "--home", filepath.Join(dir, ".alcove-index")}}, "daily", dir, nil, nil, "", true, "", "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.sessions.mu.Lock()
+		if a.sessions.handles == nil {
+			a.sessions.handles = map[runtimeGrant]*alrt.Process{}
+		}
+		a.sessions.handles[runtimeGrant{dailyBrain, p.ID}] = p
+		a.sessions.mu.Unlock()
+		return p
+	}
+	brain(filepath.Join(a.Layout.Root, "bot"))
+	bot := brain(filepath.Join(a.Bots.Dir, "code"))
+	card, err := a.Board.Put(board.Card{ID: "card-demo", Title: "测试", Assignee: "code", Home: a.Identity.ID, Origin: "index", State: board.Running, WorkspaceID: ws.ID, Depth: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := sidecar.TaskRequest{ID: "daily-escalate", Origin: "daily", Title: card.Title, Bot: card.Assignee, ReviewCard: card.ID, Prompt: "执行离线任务"}
+	sid := TaskSessionID(dailyBrain, req.ID)
+	if _, err = a.startIn(ctx, dailyBrain, req, sid, alrt.KindIndex, permission.Workspace, ws.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	expect := func(want string) {
+		t.Helper()
+		select {
+		case got := <-observed:
+			if got != want {
+				t.Fatalf("got %q, want %q", got, want)
+			}
+		case <-ctx.Done():
+			t.Fatal("timeout waiting for", want)
+		}
+	}
+	expect("review")
+	var id string
+	for id == "" {
+		_, qs := a.remote.pending()
+		if len(qs) > 0 && qs[0].Request.SessionID == sid {
+			id = qs[0].Request.RequestID
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("no pending question")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	ask := func() {
+		t.Helper()
+		const session = "orchestrator-test"
+		if _, err := a.promptPluginRuntime(ctx, dailyBrain, bot.ID, session, "询问卡片进度", alrt.PromptOptions{Agent: json.RawMessage(`{"systemPrompt":"查询","tools":[]}`)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := bot.Wait(ctx, session); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ask()
+	expect("waiting")
+	if err = a.remote.AnswerQuestion(id, []alrt.Answer{{ID: "testing", Custom: "只做离线测试"}}); err != nil {
+		t.Fatal(err)
+	}
+	expect("resumed")
+	ask()
+	expect("clear")
+}
