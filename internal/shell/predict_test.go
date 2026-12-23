@@ -31,6 +31,16 @@ func TestPredictConversationInputs(t *testing.T) {
 			var calls atomic.Int32
 			release := make(chan struct{})
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				// The desktop can check reachability with a separate GET /.
+				if r.Method == http.MethodGet && r.URL.Path == "/" {
+					w.WriteHeader(http.StatusOK)
+					return
+				}
+				if r.Method != http.MethodPost || r.URL.Path != "/chat/completions" {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					http.NotFound(w, r)
+					return
+				}
 				calls.Add(1)
 				var req struct{ Messages []struct{ Content string } }
 				if json.NewDecoder(r.Body).Decode(&req) != nil || len(req.Messages) != 1 || !strings.Contains(req.Messages[0].Content, said) || !strings.Contains(req.Messages[0].Content, reply) || strings.Contains(req.Messages[0].Content, attachHead) {

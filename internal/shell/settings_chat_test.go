@@ -277,6 +277,16 @@ func TestChatMarkdownRanges(t *testing.T) {
 func TestChatAsksModelService(t *testing.T) {
 	asked := make(chan string, 4)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The desktop can check reachability with a separate GET /.
+		if r.Method == http.MethodGet && r.URL.Path == "/" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if r.Method != http.MethodPost || r.URL.Path != "/chat/completions" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
 		var req struct{ Messages []struct{ Content string } }
 		json.NewDecoder(r.Body).Decode(&req)
 		answer := "补上测试"
