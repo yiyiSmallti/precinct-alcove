@@ -80,16 +80,23 @@ func (s *Shell) outputSources(ct app.Contact, w botWorkView) []botOutputSource {
 }
 
 type botOutput struct {
-	root, rel, title string
-	task             *taskView
-	duplicate        bool
-	info             os.FileInfo
+	root, rel    string
+	source       int
+	intermediate bool
+	duplicate    bool
+	info         os.FileInfo
 }
 
 type botOutputList struct {
 	sources  []botOutputSource
 	files    []botOutput
-	expanded bool
+	selected int  // index in sources, -1 when folded
+	expanded bool // include the selected task’s secondary files
+	query    string
+
+	// Published files are immutable until the whole list is replaced.
+	filter  string
+	matches []botOutputGroup
 }
 
 // The UI owns the sessions. Copy the evidence before asking the disk, and
@@ -116,24 +123,28 @@ func (s *Shell) loadBotOutputs(ch *botChat, sources []botOutputSource) {
 	go func() {
 		var files []botOutput
 		seen := map[string]bool{}
-		names := map[string]int{}
 		for i, src := range sources {
+			start := len(files)
+			names := map[string]int{}
 			for _, f := range findBotOutputs(src.dir, src.reply, paths[i]) {
 				path := filepath.Join(f.root, f.rel)
 				if !seen[path] {
 					seen[path] = true
-					f.title, f.task = src.title, src.task
+					f.source = i
 					names[f.info.Name()]++
 					files = append(files, f)
 				}
 			}
-		}
-		for i := range files {
-			files[i].duplicate = names[files[i].info.Name()] > 1
+			for j := start; j < len(files); j++ {
+				files[j].duplicate = names[files[j].info.Name()] > 1
+			}
 		}
 		s.post(func() {
 			if ch.outputs == list {
 				list.files = files
+				if len(files) > 0 {
+					list.selected = files[0].source
+				}
 			}
 		})
 	}()
@@ -237,6 +248,19 @@ func findBotOutputs(dir, reply string, writes []string) []botOutput {
 			add(path, true)
 		}
 	}
+	// The final package may be a copy of a working tree. A report
+	// naming a ZIP and its same-named folder points to the latter.
+	var packages []string
+	for _, f := range files {
+		if f.info.IsDir() || !strings.EqualFold(filepath.Ext(f.rel), ".zip") || len(folders) >= 8 {
+			continue
+		}
+		stem := strings.TrimSuffix(f.rel, filepath.Ext(f.rel))
+		if info, ok := outputStat(root, stem); ok && info.IsDir() {
+			add(stem, true)
+			packages = append(packages, stem)
+		}
+	}
 	for i := 0; i < len(folders); i++ {
 		folder := folders[i]
 		d, err := root.Open(folder)
@@ -248,7 +272,7 @@ func findBotOutputs(dir, reply string, writes []string) []botOutput {
 		for _, child := range children {
 			name := child.Name()
 			if child.IsDir() {
-				if !strings.Contains(reply, name+"/") {
+				if !strings.Contains(reply, name+"/") && !strings.Contains(reply, name+"（") && !strings.Contains(reply, name+"(") {
 					continue
 				}
 			} else if outputRank(name) < 0 || !strings.Contains(reply, name) {
@@ -258,19 +282,17 @@ func findBotOutputs(dir, reply string, writes []string) []botOutput {
 		}
 	}
 	for _, path := range writes {
+		before := len(files)
 		add(path, false)
-	}
-	rank := func(f botOutput) int {
-		if f.info.IsDir() {
-			if filepath.Dir(f.rel) == "." {
-				return -1
-			}
-			return 6
+		if len(files) > before && len(packages) > 0 {
+			f := &files[before]
+			f.intermediate = !slices.ContainsFunc(packages, func(folder string) bool {
+				return strings.HasPrefix(f.rel, folder+string(filepath.Separator))
+			})
 		}
-		return outputRank(f.rel)
 	}
 	slices.SortStableFunc(files, func(a, b botOutput) int {
-		if diff := rank(a) - rank(b); diff != 0 {
+		if diff := outputPriority(a) - outputPriority(b); diff != 0 {
 			return diff
 		}
 		return strings.Compare(a.rel, b.rel)
@@ -304,14 +326,80 @@ func (s *Shell) useBotOutput(ch *botChat, file botOutput, reveal bool) {
 	}()
 }
 
-func (list *botOutputList) forTask(task *taskView) int {
-	if list == nil {
-		return -1
+func outputPriority(f botOutput) int {
+	if f.intermediate {
+		return 7
 	}
-	return slices.IndexFunc(list.files, func(f botOutput) bool { return f.task == task })
+	if f.info.IsDir() {
+		if filepath.Dir(f.rel) == "." {
+			return -1
+		}
+		return 6
+	}
+	return outputRank(f.rel)
 }
 
-const visibleBotOutputs = 5
+func (list *botOutputList) forTask(task *taskView) int {
+	if list != nil {
+		for _, f := range list.files {
+			if list.sources[f.source].task == task {
+				return f.source
+			}
+		}
+	}
+	return -1
+}
+
+func (list *botOutputList) selectSource(source int) {
+	list.selected, list.expanded, list.query = source, false, ""
+}
+
+// Use the source rather than a title or directory as the group key. A
+// regenerated delivery can have exactly the same name as an older one.
+type botOutputGroup struct {
+	source int
+	files  []botOutput
+}
+
+func (list *botOutputList) groups(query string) []botOutputGroup {
+	if list.matches != nil && list.filter == query {
+		return list.matches
+	}
+	words := strings.Fields(strings.ToLower(query))
+	groups := make([]botOutputGroup, 0, len(list.sources))
+	for _, f := range list.files {
+		if len(words) != 0 {
+			src := list.sources[f.source]
+			text := strings.ToLower(src.title + " " + filepath.ToSlash(f.rel))
+			if slices.ContainsFunc(words, func(word string) bool { return !strings.Contains(text, word) }) {
+				continue
+			}
+		}
+		if len(groups) == 0 || groups[len(groups)-1].source != f.source {
+			groups = append(groups, botOutputGroup{source: f.source})
+		}
+		g := &groups[len(groups)-1]
+		g.files = append(g.files, f)
+	}
+	list.filter, list.matches = query, groups
+	return groups
+}
+
+// Keep the delivery at hand without padding a short list with intermediate
+// writes. For tasks consisting only of images or notes, show a few of those.
+func (g botOutputGroup) previewCount() int {
+	primary := 0
+	for _, f := range g.files {
+		if outputPriority(f) > 2 {
+			break
+		}
+		primary++
+	}
+	if primary == 0 {
+		return min(3, len(g.files))
+	}
+	return min(5, primary)
+}
 
 func (s *Shell) botOutputsPanel(c *ui.Context, pal *palette, ch *botChat) {
 	list := ch.outputs
@@ -319,66 +407,118 @@ func (s *Shell) botOutputsPanel(c *ui.Context, pal *palette, ch *botChat) {
 		return
 	}
 	ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-		heading(c, tx("任务产物"), headingCard)
-		ui.Text(c, strconv.Itoa(len(list.files))).FontSize(12).TextColor(pal.subtle).Grow(1)
+		heading(c, tx("任务产物"), headingCard).Grow(1)
 		if smallIconButton(c, pal, icReload, tx("刷新文件")).Clicked() {
 			ch.outputs = nil
 		}
 	})
-
-	cardBox(c, pal, cardPlain).Key("outputs").Padding(12).Gap(8).Children(func() {
-		for i, file := range list.files {
-			if !list.expanded && i == visibleBotOutputs {
-				break
-			}
-			if i == 0 || file.title != list.files[i-1].title || file.root != list.files[i-1].root {
-				ui.Text(c, file.title).FontWeight(600).FontSize(12).SingleLine().Ellipsis("…").Tooltip(file.title)
-			}
-			path := filepath.Join(file.root, file.rel)
-			ui.Row(c).Key(path).Gap(8).AlignItems(ui.Center).Children(func() {
-				info := file.info
-				detail := tx("文件夹")
-				if info.IsDir() {
-					ui.Icon(c, icFolder).Size(18, 18).TextColor(c.Theme().Accent).Shrink(0)
-				} else {
-					fileTypeIcon(c, pal, file.rel, 18)
-					detail = fileType(file.rel) + " · " + formatBytes(info.Size())
-				}
-				name := info.Name()
-				if file.duplicate {
-					detail = filepath.Base(filepath.Dir(path)) + " · " + detail
-				}
-				label := ui.Column(c).Grow(1).MinWidth(0).Gap(2).Tooltip(path)
-				// Keep the extension and version visible even in a narrow rail.
-				if width := label.LayoutBounds().W; width > 0 {
-					fits := func(text string) bool {
-						w, _ := c.MeasureText(0, ui.Span{Text: text, Size: 12})
-						return w <= width-2
-					}
-					if !fits(name) {
-						name = middleCut(name, fits)
+	if len(list.files) > 3 {
+		ui.SearchField(c.Key("bot-output-search"), &list.query).Label(tx("搜索产物")).Placeholder(tx("搜索文件名、类型或任务"))
+	}
+	query := strings.TrimSpace(list.query)
+	groups := list.groups(query)
+	if len(groups) == 0 {
+		ui.Text(c, tx("未找到匹配项")).FontSize(12).TextColor(pal.subtle)
+	}
+	for _, g := range groups {
+		src := list.sources[g.source]
+		selected := list.selected == g.source
+		open := selected || query != ""
+		cardBox(c, pal, cardPlain).Key("outputs:" + strconv.Itoa(g.source)).Padding(12).Gap(8).Children(func() {
+			head := ui.Row(c).AlignItems(ui.Center).Gap(8).Label(src.title)
+			if query == "" {
+				head.Cursor(ui.CursorPointer).Focusable()
+				if head.Clicked() {
+					if selected {
+						list.selectSource(-1)
+					} else {
+						list.selectSource(g.source)
 					}
 				}
-				label.Children(func() {
-					ui.Text(c, name).FontSize(12).SingleLine().Ellipsis("…")
+			}
+			head.Children(func() {
+				if query == "" {
+					rot := float32(-90)
+					if open {
+						rot = 0
+					}
+					ui.Icon(c, icChevron).Size(14, 14).Rotate(rot).TextColor(pal.subtle).Shrink(0)
+				}
+				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					ui.Text(c, src.title).FontSize(12).FontWeight(600).MaxLines(2).Ellipsis("…").Tooltip(src.title)
+					detail := txn("%d 项", len(g.files))
+					if !src.updated.IsZero() {
+						detail = src.updated.Local().Format("01/02 15:04") + " · " + detail
+					}
 					ui.Text(c, detail).FontSize(11).TextColor(pal.subtle).SingleLine().Ellipsis("…")
 				})
-				if s.OpenPath != nil && smallButton(c, btnSecondary, tx("打开")).Tooltip(path).Clicked() {
-					s.useBotOutput(ch, file, false)
-				}
-				if s.Reveal != nil && smallIconButton(c, pal, icFolder, tx("在文件夹中显示")).Clicked() {
-					s.useBotOutput(ch, file, true)
+				if g.source == list.files[0].source && g.source != list.files[len(list.files)-1].source {
+					ui.Text(c, tx("最新")).FontSize(11).FontWeight(600).TextColor(c.Theme().Accent).Shrink(0)
 				}
 			})
+			if !open {
+				return
+			}
+			limit := len(g.files)
+			if query == "" {
+				limit = g.previewCount()
+			}
+			for _, file := range g.files[:limit] {
+				s.botOutputRow(c, pal, ch, file)
+			}
+			if len(g.files) > limit {
+				label := txn("其他 %d 项", len(g.files)-limit)
+				if list.expanded {
+					label = tx("收起其他文件")
+				}
+				if disclosureButton(c, label, list.expanded).AlignSelf(ui.Start).Clicked() {
+					list.expanded = !list.expanded
+				}
+				if list.expanded {
+					for _, file := range g.files[limit:] {
+						s.botOutputRow(c, pal, ch, file)
+					}
+				}
+			}
+		})
+	}
+}
+
+func (s *Shell) botOutputRow(c *ui.Context, pal *palette, ch *botChat, file botOutput) {
+	path := filepath.Join(file.root, file.rel)
+	ui.Row(c).Key(path).Gap(8).AlignItems(ui.Center).Children(func() {
+		info := file.info
+		detail := tx("文件夹")
+		if info.IsDir() {
+			ui.Icon(c, icFolder).Size(18, 18).TextColor(c.Theme().Accent).Shrink(0)
+		} else {
+			fileTypeIcon(c, pal, file.rel, 18)
+			detail = fileType(file.rel) + " · " + formatBytes(info.Size())
 		}
-		if len(list.files) > visibleBotOutputs {
-			word := tx("显示全部")
-			if list.expanded {
-				word = tx("收起")
+		name := info.Name()
+		if file.duplicate {
+			detail = filepath.Base(filepath.Dir(path)) + " · " + detail
+		}
+		label := ui.Column(c).Grow(1).MinWidth(0).Gap(2).Tooltip(path)
+		// Keep the extension and version visible even in a narrow rail.
+		if width := label.LayoutBounds().W; width > 0 {
+			fits := func(text string) bool {
+				w, _ := c.MeasureText(0, ui.Span{Text: text, Size: 12})
+				return w <= width-2
 			}
-			if smallButton(c, btnGhost, word).AlignSelf(ui.Start).Clicked() {
-				list.expanded = !list.expanded
+			if !fits(name) {
+				name = middleCut(name, fits)
 			}
+		}
+		label.Children(func() {
+			ui.Text(c, name).FontSize(12).SingleLine().Ellipsis("…")
+			ui.Text(c, detail).FontSize(11).TextColor(pal.subtle).SingleLine().Ellipsis("…")
+		})
+		if s.OpenPath != nil && smallButton(c, btnSecondary, tx("打开")).Tooltip(path).Clicked() {
+			s.useBotOutput(ch, file, false)
+		}
+		if s.Reveal != nil && smallIconButton(c, pal, icFolder, tx("在文件夹中显示")).Clicked() {
+			s.useBotOutput(ch, file, true)
 		}
 	})
 }

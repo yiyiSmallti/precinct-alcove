@@ -1,4 +1,12 @@
 {
+  "%d 项_other": "%d items",
+  "%d 项_one": "%d item",
+  "其他 %d 项_one": "%d more item",
+  "其他 %d 项_other": "%d more items",
+  "搜索产物": "Search outputs",
+  "搜索文件名、类型或任务": "Search by file, type or task",
+  "收起其他文件": "Hide other files",
+  "最新": "Latest",
   "给自己的网页提供数据，处理你在网页里的操作": "Give its own web pages data and handle what you do in them",
   "在「更多页面」里加一个入口": "Add an entry under More pages",
   "写代码、改 bug、开 PR：仓库在哪台设备上就去哪台做": "Writes code, fixes bugs, opens PRs, on whichever device has the repository",

@@ -150,18 +150,24 @@ func TestBotPageSetsTheBotUp(t *testing.T) {
 	if err := tt.Click("保存"); err != nil {
 		t.Fatal(err)
 	}
+	// bot.json is visible before the save callback starts its contact
+	// reload. Wait for both before TempDir can remove the scheduler log.
 	until(t, tt, s, func() bool {
-		b, err := s.App.Bots.Get("maker")
-		if err != nil {
-			return false
-		}
-		for _, tr := range b.Triggers {
-			if tr.Kind == "schedule" && tr.Card == "查昨天新开的 PR" {
-				return true
-			}
-		}
-		return false
+		return !s.bots.auto.busy && !s.bots.loading && !s.bots.again
 	})
+	if s.bots.auto.open || !tt.HasText("查昨天新开的 PR") {
+		t.Fatalf("saved schedule missing from the bot page: %v", tt.Texts())
+	}
+	b, err := s.App.Bots.Get("maker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tr := range b.Triggers {
+		if tr.Kind == "schedule" && tr.Card == "查昨天新开的 PR" {
+			return
+		}
+	}
+	t.Fatal("schedule missing from bot.json")
 }
 
 // TestInboxAnswersInPlace: an approval waits on 待处理, listed with the task
