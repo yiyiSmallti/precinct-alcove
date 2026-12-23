@@ -285,7 +285,7 @@ func CheckParts(dir string, parts []Part, coded []string) []string {
 				switch {
 				case there(s):
 				case slices.Contains(coded, s):
-					out = append(out, fmt.Sprintf("部件「%s」要的 %s 还在 Mason 那里，没有交付", p.Part, s))
+					out = append(out, fmt.Sprintf("部件「%s」要的 %s 尚未取回草稿，确认 Mason 已合入绑定工作区后再 op=generate", p.Part, s))
 				default:
 					out = append(out, fmt.Sprintf("部件「%s」要的 %s 没有做，也没有交给 Mason", p.Part, s))
 				}
@@ -375,8 +375,9 @@ type TrialCase struct {
 	Why string `json:"why,omitempty"`
 	// Judged says that a model read the answer; without it only the words
 	// were looked for.
-	Judged   bool   `json:"judged,omitempty"`
-	Evidence string `json:"evidence"`
+	Judged     bool     `json:"judged,omitempty"`
+	Evidence   string   `json:"evidence"`
+	SkillsRead []string `json:"skillsRead,omitempty"`
 }
 
 // TrialReport is one trial round.
