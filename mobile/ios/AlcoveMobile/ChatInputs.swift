@@ -30,7 +30,7 @@ struct ChatInputs: View {
                     }
                 }
             }
-            HStack(spacing: 16) {
+            HStack(spacing: 12) {
                 PhotosPicker(selection: $photo, matching: .images) { Label("图片", systemImage: "photo") }
                 Button("文件", systemImage: "paperclip") { importing = true }
                 voiceButton
@@ -38,11 +38,11 @@ struct ChatInputs: View {
                 Spacer(minLength: 0)
                 if count > 0 { Button("待发 \(count)") { outbox = true } }
             }
-            .frame(minHeight: 32)
+            .frame(minHeight: 40)
             switch speech.phase {
             case .idle: EmptyView()
             case .starting: ProgressView()
-            case .listening: Text(speech.words.isEmpty ? String(localized: "正在听…") : speech.words).lineLimit(3)
+            case .listening: ListeningLine(words: speech.words, level: speech.level)
             case .finishing: Text(speech.words.isEmpty ? String(localized: "正在转成文字…") : speech.words).lineLimit(3)
             case .failed: Text("没能转成文字，录音还在。点「重试」再试一次。").foregroundStyle(Pc.danger)
             }
@@ -145,6 +145,7 @@ private final class PhoneSpeech {
 
     private(set) var phase = Phase.idle
     private(set) var words = ""
+    private(set) var level = 0.0
     @ObservationIgnored var onWords: (String) -> Void = { _ in }
     @ObservationIgnored var onProblem: (Error) -> Void = { _ in }
     private var generation = 0
@@ -222,7 +223,10 @@ private final class PhoneSpeech {
             let level = buffer.level
             Task { @MainActor in
                 guard let self, self.generation == token else { return }
+                guard self.phase == .listening else { return }
                 self.gate.heard(level: level, at: .now)
+                let peak = min(1, Double(level).squareRoot() * 2.5)
+                self.level += (peak - self.level) * (peak > self.level ? 0.55 : 0.16)
             }
         }
         try engine.start()
@@ -295,6 +299,7 @@ private final class PhoneSpeech {
     }
 
     private func stopAudio() {
+        level = 0
         watch?.cancel()
         watch = nil
         guard let engine else { return }

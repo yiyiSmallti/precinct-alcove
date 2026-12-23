@@ -1,6 +1,5 @@
 package cloud.precinct.alcovego;
 
-import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.*;
 import android.view.View;
@@ -104,7 +103,7 @@ final class Orb extends View {
 
   @Override
   protected void onDraw(Canvas c) {
-    boolean still = !ValueAnimator.areAnimatorsEnabled();
+    boolean still = !MobileEffects.motion(getContext());
     float[] f = frame(state, still, dark);
     float z = Math.min(getWidth(), getHeight()) / 20f;
     int at = 1;

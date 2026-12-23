@@ -42,6 +42,7 @@ struct AlcoveMobileApp: App {
         WindowGroup {
             RootView()
                 .environment(model)
+                .modifier(MobileEffects())
                 .onReceive(NotificationCenter.default.publisher(for: PushDelegate.registration)) { note in
                     model.receivedPushToken(note.object as? String)
                 }

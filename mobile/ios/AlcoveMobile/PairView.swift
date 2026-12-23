@@ -97,12 +97,8 @@ struct PairView: View {
     private var hero: some View {
         if onboarding {
             VStack(alignment: .leading, spacing: 14) {
-                Image("index-avatar")
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: 64, height: 64)
-                    .clipShape(Circle())
-                .padding(.leading, -4)
+                PairEmblem(typing: typing)
+                    .padding(.leading, -4)
                 Text("连接你的电脑").font(.pcGreeting).foregroundStyle(Pc.ink)
             }
         }

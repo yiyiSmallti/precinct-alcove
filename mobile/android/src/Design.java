@@ -197,6 +197,34 @@ final class Design {
     a.fill(a.root, row);
   }
 
+  private int lastFilter;
+
+  void conversationFilter(LinearLayout box, boolean recent, Consumer<Boolean> change) {
+    FrameLayout track = new FrameLayout(a);
+    track.setBackground(a.shape(a.well, 26));
+    a.pad(track, 4, 4);
+    LinearLayout backdrop = a.row(), controls = a.row();
+    track.addView(backdrop, -1, -1);
+    track.addView(controls, -1, -2);
+    for (int i = 0; i < 2; i++) {
+      boolean value = i == 1;
+      boolean selected = recent == value;
+      View highlight = new View(a);
+      if (selected) {
+        highlight.setBackground(a.shape(a.raised, 22));
+        MobileEffects.slide(highlight, lastFilter, i);
+        lastFilter = i;
+      }
+      backdrop.addView(highlight, new LinearLayout.LayoutParams(0, -1, 1));
+      TextView label = center(value ? tr("最近会话") : tr("按助手"), 14, selected ? a.BLUE : a.INK, true);
+      label.setSelected(selected);
+      label.setMinHeight(dp(44));
+      a.action(label, Color.TRANSPARENT, () -> { if (!selected) change.accept(value); });
+      a.grow(controls, label);
+    }
+    a.fill(box, track);
+  }
+
   void segment(LinearLayout box, String[] names, int selected, IntConsumer onSelect) {
     LinearLayout seg = a.row();
     seg.setBackground(a.shape(a.dark ? a.line : 0xffe9ebec, 22));
@@ -261,7 +289,7 @@ final class Design {
   void waiting(int pending) {
     LinearLayout row = a.row();
     a.pad(row, 14, 0);
-    row.setMinimumHeight(dp(48));
+    row.setMinimumHeight(dp(58));
     a.action(
         row,
         a.well,
@@ -269,12 +297,11 @@ final class Design {
           a.workspace.group = 0;
           a.switchTab(2);
         });
-    row.setBackground(surface(a.raised, 13));
-    row.setElevation(dp(1));
-    row.addView(icon(R.drawable.ic_diamond, 13, a.waitColor));
+    row.setBackground(surface(tint(a.waitColor), 18));
+    row.addView(icon(R.drawable.ic_tray, 23, a.waitColor));
     gap(row, 10);
     a.grow(row, line(tr("%d 件事等你处理", pending), 15, a.INK, true));
-    row.addView(line(tr("去待办"), 13, a.subtle, false));
+    row.addView(line(tr("去待办"), 13, a.waitColor, true));
     gap(row, 5);
     row.addView(icon(R.drawable.ic_chevron, 14, a.subtle));
     a.fill(a.body, row);
@@ -318,6 +345,10 @@ final class Design {
     end.setGravity(Gravity.END);
     if (running || !time.isEmpty())
       end.addView(line(running ? tr("进行中") : time, 12, running ? a.BLUE : a.subtle, false), -2, -2);
+    if (running && badge.isEmpty()) {
+      a.gap(end, 4);
+      end.addView(new Orb(a, Orb.WORKING, a.dark), dp(16), dp(16));
+    }
     if (!badge.isEmpty()) {
       a.gap(end, 4);
       end.addView(badge(badge), -2, -2);
@@ -465,18 +496,12 @@ final class Design {
     a.fill(wrap, voiceBar);
     a.voice.bind(voiceBar);
     if (chat) a.fill(wrap, strip);
-    row.setBackground(surface(a.raised, 28));
-    row.setElevation(dp(2));
-    a.pad(row, 6, 5);
+    MobileEffects.composer(a, row, field);
     if (prefs != null) row.addView(control(R.drawable.ic_options, tr("这次怎么做"), a.MUTED, prefs));
     if (chat && a.offers(Capabilities.SEND_FILES, a.project))
       row.addView(control(R.drawable.ic_attach, tr("添加附件"), a.MUTED, a.attachments::pick));
     if (prefs == null)
       row.addView(control(R.drawable.ic_mode, tr("运行方式"), a.MUTED, a.controls::settings));
-    field.setBackground(null);
-    a.pad(field, 4, 5);
-    field.setMinHeight(dp(42));
-    field.setHintTextColor(a.subtle);
     a.grow(row, field);
     if (a.voice.available()) {
       ImageView mic = control(R.drawable.ic_mic, tr("语音输入"), a.MUTED, () -> a.voice.toggle(field));
@@ -492,8 +517,7 @@ final class Design {
       row.addView(mic);
     }
     ImageView submit = control(R.drawable.ic_send, tr("发送"), a.onAccent, send);
-    submit.setLayoutParams(new LinearLayout.LayoutParams(dp(37), dp(37)));
-    a.pad(submit, 8, 8);
+    a.pad(submit, 13, 13);
     row.addView(submit);
     gap(row, 2);
     a.fill(wrap, row);
@@ -509,7 +533,7 @@ final class Design {
           submit.setImageResource(cancelling ? R.drawable.ic_stop : R.drawable.ic_send);
           submit.setContentDescription(cancelling ? tr("停止本轮") : tr("发送"));
           submit.setColorFilter(enabled ? a.onAccent : a.subtle);
-          submit.setBackground(a.shape(!enabled ? a.well : cancelling ? a.INK : a.BLUE, 24));
+          submit.setBackground(MobileEffects.submit(a, enabled, cancelling));
           submit.setEnabled(enabled);
           submit.setOnClickListener(
               v -> {

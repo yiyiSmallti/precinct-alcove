@@ -10,6 +10,7 @@
 		AC0000000000000000000102 /* IntelligentUI in Resources */ = {isa = PBXBuildFile; fileRef = AC0000000000000000000203 /* IntelligentUI */; };
 		AC0000000000000000000101 /* AlcoveKit in Frameworks */ = {isa = PBXBuildFile; productRef = AC0000000000000000000301 /* AlcoveKit */; };
 		AC0000000000000000000103 /* ThinkingOrbsKit in Frameworks */ = {isa = PBXBuildFile; productRef = AC0000000000000000000302 /* ThinkingOrbsKit */; };
+		AC0000000000000000000109 /* LibrariesKit in Frameworks */ = {isa = PBXBuildFile; productRef = AC0000000000000000000309 /* LibrariesKit */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -48,6 +49,7 @@
 			files = (
 				AC0000000000000000000101 /* AlcoveKit in Frameworks */,
 				AC0000000000000000000103 /* ThinkingOrbsKit in Frameworks */,
+				AC0000000000000000000109 /* LibrariesKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -102,6 +104,7 @@
 			packageProductDependencies = (
 				AC0000000000000000000301 /* AlcoveKit */,
 				AC0000000000000000000302 /* ThinkingOrbsKit */,
+				AC0000000000000000000309 /* LibrariesKit */,
 			);
 			productName = AlcoveMobile;
 			productReference = AC0000000000000000000201 /* AlcoveMobile.app */;
@@ -160,6 +163,7 @@
 			packageReferences = (
 				AC0000000000000000000B01 /* XCLocalSwiftPackageReference "../AlcoveKit" */,
 				AC0000000000000000000B02 /* XCLocalSwiftPackageReference "../ThinkingOrbsKit" */,
+				AC0000000000000000000B09 /* XCLocalSwiftPackageReference "LibrariesKit" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = AC0000000000000000000602 /* Products */;
@@ -408,6 +412,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = ../ThinkingOrbsKit;
 		};
+		AC0000000000000000000B09 /* XCLocalSwiftPackageReference "LibrariesKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = LibrariesKit;
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -418,6 +426,10 @@
 		AC0000000000000000000302 /* ThinkingOrbsKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = ThinkingOrbsKit;
+		};
+		AC0000000000000000000309 /* LibrariesKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = LibrariesKit;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

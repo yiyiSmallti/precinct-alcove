@@ -252,12 +252,9 @@ final class Workspace {
       return;
     }
     if (pending() > 0) a.pc.waiting(pending());
-    a.pc.segment(
-        a.body,
-        new String[] {tr("按助手"), tr("最近会话")},
-        recent ? 1 : 0,
-        i -> {
-          recent = i == 1;
+    a.pc.conversationFilter(
+        a.body, recent, value -> {
+          recent = value;
           a.home(true);
         });
     if (recent) {
@@ -340,7 +337,7 @@ final class Workspace {
       String name = bot.optString("name");
       a.pc.listRow(
           a.body,
-          a.pc.avatar(name, 46),
+          MobileEffects.portrait(a, bot, 46),
           name,
           bot.optString("signature", bot.optString("status")),
           "",
@@ -626,7 +623,10 @@ final class Workspace {
       String key = Outbox.key(a.computer(), "bot", id);
       input.setText(a.mail.draft(key));
       a.pc.watch(input, s -> a.mail.draft(key, s));
-      a.fill(v, input);
+      LinearLayout row = a.row();
+      MobileEffects.composer(a, row, input);
+      a.grow(row, input);
+      a.fill(v, row);
       Runnable send =
           () -> {
             String s = input.getText().toString().trim();
@@ -647,7 +647,17 @@ final class Workspace {
                   history(id);
                 });
           };
-      c.option(v, tr("发送"), send);
+      ImageView submit = a.pc.control(R.drawable.ic_send, tr("发送"), a.onAccent, send);
+      a.pad(submit, 13, 13);
+      row.addView(submit);
+      Runnable update = () -> {
+        boolean enabled = !input.getText().toString().trim().isEmpty();
+        submit.setEnabled(enabled);
+        submit.setColorFilter(enabled ? a.onAccent : a.subtle);
+        submit.setBackground(MobileEffects.submit(a, enabled, false));
+      };
+      a.pc.watch(input, s -> update.run());
+      update.run();
       a.pc.enterSends(input, send);
     }
     Dialog dialog = c.sheet(bot.optString("name"), v);

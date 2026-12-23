@@ -610,7 +610,14 @@ public final class MainActivity extends Activity {
     header.setVisibility(View.GONE);
     pad(body, 20, 14);
     gap(body, 14);
-    body.addView(pc.avatar("index", 64));
+    FrameLayout emblem = new FrameLayout(this);
+    emblem.addView(pc.avatar("index", 64), -1, -1);
+    ImageView manual = pc.icon(R.drawable.ic_edit, 64, BLUE);
+    pad(manual, 16, 16);
+    manual.setBackground(shape(TINT, 32));
+    manual.setVisibility(View.INVISIBLE);
+    emblem.addView(manual, -1, -1);
+    body.addView(emblem, dp(64), dp(64));
     gap(body, 14);
     TextView heading = text(tr("连接你的电脑"), 29, INK, true);
     heading.setTypeface(Typeface.SERIF, Typeface.BOLD);
@@ -712,6 +719,12 @@ public final class MainActivity extends Activity {
     code.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
     code.setOnFocusChangeListener(
         (v, focus) -> {
+          manual.setVisibility(focus ? View.VISIBLE : View.INVISIBLE);
+          if (focus && manual.isLaidOut() && MobileEffects.motion(this)) {
+            int radius = dp(32);
+            ViewAnimationUtils.createCircularReveal(manual, radius, radius, 0, radius * 1.5f)
+                .setDuration(320).start();
+          }
           if (focus && scanner != null && scanning) {
             scanning = false;
             scanner.pause();
@@ -1585,7 +1598,7 @@ public final class MainActivity extends Activity {
           header.addView(b);
         }
       }
-      TextView title = pc.line(TABS[tab], 28, INK, true);
+      TextView title = pc.line(tr(TABS[tab]), 28, INK, true);
       title.setTypeface(Typeface.DEFAULT_BOLD);
       fill(body, title);
       gap(body, 14);
