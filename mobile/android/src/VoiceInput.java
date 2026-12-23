@@ -20,6 +20,7 @@ final class VoiceInput {
   private EditText field;
   private LinearLayout bar;
   private TextView status;
+  private MobileEffects.VoiceRing meter;
   private boolean noLocal;
   // Set from the first listen until the last word is in.
   private Dictation run;
@@ -133,7 +134,9 @@ final class VoiceInput {
 
           public void onBeginningOfSpeech() {}
 
-          public void onRmsChanged(float level) {}
+          public void onRmsChanged(float level) {
+            if (recognizer == r && meter != null) meter.sample(level);
+          }
 
           public void onBufferReceived(byte[] data) {}
 
@@ -162,7 +165,9 @@ final class VoiceInput {
   private void open() {
     LinearLayout row = a.row();
     a.pad(row, 12, 2);
-    row.addView(a.pc.icon(R.drawable.ic_mic, 18, a.BLUE));
+    row.setBackground(a.shape(a.well, 16));
+    meter = new MobileEffects.VoiceRing(a);
+    row.addView(meter);
     a.pc.gap(row, 8);
     status = a.pc.line(tr("正在打开麦克风…"), 14, a.INK, false);
     a.grow(row, status);
@@ -208,6 +213,7 @@ final class VoiceInput {
     recognizer = null;
     run = null;
     status = null;
+    meter = null;
     a.ui.removeCallbacks(next);
     if (bar != null) bar.removeAllViews();
     if (r != null) r.destroy();

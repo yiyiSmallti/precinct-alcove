@@ -25,12 +25,8 @@ struct ChatTab: View {
                                 .padding(.top, 8)
                                 .padding(.bottom, 4)
                         }
-                        Picker("消息列表", selection: $recent) {
-                            Text("按助手").tag(false)
-                            Text("最近会话").tag(true)
-                        }
-                        .pickerStyle(.segmented)
-                        .padding(.vertical, 8)
+                        ConversationFilter(recent: $recent)
+                            .padding(.vertical, 8)
                         if recent { results } else { threads }
                     } else {
                         results
@@ -510,15 +506,19 @@ private struct WaitingLine: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                StatusMark(tone: .waiting, size: 16)
+                Image(systemName: "tray.full.fill")
+                    .foregroundStyle(Pc.wait)
+                    .frame(width: 34, height: 34)
+                    .background(Pc.wait.opacity(0.13), in: Circle())
                 Text("\(count) 件事等你处理").font(.subheadline.weight(.semibold)).foregroundStyle(Pc.ink)
                 Spacer(minLength: 4)
-                Text("去待办").font(.footnote.weight(.medium)).foregroundStyle(Pc.ink3)
+                Text("去待办").font(.footnote.weight(.semibold)).foregroundStyle(Pc.wait)
                 Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(Pc.ink3)
             }
             .padding(.horizontal, 14)
-            .frame(height: 48)
-            .glassSurface(in: RoundedRectangle(cornerRadius: Pc.rCard, style: .continuous), interactive: true)
+            .padding(.vertical, 12)
+            .background(Pc.wait.opacity(0.075), in: RoundedRectangle(cornerRadius: Pc.rPaper))
+            .overlay(RoundedRectangle(cornerRadius: Pc.rPaper).strokeBorder(Pc.wait.opacity(0.18)))
         }
         .buttonStyle(CardPress())
         .accessibilityIdentifier("waiting-line")
@@ -554,7 +554,7 @@ struct CardPress: ButtonStyle {
 // MARK: - Synced Desktop Bots
 
 /// A synced desktop bot's avatar: agent logo for local-agent bots, else
-/// the same stone face the desktop uses.
+/// the desktop stone face when set, or a stable generated portrait.
 struct BotAvatar: View {
     var bot: BotSummary
     var size: CGFloat = 50
@@ -574,6 +574,8 @@ struct BotAvatar: View {
         Group {
             if let kind = localAgentKind {
                 AgentAvatar(agent: AgentContact(kind: kind, title: bot.name, runtime: nil), size: size)
+            } else if (bot.avatar ?? "").isEmpty {
+                AssistantPortrait(id: bot.id, status: bot.status, size: size)
             } else {
                 StoneFaceView(face: StoneFace.resolve(avatar: bot.avatar, id: bot.id), size: size)
             }
@@ -742,18 +744,17 @@ struct BotChatPage: View {
                         .disabled(disabled)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
-                        .background(Pc.well, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     Button(action: send) {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(Pc.onAccent)
-                            .frame(width: 36, height: 36)
-                            .background(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || disabled ? Pc.lineStrong : Pc.accent, in: Circle())
+                        SendLabel(ready: !empty && !disabled, sending: sending)
                     }
-                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || disabled || sending)
+                    .buttonStyle(.plain)
+                    .disabled(empty || disabled || sending)
                     .accessibilityLabel("发送")
                 }
-                .padding(.horizontal, 14)
+                .padding(6)
+                .modifier(ComposerSurface(focused: focused && !disabled, sending: sending))
+                .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .background(Pc.paper.opacity(0.96))
             }

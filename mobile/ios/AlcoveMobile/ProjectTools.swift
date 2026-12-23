@@ -141,6 +141,7 @@ private struct ProjectPreview: View {
                 PortableDocument(data: data)
             } else if let data = preview.data, let image = UIImage(data: data) {
                 ScrollView([.horizontal, .vertical]) { Image(uiImage: image) }
+                    .overlay { PreviewMosaic() }
             } else { ContentUnavailableView("无法预览", systemImage: "doc") }
         }
         .navigationTitle((file.path as NSString).lastPathComponent)

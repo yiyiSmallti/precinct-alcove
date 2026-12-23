@@ -168,6 +168,7 @@ final class FilesSheet {
     ImageView view = new ImageView(a);
     view.setAdjustViewBounds(true);
     view.setImageBitmap(picture);
+    MobileEffects.reveal(view, a);
     view.setContentDescription(leaf(path));
     a.fill(box, view);
     a.label(box, Rules.size(data.length));

@@ -334,6 +334,7 @@ final class PairAndApproveUITests: XCTestCase {
             throw XCTSkip("需要独立的未配对模拟器")
         }
         app = Self.installed(language: "zh-Hans")
+        out = ProcessInfo.processInfo.environment["ALCOVE_UI_OUT"].map { URL(fileURLWithPath: $0, isDirectory: true) }
         app.launch()
         XCTAssertTrue(element("pair-code").waitForExistence(timeout: 15))
         shot("pair")
@@ -350,7 +351,8 @@ final class PairAndApproveUITests: XCTestCase {
         shot("options")
         element("info-done").tap()
         tab("消息")
-        app.segmentedControls.buttons["最近会话"].tap()
+        element("filter-recent").tap()
+        XCTAssertTrue(element("filter-recent").isSelected)
         shot("recent")
         tab("待办")
         app.segmentedControls.buttons.element(boundBy: 2).tap()
@@ -363,6 +365,11 @@ final class PairAndApproveUITests: XCTestCase {
         app.buttons["在这里新会话"].tap()
         XCTAssertTrue(element("composer").waitForExistence(timeout: 5))
         shot("new-chat")
+        let field = visible("composer")
+        field.tap()
+        field.typeText("Demo")
+        XCTAssertTrue(element("composer-send").isEnabled)
+        shot("composer-active")
     }
 
     func testPushSwitchLivesInPhoneSettings() throws {

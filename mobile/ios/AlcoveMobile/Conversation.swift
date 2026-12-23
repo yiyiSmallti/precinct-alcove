@@ -275,7 +275,7 @@ private struct LiveLine: View {
                 AgentAvatar(agent: chatAgent ?? model.contact(for: Permission.indexKind), size: 20)
                 // The words beside it say what she is doing; the orb only
                 // shows it, so VoiceOver reads the words alone.
-                ThinkingOrb(state: busy.map(OrbState.running) ?? .thinking(after: rows), size: .px20)
+                ActivityOrb(size: 20, state: busy.map(OrbState.running) ?? .thinking(after: rows))
                     .accessibilityHidden(true)
                 Text(line(busy)).font(.footnote).foregroundStyle(Pc.ink3).lineLimit(1).truncationMode(.middle)
             }
@@ -342,15 +342,7 @@ struct Composer: View {
             .padding(.trailing, 8)
             .padding(.vertical, 8)
         }
-        .background {
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .fill(Pc.raised)
-                .shadow(color: .black.opacity(0.05), radius: 1, y: 1)
-                .shadow(color: .black.opacity(0.08), radius: 16, y: 6)
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(Pc.line, lineWidth: 1 / UIScreen.main.scale)
-        }
+        .modifier(ComposerSurface(focused: focused.wrappedValue && canWrite, sending: sending))
         .contentShape(Rectangle())
         .onTapGesture { focused.wrappedValue = true }
         .onChange(of: destination, initial: true) { old, new in
@@ -439,8 +431,9 @@ struct Composer: View {
                 RoundedRectangle(cornerRadius: 3, style: .continuous)
                     .fill(Pc.paper)
                     .frame(width: 11, height: 11)
-                    .frame(width: 34, height: 34)
+                    .frame(width: 35, height: 35)
                     .background(Pc.ink, in: Circle())
+                    .frame(width: 44, height: 44)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("停止这一轮")
@@ -448,17 +441,7 @@ struct Composer: View {
         } else {
             let canSend = canWrite && !sending && !empty
             Button(action: submit) {
-                Group {
-                    if sending {
-                        Spinner(size: 15, color: Pc.onAccent)
-                    } else {
-                        Image(systemName: "arrow.up").font(.system(size: 16, weight: .semibold))
-                    }
-                }
-                .foregroundStyle(canSend ? Pc.onAccent : Pc.ink3)
-                .frame(width: 34, height: 34)
-                .background(canSend || sending ? Pc.accent : Pc.btn, in: Circle())
-                .animation(.easeOut(duration: 0.12), value: canSend)
+                SendLabel(ready: canSend, sending: sending)
             }
             .buttonStyle(.plain)
             .disabled(!canSend)

@@ -116,7 +116,7 @@ enum Tone {
     }
 }
 
-/// The shape of a state: a turning arc, a diamond, a check, a cross, an
+/// The shape of a state: an orb, a diamond, a check, a cross, an
 /// empty ring.
 struct StatusMark: View {
     var tone: Tone
@@ -125,7 +125,7 @@ struct StatusMark: View {
     var body: some View {
         Group {
             switch tone {
-            case .running: Spinner(size: size)
+            case .running: ActivityOrb(size: size)
             case .waiting: Diamond().fill(Pc.wait).frame(width: size * 0.62, height: size * 0.62)
             case .done: Image(systemName: "checkmark.circle.fill").font(.system(size: size)).foregroundStyle(Pc.done)
             case .failed: Image(systemName: "xmark.circle.fill").font(.system(size: size)).foregroundStyle(Pc.danger)

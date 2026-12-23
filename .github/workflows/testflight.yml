@@ -59,6 +59,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Use Xcode 27.2
         run: sudo xcode-select -s /Applications/Xcode_27.2.app && xcodebuild -version
+      - name: Ensure Metal shaders can compile
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
       - name: Write the API key
         if: github.event_name != 'pull_request'
         env:
