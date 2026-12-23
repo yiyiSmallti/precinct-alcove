@@ -277,6 +277,16 @@ func TestChatMarkdownRanges(t *testing.T) {
 func TestChatAsksModelService(t *testing.T) {
 	asked := make(chan string, 4)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The desktop can check reachability with a separate GET /.
+		if r.Method == http.MethodGet && r.URL.Path == "/" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if r.Method != http.MethodPost || r.URL.Path != "/chat/completions" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
 		var req struct{ Messages []struct{ Content string } }
 		json.NewDecoder(r.Body).Decode(&req)
 		answer := "补上测试"
@@ -315,6 +325,11 @@ func TestChatAsksModelService(t *testing.T) {
 	saveChat(t, s, tt, func(o *app.ChatOptions) { o.ModelTitles, o.SuggestPrompts = true, true })
 	finish()
 	until(t, tt, s, func() bool { return a.meta.Title == "修登录页" && a.chat.next.text == "补上测试" })
+	if len(asked) != 2 {
+		t.Fatalf("expected one title and one suggestion, got %d requests", len(asked))
+	}
+	<-asked
+	<-asked
 	if first == "修登录页" {
 		t.Fatal("title was there before")
 	}
@@ -330,8 +345,11 @@ func TestChatAsksModelService(t *testing.T) {
 	s.renameTask(v, a, "我起的名字")
 	s.mu.Unlock()
 	finish()
-	<-asked
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-asked:
+		t.Fatal("asked twice for the same turn")
+	case <-time.After(50 * time.Millisecond):
+	}
 	tt.Frame()
 	if a.meta.Title != "我起的名字" {
 		t.Fatalf("renamed to %q", a.meta.Title)

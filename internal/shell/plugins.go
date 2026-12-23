@@ -171,6 +171,7 @@ type contribCard struct {
 // chat is one plugin's conversation view: what the plugin posted and what
 // the user typed, in arrival order.
 type chat struct {
+	next    nextPrompt
 	reader  chatReader
 	editor  chatEditor
 	doc     *chatDocument

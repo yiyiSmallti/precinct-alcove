@@ -67,7 +67,7 @@ func (s *Shell) localAgentComposer(c *ui.Context, pal *palette, ct app.Contact, 
 	composerCard(c, pal, composerSpec{
 		editor: s.chatEditor(nil, nil, &ch.editor, func() []chatLine { return nil }),
 		input:  input, draft: "bot:" + ct.Home + "/" + ct.ID, placeholder: fmt.Sprintf(tx("发给 %s…"), ct.Name), lines: 1,
-		disabled: disabled, files: s.draftFiles(input), history: func() []string { return nil },
+		disabled: disabled, files: s.draftFiles(input),
 		send: func(text string) { s.startLocalAgentChat(ct, v, input, text) },
 		lead: func(fit composerFit) {
 			b := composerSquare(c, pal, icPlus, tx("加到这条消息"))

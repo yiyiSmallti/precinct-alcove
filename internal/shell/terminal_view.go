@@ -454,7 +454,7 @@ func (s *Shell) termConversation(c *ui.Context, pal *palette, v *wsView, tk *tas
 					ui.Icon(c, icTerminal).Size(14, 14).TextColor(pal.subtle).Shrink(0)
 					ui.Text(c, termsess.Title(meta.Program)).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…").MinWidth(0)
 				})
-			}, nil, paused, files, s.taskEditor(v, tk), nil)
+			}, nil, paused, files, s.taskEditor(v, tk), s.terminalSuggestion(v, tk))
 		})
 	})
 }

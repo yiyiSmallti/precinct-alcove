@@ -306,23 +306,12 @@ func inlineRanges(pal *palette, accent ui.Color, rs []rune, from, to int) []ui.T
 	return out
 }
 
-// nextPrompt is what the user may say next, for the turn it was asked after.
-type nextPrompt struct{ turn, text string }
-
-func (s *Shell) suggestionFor(tk *taskView, compact bool) string {
-	if tk == nil || compact || s.isRemote() || !s.chatPrefs().SuggestPrompts || tk.session.Running() || tk.starting ||
-		tk.chat.next.text == "" || tk.chat.next.turn != lastTurnKey(tk.session.Entries) {
-		return ""
-	}
-	return tk.chat.next.text
-}
-
 // askAfterTurn asks the model service for a conversation's title and for the
 // next message, where the user turned those on. Only the user's own
 // conversations: what an organization's or a bot's says goes nowhere else.
 func (s *Shell) askAfterTurn(v *wsView, t *taskView) {
 	p := s.chatPrefs()
-	if !p.ModelTitles && !p.SuggestPrompts || s.App == nil || s.App.Creds == nil || v.ws.OwnerName() != workspace.Personal || t.isTerminal() || t.botTurn || t.meta.Source != "" ||
+	if !p.ModelTitles && !p.SuggestPrompts || s.isRemote() || s.App == nil || s.App.Creds == nil || v.ws.OwnerName() != workspace.Personal || t.isTerminal() || t.botTurn || t.meta.Source != "" ||
 		s.hiddenWS[v.ws.ID] || endedShort(t.session) != nil {
 		return
 	}
@@ -330,9 +319,14 @@ func (s *Shell) askAfterTurn(v *wsView, t *taskView) {
 	for _, e := range t.session.Entries {
 		switch e.Kind {
 		case events.User:
-			asked, answered = promptText(e.Text), ""
+			asked, answered = "", ""
+			if e.From == "" && e.WorkRound <= 1 && !planConfirm(e) {
+				asked = promptText(e.Text)
+			}
 		case events.Assistant:
-			answered = e.Text
+			if !e.Streaming {
+				answered = e.Text
+			}
 		}
 	}
 	if asked == "" || answered == "" {
@@ -362,7 +356,7 @@ func (s *Shell) askAfterTurn(v *wsView, t *taskView) {
 		})
 	}
 	if turn := lastTurnKey(t.session.Entries); p.SuggestPrompts {
-		ask(s.App.NextPrompt, func(text string) { t.chat.next = nextPrompt{turn, text} })
+		s.requestNext(&t.chat.next, turn, asked, answered)
 	}
 }
 

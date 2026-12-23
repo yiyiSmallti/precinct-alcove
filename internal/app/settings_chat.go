@@ -199,23 +199,37 @@ func (a *App) chatLaunch(ctx context.Context, spec *alrt.LaunchSpec) {
 	spec.Env = append(st.Chat.shellVars(shell, os.Environ(), native), spec.Env...)
 }
 
+type quickRoute struct {
+	SpeechCleanupService
+	zcode bool
+}
+
 // quickService is the model service short background requests go to: the one
 // chosen for background work, else the default.
-func quickService(st Settings, creds []credentials.Credential) (SpeechCleanupService, bool) {
+func quickService(st Settings, creds []credentials.Credential) (quickRoute, bool) {
 	id, model := st.ToolModel.Credential, st.ToolModel.Model
 	if id == "" {
 		id, model = st.DefaultCredential, ""
 	}
 	for _, c := range creds {
 		if c.ID == id || id == "" {
+			// A ZCode sign-in holds a session, not a static key. Resolve a
+			// short-lived token only for the built-in GLM endpoint.
+			zcode := c.ZCode
+			if zcode {
+				if c.Provider != credentials.ZaiCodingCN {
+					return quickRoute{}, false
+				}
+				c.ZCode, c.BaseURL = false, ""
+			}
 			svc, ok := cleanupService(c)
 			if model != "" {
 				svc.Model = model
 			}
-			return svc, ok && svc.Model != ""
+			return quickRoute{svc, zcode}, ok && svc.Model != ""
 		}
 	}
-	return SpeechCleanupService{}, false
+	return quickRoute{}, false
 }
 
 // QuickService names the service conversation titles and suggested messages
@@ -240,7 +254,12 @@ func (a *App) quickAsk(ctx context.Context, prompt string) (string, error) {
 	if !ok {
 		return "", errors.New("当前模型服务不能直接回答")
 	}
-	key, err := a.Creds.Key(svc.CredentialID)
+	var key string
+	if svc.zcode {
+		key, err = a.Creds.ZCodeAccess(ctx, svc.CredentialID, nil)
+	} else {
+		key, err = a.Creds.Key(svc.CredentialID)
+	}
 	if err != nil {
 		return "", fmt.Errorf("读取「%s」的密钥失败", svc.Label)
 	}
