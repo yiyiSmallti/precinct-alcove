@@ -2,9 +2,12 @@ package shell
 
 import (
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
@@ -42,20 +45,77 @@ var predictStates = map[*string]*predictState{}
 // dropPredict forgets input's prediction: none shows now.
 func dropPredict(input *string) { delete(predictStates, input) }
 
-// predictSuffix continues text from history, a conversation's own words
-// oldest first: the newest message that starts with text and goes on gives
-// what goes on. "" when none does, or what goes on is space alone.
+// Prefer a whole-message prefix, newest first. Preserve exactly what
+// the user typed, even if the casing of a product name differs.
 func predictSuffix(history []string, text string) string {
-	if strings.TrimSpace(text) == "" {
+	text = strings.TrimLeftFunc(text, unicode.IsSpace)
+	if text == "" || slashTyped(text) {
 		return ""
 	}
 	for i := len(history) - 1; i >= 0; i-- {
-		h := history[i]
-		if len(h) > len(text) && strings.HasPrefix(h, text) && strings.TrimSpace(h[len(text):]) != "" {
+		h := strings.TrimLeftFunc(history[i], unicode.IsSpace)
+		if len(h) > len(text) && strings.EqualFold(h[:len(text)], text) && strings.TrimSpace(h[len(text):]) != "" {
 			return h[len(text):]
 		}
 	}
-	return ""
+	return predictPhrase(history, text)
+}
+
+// Match the end of a differently worded prompt. Look up the last four
+// letters first, then extend backwards to prefer longer matches. Only
+// offer the rest of this clause, never a whole unrelated paragraph.
+func predictPhrase(history []string, text string) string {
+	const minPhrase = 4
+	start := len(text)
+	for range minPhrase {
+		r, n := utf8.DecodeLastRuneInString(text[:start])
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			return ""
+		}
+		start -= n
+	}
+	anchor := text[start:]
+	best, suffix := 0, ""
+	for i := len(history) - 1; i >= 0; i-- {
+		h := history[i]
+		if strings.HasPrefix(h, "/") || len(h) > 8192 {
+			continue
+		}
+		for end := len(h); end >= len(anchor); {
+			at := strings.LastIndex(h[:end], anchor)
+			if at < 0 {
+				break
+			}
+			end = at
+			matched := minPhrase
+			for left, right := start, at; left > 0 && right > 0 && matched < 40; matched++ {
+				r, n := utf8.DecodeLastRuneInString(text[:left])
+				if r == '\n' || right < n || h[right-n:right] != text[left-n:left] {
+					break
+				}
+				left -= n
+				right -= n
+			}
+			if matched <= best {
+				continue
+			}
+			rest := h[at+len(anchor):]
+			const maxSuffix = 80
+			// Keep the scan bounded even when a long paste repeats the anchor.
+			window := rest[:min(len(rest), maxSuffix*utf8.UTFMax+1)]
+			if j := strings.IndexAny(window, "，。！？；、,!?;\r\n"); j >= 0 {
+				rest = rest[:j]
+			} else if len(window) < len(rest) {
+				continue
+			}
+			rest = strings.TrimRightFunc(rest, unicode.IsSpace)
+			if rest == "" || utf8.RuneCountInString(rest) > maxSuffix {
+				continue
+			}
+			best, suffix = matched, rest
+		}
+	}
+	return suffix
 }
 
 // predictKey is a composer's key while a prediction shows for the words in
@@ -65,7 +125,7 @@ func predictSuffix(history []string, text string) string {
 // the very keystroke it comes on, the way the 「/」 menu re-matches its list.
 func predictKey(input *string, k ui.TextKey, history func() []string) bool {
 	p := predictStates[input]
-	if p == nil || k.Mods != 0 || history == nil {
+	if p == nil || k.Mods != 0 || history == nil || (k.Key != ui.KeyTab && k.Key != ui.KeyEscape) {
 		return false
 	}
 	text := k.Text()
@@ -126,24 +186,36 @@ func predictRow(c *ui.Context, pal *palette, input *string, history func() []str
 	// Other words showing clear the closing, the 「/」 menu's way: Esc
 	// closed the line for the words it was closed on, not for good.
 	p.dismissed = ""
-	ui.Row(c).Key("predict-row").Label(tx("预测")).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, suffix).FontSize(12.5).TextColor(pal.subtle).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+	row := ui.Row(c).Key("predict-row").Label(tx("预测")).Cursor(ui.CursorPointer).Gap(8).AlignItems(ui.Center)
+	row.Children(func() {
+		ui.Text(c, tx("预测")).FontSize(11.5).TextColor(c.Theme().Accent).Shrink(0)
+		ui.Text(c, suffix).FontSize(12.5).TextColor(c.Theme().TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		ui.Text(c, tx("Tab 填入 · Esc 关闭")).FontSize(11).TextColor(pal.subtle).Shrink(0)
 	})
+	if row.Clicked() && *input == text {
+		setDraft(input, text+suffix)
+		dropPredict(input)
+	}
 }
 
 // userWords are the words the user sent into tk's session, oldest first,
 // each without its files.
 func userWords(tk *taskView) []string {
-	if tk == nil {
+	if tk == nil || tk.session == nil {
 		return nil
 	}
 	var out []string
 	for _, e := range tk.session.Entries {
-		if e.Kind != events.User {
+		if e.Kind != events.User || e.From != "" || e.WorkRound > 1 || planConfirm(e) {
 			continue
 		}
-		text, _ := splitAttachments(e.Text)
+		if _, ok := dispatchFor(tk, e); ok {
+			continue
+		}
+		text, _ := splitAttachments(agents.StripRebuild(e.Text))
+		if tk.isACP() {
+			text, _, _ = strings.Cut(text, "\n附件 · ")
+		}
 		if strings.TrimSpace(text) != "" {
 			out = append(out, text)
 		}

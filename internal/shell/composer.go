@@ -268,7 +268,9 @@ func composerCard(c *ui.Context, pal *palette, sp composerSpec) {
 		voice.strip(c, pal)
 		// The prediction's line above the words, when the page has words of
 		// its own to go on with.
-		if sp.history != nil {
+		if sp.disabled {
+			dropPredict(sp.input)
+		} else if sp.history != nil {
 			predictRow(c, pal, sp.input, sp.history)
 		}
 		// A text area reports no Submitted: Enter sends through OnTextKey,

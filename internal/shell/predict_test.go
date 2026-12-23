@@ -1,11 +1,17 @@
 package shell
 
 import (
+	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
+	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
+	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
 // TestPredictSuffix: what the box goes on with from a conversation's own
@@ -205,5 +211,134 @@ func TestPredictFillsMultiLine(t *testing.T) {
 	s.mu.Unlock()
 	if got != said {
 		t.Fatalf("Tab did not fill the lines whole: %q", got)
+	}
+}
+
+// Use the actual input surfaces, including a restored Index chat and the
+// two ways of showing a local agent's session in the conversation view.
+func TestPredictConversationInputs(t *testing.T) {
+	const said = "帮我检查一下发布进度"
+	for _, kind := range []string{"index", "bot", viewConversation, viewACP} {
+		t.Run(kind, func(t *testing.T) {
+			s, tt := newShell(t)
+			tt.SetSize(1280, 800)
+			var input *string
+			switch kind {
+			case "index":
+				withPlugin(s, "inbox")
+				data, err := json.Marshal([]savedEntry{{Out: &savedOut{ID: "history", Text: said, Delivered: true}}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				s.App.SaveInbox(dailySource, 1, 1, data)
+				s.mu.Lock()
+				s.plugins[0].Assistant = true
+				s.openIndex()
+				input = &s.chat(dailySource).input
+				s.mu.Unlock()
+			case "bot":
+				m := bots.Message{ID: "history", Kind: "message", From: "me", Text: said, TS: time.Now()}
+				if _, err := s.App.Chats.Upsert(s.App.Identity.ID, "maker", m); err != nil {
+					t.Fatal(err)
+				}
+				s.mu.Lock()
+				s.loadContacts()
+				s.mu.Unlock()
+				until(t, tt, s, func() bool { return len(s.bots.contacts) > 0 && !s.bots.loading })
+				openBotPage(s, "maker")
+				until(t, tt, s, func() bool { return len(s.bots.convs[s.page].Messages) == 1 && !s.bots.loading })
+				s.mu.Lock()
+				input = &s.botChatState(s.page).input
+				s.mu.Unlock()
+			default:
+				v := taskPage(t, s, t.TempDir())
+				s.mu.Lock()
+				tk := liveTerminal(t, s, v, "predict-agent", tasks.Terminal{Program: termsess.Claude, View: kind})
+				tk.term.sessionStarted = true
+				tk.term.restored = true
+				if kind == viewACP {
+					tk.term.acp = &acpState{}
+				}
+				tk.term.conv.Entries = []*events.Entry{{Key: "user", Kind: events.User, Text: said}}
+				tk.session.Entries = tk.term.conv.Entries
+				s.openTask(v, tk.meta.ID)
+				input = &tk.input
+				s.mu.Unlock()
+			}
+			tt.Frame()
+			boardClick(t, tt, "消息")
+			tt.Type("再检查一下")
+			if !tt.HasText("发布进度") || !tt.HasText("Tab 填入 · Esc 关闭") {
+				t.Fatal("missing prediction immediately after typing")
+			}
+			shot(t, tt, "prediction-"+kind)
+			tt.Key(0, ui.KeyTab)
+			tt.Frame()
+			s.mu.Lock()
+			got := *input
+			s.mu.Unlock()
+			if got != "再检查一下发布进度" {
+				t.Fatalf("Tab got %q", got)
+			}
+		})
+	}
+}
+
+func TestPredictPhrase(t *testing.T) {
+	for _, tc := range []struct{ said, typed, want string }{
+		{"帮我检查一下发布进度", "检查一下", "发布进度"},
+		{"帮我检查一下发布进度", "再检查一下", "发布进度"},
+		{"本周先提交推送，然后创建 PR", "现在先提交推", "送"},
+		{"看看 TestFlight 发布进度", "看看 testf", "light 发布进度"},
+		{"帮我看一下", "一下", ""},
+		{"请先测试", "完成了", ""},
+	} {
+		if got := predictSuffix([]string{tc.said}, tc.typed); got != tc.want {
+			t.Errorf("after %q got %q want %q", tc.typed, got, tc.want)
+		}
+	}
+}
+
+func TestPredictClickKeepsTyping(t *testing.T) {
+	s, tt := newShell(t)
+	v := predictTask(t, s, tt, "帮我检查一下发布进度", "再检查一下")
+	boardClick(t, tt, "预测")
+	tt.Type("。")
+	tt.Frame()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if got := v.tasks["chat-p"].input; got != "再检查一下发布进度。" {
+		t.Fatalf("click and continue: %q", got)
+	}
+}
+
+func TestPredictPriority(t *testing.T) {
+	history := []string{"检查一下上次改动", "先检查一下桌面版", "请检查一下移动端", "也看一下日志"}
+	for _, tc := range []struct{ typed, want string }{
+		{"检查一下", "上次改动"},
+		{"再检查一下", "移动端"},
+		{"请检查一下", "移动端"},
+		{"这次请检查一下", "移动端"},
+		{"再看一下", ""},
+		{"我也看一下", "日志"},
+		{"请帮我重新检查", ""},
+	} {
+		if got := predictSuffix(history, tc.typed); got != tc.want {
+			t.Errorf("after %q got %q want %q", tc.typed, got, tc.want)
+		}
+	}
+}
+
+func TestUserWordsExcludeInjectedMessages(t *testing.T) {
+	tk := &taskView{session: events.NewSession("example")}
+	tk.meta.Terminal = &tasks.Terminal{Program: termsess.Claude, View: viewACP}
+	tk.session.Entries = []*events.Entry{
+		{Kind: events.Assistant, Text: "助手回答"},
+		{Kind: events.User, From: "plugin", Text: "插件派单"},
+		{Kind: events.User, WorkRound: 2, Text: "自动继续"},
+		{Kind: events.User, Text: "查看文档\n附件 · report.pdf"},
+	}
+	if got := userWords(tk); len(got) != 1 || got[0] != "查看文档" {
+		t.Fatalf("unexpected history %q", got)
 	}
 }
