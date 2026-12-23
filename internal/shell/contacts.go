@@ -611,8 +611,10 @@ func (s *Shell) botComposer(c *ui.Context, pal *palette, ct app.Contact, ch *bot
 			// The bot conversation's own words, for the box's prediction.
 			var out []string
 			for _, m := range s.bots.convs[botPage(ct.Home, ct.ID)].Messages {
-				if m.From == "me" && strings.TrimSpace(m.Text) != "" {
-					out = append(out, m.Text)
+				if m.From == "me" {
+					if text := botMessageText(m); strings.TrimSpace(text) != "" {
+						out = append(out, text)
+					}
 				}
 			}
 			return out
@@ -1149,10 +1151,10 @@ func (s *Shell) botMessageList(c *ui.Context, pal *palette, ct app.Contact, ch *
 							answered = botAnswered(msgs, mi)
 						}
 						id := botLineID(msgs[mi], mi)
-						if msgs[mi].From == "me" && ch.reader.showHit(rc, id) || msgs[mi].From != "me" && ch.reader.markdownHit(rc, id, pal.reply) {
+						if msgs[mi].From != "me" && ch.reader.markdownHit(rc, id, pal.reply) {
 							return
 						}
-						s.botMessage(rc, pal, ct, ch, msgs[mi], rowKey(i), answered)
+						s.botMessage(rc, pal, ct, ch, msgs[mi], id, rowKey(i), answered)
 					case i < draftStart:
 						s.draftReply(rc, pal, ct, live)
 					default:
@@ -1242,14 +1244,18 @@ func (s *Shell) botMarkdown(pal *palette, ch *botChat) *markdown.Options {
 
 // botMessage is one line of a bot's conversation: the owner's on the
 // right, the bot's as text or a card.
-func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, msg bots.Message, key any, answered bool) {
+func (s *Shell) botMessage(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, msg bots.Message, id string, key any, answered bool) {
 	t := c.Theme()
 	if msg.From == "me" {
 		bubble := ui.Column(c).Key(key).Gap(4).AlignItems(ui.End).Selectable()
 		ch.reader.capture(bubble)
 		bubble.Children(func() {
-			// design-value: 气泡: 圆角按气泡的高度取
-			chatText(c, pal, msg.Text, true).Padding(8, 16).Radius(14).Background(pal.userMsg).MaxWidth(540)
+			text, files := splitAttachments(msg.Text)
+			if text != "" && !ch.reader.showHit(c, id) {
+				// design-value: 气泡: 圆角按气泡的高度取
+				chatText(c, pal, text, true).Padding(8, 16).Radius(14).Background(pal.userMsg).MaxWidth(540)
+			}
+			s.userAttachments(c, pal, nil, files)
 			// Only a message the bot has not answered is still on its way;
 			// a reply under it settles the line.
 			if msg.Status == "queued" && !answered {

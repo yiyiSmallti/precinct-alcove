@@ -1472,7 +1472,7 @@ func (s *Shell) botRow(c *ui.Context, pal *palette, ct app.Contact, rail bool) {
 // it is doing, else what it is for, or that it is away.
 func botLine(ct app.Contact, waiting, running []app.BoardItem) string {
 	if ct.Last != nil {
-		if text := oneLine(markdownPlain(ct.Last.Text)); text != "" {
+		if text := oneLine(markdownPlain(botMessageText(*ct.Last))); text != "" {
 			return clipRunes(text, 40)
 		}
 	}

@@ -293,28 +293,50 @@ func splitAttachments(text string) (body string, files []string) {
 	return text[:i], files
 }
 
-// userAttachments draws the files a user message carried, at its right:
-// pictures as pictures, other files by name and type; a click opens one.
+// attachmentPicture shows the full frame of a screenshot. Multiple files
+// use smaller previews so a row can still wrap in a narrow conversation.
+func (s *Shell) attachmentPicture(c *ui.Context, ws, path, name string, single bool) bool {
+	if s.isRemote() || !isImagePath(path) {
+		return false
+	}
+	img := s.thumbFile(path)
+	w, h := ui.ImageSize(img)
+	if w <= 0 || h <= 0 {
+		return false
+	}
+	var maxW, maxH float32 = 176, 132
+	if single {
+		maxW, maxH = 280, 200
+	}
+	scale := min(1, maxW/w, maxH/h)
+	w, h = w*scale, h*scale
+	b := ui.Box(c).Key(path).Size(w, h).MaxWidthPercent(100).Radius(radL).Clip().Shrink(0).Label(name).Tooltip(name).Cursor(ui.CursorPointer).Focusable()
+	b.Children(func() { ui.Image(c, img).Fit(ui.Contain).WidthPercent(100).HeightPercent(100) })
+	if b.Clicked() {
+		s.openPath(ws, path)
+	}
+	return true
+}
+
+// userAttachments draws the files a user message carried. A bot chat has
+// no workspace and can only resolve paths copied into local attachments.
 func (s *Shell) userAttachments(c *ui.Context, pal *palette, v *wsView, files []string) {
 	if len(files) == 0 {
 		return
 	}
-	ui.Row(c).Key("attached").Gap(4).Wrap().Justify(ui.End).Children(func() {
+	ws := ""
+	if v != nil {
+		ws = v.ws.ID
+	}
+	ui.Row(c).Key("attached").Gap(4).Wrap().Justify(ui.End).MaxWidthPercent(100).Children(func() {
 		for _, p := range files {
 			name := filepath.Base(p)
-			if s.isRemote() {
+			if s.isRemote() || v == nil && (s.App == nil || !pathWithin(filepath.Clean(p), filepath.Join(s.App.Layout.Root, "attachments"))) {
 				ui.Text(c, filepath.Base(strings.ReplaceAll(p, "\\", "/"))).FontSize(12.5).Tooltip(p).Selectable()
 				continue
 			}
-			if isImagePath(p) {
-				if img := s.thumbFile(p); img != nil {
-					b := ui.Box(c).Key(p).Size(120, 120).Radius(radL).Clip().Shrink(0).Label(name).Tooltip(name).Cursor(ui.CursorPointer).Focusable()
-					b.Children(func() { ui.Image(c, img).Fit(ui.Cover).Size(120, 120) })
-					if b.Clicked() {
-						s.openPath(v.ws.ID, p)
-					}
-					continue
-				}
+			if s.attachmentPicture(c, ws, p, name, len(files) == 1) {
+				continue
 			}
 			r := ui.Row(c).Key(p).Gap(8).Padding(8, 8).Radius(radL).Border(1, pal.hairline).Background(pal.code).AlignItems(ui.Center).
 				Label(name).Tooltip(p).Cursor(ui.CursorPointer).Focusable().MaxWidth(260)
@@ -327,7 +349,7 @@ func (s *Shell) userAttachments(c *ui.Context, pal *palette, v *wsView, files []
 				fileTypeTag(c, pal, p)
 			})
 			if r.Clicked() {
-				s.openPath(v.ws.ID, p)
+				s.openPath(ws, p)
 			}
 		}
 	})

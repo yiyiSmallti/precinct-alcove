@@ -43,10 +43,20 @@ func taskLines(t *taskView) []chatLine {
 	return lines
 }
 
+// botMessageText keeps the runtime's file instructions out of previews,
+// search results and input predictions. Replies are never parsed as paths.
+func botMessageText(m bots.Message) string {
+	if m.From == "me" {
+		text, _ := splitAttachments(m.Text)
+		return text
+	}
+	return m.Text
+}
+
 func botLines(conv bots.Conversation) []chatLine {
 	lines := make([]chatLine, 0, len(conv.Messages))
 	for i, m := range conv.Messages {
-		lines = append(lines, chatLine{botLineID(m, i), m.Text, m.From == "me"})
+		lines = append(lines, chatLine{botLineID(m, i), botMessageText(m), m.From == "me"})
 	}
 	return lines
 }

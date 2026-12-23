@@ -2186,7 +2186,9 @@ func (s *Shell) outgoingView(c *ui.Context, pal *palette, plugin string, o *outg
 		if len(o.files) > 0 {
 			ui.Row(c).Gap(4).Wrap().Justify(ui.End).MaxWidth(540).Children(func() {
 				for i, f := range o.files {
-					s.fileChip(c, pal, f, i, false)
+					if !s.inboxPicture(c, plugin, o, i) {
+						s.fileChip(c, pal, f, i, false)
+					}
 				}
 			})
 		}
@@ -2202,6 +2204,27 @@ func (s *Shell) outgoingView(c *ui.Context, pal *palette, plugin string, o *outg
 			})
 		}
 	})
+}
+
+// Daily retains a copy after the clipboard draft is released, numbering
+// multi-file inputs from one. Prefer the sent copy over a changed original.
+func (s *Shell) inboxPicture(c *ui.Context, plugin string, o *outgoing, i int) bool {
+	f := o.files[i]
+	if !isImagePath(f.Name) {
+		return false
+	}
+	single := len(o.files) == 1
+	if plugin == dailySource && o.state == outDelivered && s.App != nil && filepath.IsLocal(o.id) {
+		name := filepath.Base(f.Name)
+		if !single {
+			name = fmt.Sprintf("%d-%s", i+1, name)
+		}
+		path := filepath.Join(s.App.Layout.Root, "bot", "attachments", o.id, name)
+		if s.attachmentPicture(c, "", path, f.Name, single) {
+			return true
+		}
+	}
+	return s.attachmentPicture(c, "", f.Path, f.Name, single)
 }
 
 // fileChip is an attached file's name, with a button to drop it when
