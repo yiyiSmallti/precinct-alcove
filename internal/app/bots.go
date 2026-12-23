@@ -1973,7 +1973,11 @@ func (a *App) BoardView() []BoardItem {
 		seen[c.ID] = true
 		it := boardItem(c, name(c))
 		it.QueueLabel = queues[cardJob(c)]
-		for _, e := range ran[c.ID] {
+		for _, g := range ran[c.ID] {
+			if g.Plugin == dailyBrain && !a.dailyCardGrant(g, c) {
+				continue
+			}
+			e := board.HandExec{WorkspaceID: g.Workspace, SessionID: g.Session, Executor: g.Runtime}
 			if !slices.ContainsFunc(it.Sessions, func(x board.HandExec) bool { return x.WorkspaceID == e.WorkspaceID && x.SessionID == e.SessionID }) {
 				it.Sessions = append(it.Sessions, e)
 			}

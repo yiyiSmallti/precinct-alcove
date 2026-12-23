@@ -68,8 +68,9 @@ func (s *Shell) botFlows(ct app.Contact, msgs []bots.Message) ([]botFlow, []int)
 	byRun := map[string]*app.BoardItem{}
 	byGroup := map[string]*app.BoardItem{}
 	var projects []*app.BoardItem
-	for i := range s.bots.board {
-		it := &s.bots.board[i]
+	items := s.boardItems()
+	for i := range items {
+		it := &items[i]
 		if it.ReadOnly || it.Assignee != ct.ID || it.Home != "" && it.Home != ct.Home {
 			continue
 		}
@@ -365,6 +366,16 @@ func (s *Shell) botFlowCard(c *ui.Context, pal *palette, ct app.Contact, ch *bot
 		}
 		ui.Row(c).Gap(8).Wrap().Padding(2, 0, 0).AlignItems(ui.Center).Children(func() {
 			switch {
+			case it.State == board.Waiting && !review && s.cardWaits()[it.ID] > 0:
+				if smallButton(c, btnPrimary, tx("去处理")).Key("flow-pending").Clicked() {
+					s.showWaiting()
+					for _, e := range s.inboxEntries() {
+						if o := e.owner; o != nil && o.card != nil && o.card.ID == it.ID {
+							s.inboxSel = e.key
+							break
+						}
+					}
+				}
 			case orgReview != nil:
 				s.flowReviewButtons(c, ch, it, orgReview)
 			case review:

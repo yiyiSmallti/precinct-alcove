@@ -287,6 +287,11 @@ func (a *App) promptPluginRuntime(ctx context.Context, plugin, id, session, text
 		a.sessions.byID[key] = s
 	}
 	a.sessions.mu.Unlock()
+	if plugin == dailyBrain && strings.HasPrefix(session, "orchestrator-") {
+		if bot, _ := a.BotBrain(id); bot != "" && !isOrgBot(bot) {
+			opts.Agent = a.dailyDispatchContext(bot, opts.Agent)
+		}
+	}
 	result, err := p.PromptWith(ctx, session, []any{map[string]string{"type": "text", "text": text}}, opts)
 	if err != nil && !a.livePluginRuntime(p) {
 		return result, sidecar.ErrNotPermitted

@@ -524,6 +524,9 @@ func (a *App) firstPrompt(ctx context.Context, g TaskGrant, prompt string) (side
 	if err := a.addGrant(g); err != nil {
 		a.pluginLog(g.Plugin, "warn", "recording that task "+g.Session+" started: "+err.Error())
 	}
+	if g.Plugin == dailyBrain && g.ReviewCard != "" {
+		a.botsChanged() // the card may have been shown before its session existed
+	}
 	return grantStart(g, g.Session), nil
 }
 

@@ -288,10 +288,10 @@ func (s *Shell) execWaits(v *wsView, sid string, tk *taskView) int {
 func (s *Shell) cardWaits() map[string]int {
 	var out map[string]int
 	for _, it := range s.bots.board {
-		if it.Plugin != "" || it.Hand == nil || board.Terminal(it.State) {
+		if it.Plugin != "" || board.Terminal(it.State) {
 			continue
 		}
-		for _, e := range it.Hand.Executors {
+		for _, e := range cardSessions(&it) {
 			v := s.views[e.WorkspaceID]
 			if v == nil {
 				continue
