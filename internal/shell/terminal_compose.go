@@ -257,8 +257,8 @@ func (s *Shell) thumbFile(path string) ui.ImageSource {
 		return firstThumb(t)
 	}
 	var out []ui.ImageSource
-	if b, err := os.ReadFile(path); err == nil && len(b) < 32<<20 {
-		if img, err := ui.DecodeImage(b); err == nil {
+	if b, err := readUpTo(path, 32<<20); err == nil {
+		if img, err := decodePicture(b); err == nil {
 			out = []ui.ImageSource{img}
 		}
 	}
