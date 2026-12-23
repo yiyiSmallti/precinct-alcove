@@ -187,7 +187,8 @@ type chat struct {
 	saved    int // versions handed to the app to store
 	gen      int // which chat this is: an uninstall drops saves of earlier ones
 	// unread counts the items that came while the view was not shown.
-	unread int
+	unread   int
+	toLatest bool // explicit open or send, even if already reading this chat
 }
 
 // replyWait is how long the conversation view shows a plugin working on
@@ -503,6 +504,9 @@ func (s *Shell) openInboxLocked(plugin string) {
 		return
 	}
 	if _, ok := s.installed(plugin); ok {
+		if plugin == s.assistantPlugin() {
+			s.chat(plugin).toLatest = true
+		}
 		s.page = pageInbox + plugin
 	}
 }
@@ -553,6 +557,9 @@ func (s *Shell) sendInbox(plugin string, c *chat, text string) {
 	o := &outgoing{id: newID(), text: text, files: c.attached, ts: time.Now()}
 	c.attached = nil
 	c.entries = append(c.entries, &chatEntry{out: o})
+	if plugin == s.assistantPlugin() && !s.chatPrefs().KeepPlaceOnSend {
+		c.toLatest = true
+	}
 	s.saveChat(plugin, c)
 	s.deliver(plugin, o)
 }

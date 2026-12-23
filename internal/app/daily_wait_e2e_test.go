@@ -236,3 +236,86 @@ func TestDailyFreshBotIndex(t *testing.T) {
 		t.Fatalf("retry %+v %v", retry, err)
 	}
 }
+
+// Exercise the actual Index process against a local model endpoint. Reusing
+// the same session after a model change must retain the preceding turns.
+func TestDailyIndexInboxModelSwitch(t *testing.T) {
+	cfg := Config{DataDir: t.TempDir(), MeshListenAddr: "-", Secrets: &memSecrets{m: map[string][]byte{}}, Node: os.Getenv("ALCOVE_E2E_NODE"), IndexBin: os.Getenv("ALCOVE_E2E_INDEX_BIN"), RuntimeModules: os.Getenv("ALCOVE_RUNTIME_MODULES")}
+	if cfg.IndexBin == "" || cfg.Node == "" || cfg.RuntimeModules == "" {
+		t.Skip("Index runtime not staged")
+	}
+	model, err := fakemodel.Start(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer model.Close()
+	requests := make(chan string, 8)
+	model.Respond = func(body []byte) (*fakemodel.ToolCall, string) {
+		requests <- string(body)
+		return nil, "上一轮回复"
+	}
+	a, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if err = a.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	writeInstalled(t, a, map[string]any{dailyBrain: map[string]any{"name": dailyBrain, "targets": []string{"daily"}, "assistant": true, "capabilities": []string{"inbox", "background"}}})
+	dir := filepath.Join(a.Layout.Root, "bot")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const flash, pro = "deepseek-v4-flash", "deepseek-v4-pro"
+	cred, err := a.Creds.Add("test", "deepseek-official", model.URL, "sk-test", flash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Creds.SetModels(cred.ID, []string{flash, pro}); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := a.Settings()
+	st.DefaultCredential = cred.ID
+	if err = a.SaveSettings(st); err != nil {
+		t.Fatal(err)
+	}
+	turn := func(text, want string) {
+		t.Helper()
+		h, err := a.ensureForPlugin(ctx, dailyBrain, "daily", dir, alrt.KindIndex, "", nil, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := a.Runtimes.ByID(h.ID)
+		const session = "orchestrator-test"
+		if _, err := a.promptPluginRuntime(ctx, dailyBrain, h.ID, session, text, alrt.PromptOptions{Agent: json.RawMessage(`{"systemPrompt":"测试","tools":[]}`)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.Wait(ctx, session); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case req := <-requests:
+			var r struct{ Model string }
+			if err := json.Unmarshal([]byte(req), &r); err != nil {
+				t.Fatal(err)
+			}
+			if r.Model != want || !strings.Contains(req, text) || !strings.Contains(req, "第一轮") || (text != "第一轮" && !strings.Contains(req, "上一轮回复")) {
+				t.Fatalf("want %s with history, got %.700s", want, req)
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	turn("第一轮", flash)
+	if err := a.SetBotModel(bots.IndexID, &BotModel{Credential: cred.ID, Model: pro}); err != nil {
+		t.Fatal(err)
+	}
+	turn("第二轮", pro)
+	if err := a.SetBotModel(bots.IndexID, nil); err != nil {
+		t.Fatal(err)
+	}
+	turn("第三轮", flash)
+}

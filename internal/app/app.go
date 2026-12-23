@@ -2258,7 +2258,7 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, gene
 	}
 	if owner == "" {
 		// A bot's brain runs on the model its owner picked for it.
-		rc.botModel = a.botModelForDir(cwd)
+		rc.botModel = a.pluginBotModel(plugin, prof, cwd)
 	}
 	if a.givesOutCode(cwd) {
 		ctx = withCodingTask(ctx)
