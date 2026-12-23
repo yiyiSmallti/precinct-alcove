@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -1847,10 +1848,24 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 	if !known || st.State != sidecar.Running {
 		h.status = func() { status(c, pal, stateMarkOf(r, st, known), stateText(r, st, known)) }
 	}
+	// Keep the reading position for this visit, independent of the
+	// collaboration panel. Re-entering Index starts a new visit.
+	var scroll *ui.ScrollState
+	if name == s.assistantPlugin() {
+		visit := ui.Box(c).Key("inbox-visit:"+name).Absolute().Size(1, 0)
+		scroll = ui.Local(visit, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
+	}
+	var index app.Contact
+	var indexChat *botChat
+	if name == dailySource && name == s.assistantPlugin() && s.App != nil && !s.isRemote() {
+		index = s.indexContact()
+		index.Home = s.App.Identity.ID
+		indexChat = s.botChatState(botPage(index.Home, index.ID))
+	}
 	intro := s.inboxIntro(name)
 	messages := func() {
 		ch.reader.bar(c, pal, true, ch.lines)
-		fadingPage(c, pal, func() {
+		body := func() {
 			ui.Column(c).Padding(pagePadTop, 32, pagePadFoot).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Width(pal.chatW()).MaxWidthPercent(100).Gap(16).Children(func() {
 					for _, ct := range s.contributions(name, "card") {
@@ -1896,7 +1911,16 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 					}
 				})
 			})
-		})
+		}
+		if scroll == nil {
+			fadingPage(c, pal, body)
+			return
+		}
+		if ch.toLatest || scroll.Y >= scroll.MaxY {
+			scroll.Y = math.MaxFloat32
+			ch.toLatest = false
+		}
+		scrollFading(c, pal, scroll, body)
 	}
 	composer := func() {
 		for i, ask := range s.asksOf(name) {
@@ -1941,10 +1965,7 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 				}
 			}
 		}
-		// Who runs a message to the assistant: she does, as her settings
-		// say. The foot names her right after the ＋, where a task's
-		// executor chip stands, so an inbox and a task's box read the
-		// same, and says why there is nothing to pick.
+		// The executor remains fixed; personal Index can pick its own model.
 		if name == s.assistantPlugin() {
 			plus := lead
 			lead = func(fit composerFit) {
@@ -1954,10 +1975,20 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 					func() { s.speakerMark(c, name, 16) })
 			}
 		}
+		var trail func(composerFit)
+		if indexChat != nil {
+			if indexChat.err != "" {
+				ui.Text(c, indexChat.err).FontSize(12.5).TextColor(t.Danger)
+			}
+			if s.picksModel(index) {
+				trail = func(fit composerFit) { s.botModelChip(c, pal, index, indexChat, fit) }
+			}
+		}
 		ch.reader.quoteBar(c, pal, &ch.input)
 		composerCard(c, pal, composerSpec{
 			input: &ch.input, draft: "plugin:" + name, placeholder: fmt.Sprintf(tx("发给 %s…"), s.pluginTitle(name)), lines: 1,
-			send: func(text string) { s.sendInbox(name, ch, text) }, lead: lead, files: files,
+			send: func(text string) { s.sendInbox(name, ch, text) }, lead: lead, trail: trail, files: files,
+			busy: indexChat != nil && indexChat.picking,
 			history: func() []string {
 				// The plugin conversation's own words, for the box's prediction.
 				var out []string
@@ -1971,18 +2002,16 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 			editor: s.chatEditor(nil, nil, &ch.editor, ch.lines),
 		})
 	}
-	if name == dailySource && name == s.assistantPlugin() && s.App != nil && !s.isRemote() {
-		ct := s.indexContact()
-		ct.Home = s.App.Identity.ID
+	if indexChat != nil {
 		for _, e := range ch.entries {
 			if e.item == nil || e.item.Kind == "card" {
 				continue
 			}
 			if run, ok := strings.CutPrefix(e.item.ID, "task-started-"); ok && run != "" {
-				ct.DispatchRuns = append(ct.DispatchRuns, run)
+				index.DispatchRuns = append(index.DispatchRuns, run)
 			}
 		}
-		s.botLayout(c, pal, ct, s.botChatState(botPage(ct.Home, ct.ID)), h, messages, composer)
+		s.botLayout(c, pal, index, indexChat, h, messages, composer)
 		return
 	}
 	pageHeader(c, pal, h)

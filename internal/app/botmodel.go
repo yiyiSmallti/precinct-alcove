@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 )
 
@@ -49,7 +50,7 @@ func (a *App) SetBotModel(id string, m *BotModel) error {
 	if isOrgBot(id) {
 		return errors.New("组织的 bot 用组织指定的模型")
 	}
-	if _, ok := a.localBot(id); !ok {
+	if a.botModelDir(id) == "" {
 		return fmt.Errorf("「%s」不在这台设备上，模型要在它所在的设备上选", id)
 	}
 	if m != nil {
@@ -138,6 +139,32 @@ func (a *App) botRoute(pick *BotModel) (string, string, error) {
 	return id, model, nil
 }
 
+// The personal Index conversation has a reserved contact ID and its own
+// directory, not a bot.json in the user-created bot store.
+func (a *App) botModelDir(id string) string {
+	if id == bots.IndexID {
+		return filepath.Join(a.Layout.Root, "bot")
+	}
+	if b, ok := a.localBot(id); ok {
+		return b.Dir
+	}
+	return ""
+}
+
+// Only the daily assistant's personal runtime consumes the Index pick.
+// The caller has already excluded routes owned by an organisation.
+func (a *App) pluginBotModel(plugin, profile, dir string) *BotModel {
+	if filepath.Clean(dir) == a.botModelDir(bots.IndexID) {
+		if plugin == dailyBrain && profile == "daily" {
+			if pick, ok := a.BotModelOf(bots.IndexID); ok {
+				return &pick
+			}
+		}
+		return nil
+	}
+	return a.botModelForDir(dir)
+}
+
 // botModelForDir is the pick of the bot whose folder dir is, for a runtime
 // a plugin starts there; nil for any other directory.
 func (a *App) botModelForDir(dir string) *BotModel {
@@ -171,8 +198,8 @@ func (a *App) refreshBotRuntime(id string) {
 	if a.Runtimes == nil || isOrgBot(id) {
 		return
 	}
-	b, ok := a.localBot(id)
-	if !ok || b.Dir == "" {
+	dir := a.botModelDir(id)
+	if dir == "" {
 		return
 	}
 	var pick *BotModel
@@ -183,9 +210,9 @@ func (a *App) refreshBotRuntime(id string) {
 	if err != nil {
 		return
 	}
-	dir := filepath.Clean(b.Dir)
+	dir = filepath.Clean(dir)
 	for _, info := range a.Runtimes.List() {
-		if filepath.Clean(info.Cwd) != dir || info.Worktree != "" {
+		if filepath.Clean(info.Cwd) != dir || info.Worktree != "" || id == bots.IndexID && info.Profile != "daily" {
 			continue
 		}
 		p := a.Runtimes.ByID(info.ID)

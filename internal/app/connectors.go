@@ -242,8 +242,11 @@ func (a *App) connectorLaunch(ctx context.Context, id string, owner bool, dir st
 		return nil, err
 	}
 	rc := runtimeCmd{kind: alrt.KindIndex, command: a.cfg.Node, args: []string{a.cfg.IndexBin, "--home", home}, botBrain: true}
-	if model, ok := a.BotModelOf(id); ok {
-		rc.botModel = &model
+	// Index's model choice is scoped to its personal inbox.
+	if id != bots.IndexID {
+		if model, ok := a.BotModelOf(id); ok {
+			rc.botModel = &model
+		}
 	}
 	return a.launchWith(ctx, rc, connectorProfile, dir, nil, nil, "", true, "", "", false)
 }

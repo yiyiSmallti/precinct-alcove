@@ -135,7 +135,7 @@ func (s *Shell) botModel(ct app.Contact, ch *botChat) (app.BotModel, bool, crede
 	return pick, true, cur, model
 }
 
-// defaultModelName is the model Index runs on here, "" when there is none.
+// defaultModelName is the default model on this device, "" when there is none.
 func (s *Shell) defaultModelName() string {
 	if def := s.defaultCred(); def != nil {
 		return credentials.ModelOf(*def)

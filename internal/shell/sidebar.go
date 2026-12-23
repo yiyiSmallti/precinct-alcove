@@ -1096,8 +1096,8 @@ func (s *Shell) indexFace() *ui.Bitmap {
 // openIndex opens her conversation: her own view when her assistant plugin
 // is here, else her card's page (her contact, which nothing is sent to).
 func (s *Shell) openIndex() {
-	if p := s.indexPage(); p != "" {
-		s.page = p
+	if p := s.assistantPlugin(); p != "" {
+		s.openInboxLocked(p)
 		return
 	}
 	for _, ct := range s.bots.contacts {

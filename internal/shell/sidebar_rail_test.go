@@ -3,11 +3,14 @@ package shell
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
@@ -204,5 +207,154 @@ func TestSettingsInTheCorner(t *testing.T) {
 			t.Errorf("folded %v: 返回 is at %v, not before 设置", fold, r)
 		}
 		shot(t, tt, fmt.Sprintf("set-page-%v", fold))
+	}
+}
+
+func TestIndexOpensAtLatest(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 800)
+	withPlugin(s, "inbox")
+	history := make([]savedEntry, 80)
+	for i := range history {
+		history[i].Item = &inboxItem{ID: fmt.Sprint(i), Kind: "message", Text: fmt.Sprintf("历史消息 %d", i)}
+	}
+	data, err := json.Marshal(history)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.App.SaveInbox(dailySource, 1, 1, data)
+	s.mu.Lock()
+	s.plugins[0].Assistant = true
+	s.creds = []credentials.Credential{{ID: "c"}}
+	s.page = ""
+	s.openFirst()
+	s.mu.Unlock()
+
+	check := func(step, text string) {
+		t.Helper()
+		tt.Frame()
+		tt.Frame()
+		r, ok := tt.Find(text)
+		if !ok || r.H <= 0 || r.Y < 60 || r.Y+r.H > 700 {
+			t.Fatalf("%s: %q not on screen (found %t, bounds %+v)", step, text, ok, r)
+		}
+	}
+	check("startup", "历史消息 79")
+	shot(t, tt, "index-history")
+	add := func(text string) {
+		t.Helper()
+		msg, err := json.Marshal(inboxItem{ID: text, Kind: "message", Text: text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Inbox(dailySource, msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("末尾新消息")
+	check("following", "末尾新消息")
+	tt.Scroll(700, 300, 0, -10000)
+	check("scroll back", "历史消息 0")
+	add("阅读期间的新消息")
+	check("reading", "历史消息 0")
+	s.mu.Lock()
+	s.page = PageTasks
+	s.mu.Unlock()
+	tt.Frame()
+	s.mu.Lock()
+	s.openIndex()
+	s.mu.Unlock()
+	check("sidebar", "阅读期间的新消息")
+	s.mu.Lock()
+	s.chat(dailySource).reader.jump("in:5")
+	s.mu.Unlock()
+	check("jump", "历史消息 5")
+	s.OpenInbox(dailySource)
+	check("notification", "阅读期间的新消息")
+	tt.Scroll(700, 300, 0, -10000)
+	check("scroll again", "历史消息 0")
+	boardClick(t, tt, "协作进度")
+	check("open panel while reading", "历史消息 0")
+	boardClick(t, tt, "Index")
+	check("reselect", "阅读期间的新消息")
+	tt.Scroll(700, 300, 0, -10000)
+	check("scroll before sending", "历史消息 0")
+	send := func(keep bool, text string) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.settings.Chat.KeepPlaceOnSend = keep
+		s.sendInbox(dailySource, s.chat(dailySource), text)
+	}
+	send(true, "发送后保留位置")
+	check("keep on send", "历史消息 0")
+	send(false, "发送后回到底部")
+	check("default send", "发送后回到底部")
+}
+
+func TestIndexInboxModel(t *testing.T) {
+	s, tt := newShell(t)
+	tt.SetSize(1280, 800)
+	withPlugin(s, "inbox", "background")
+	cr, err := s.App.Creds.Add("OpenAI", "openai", "", "sk-test", "gpt-6.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.App.Creds.SetModels(cr.ID, []string{"gpt-6.1", "gpt-6.1-mini"}); err != nil {
+		t.Fatal(err)
+	}
+	creds, err := s.App.Creds.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := s.App.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.DefaultCredential = cr.ID
+	if err := s.App.SaveSettings(st); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.plugins[0].Assistant = true
+	s.plugins[0].Targets = []string{"daily"}
+	rec := s.plugins[0]
+	s.creds, s.settings = creds, st
+	s.openIndex()
+	s.chat(dailySource).input = "保留这条草稿"
+	s.mu.Unlock()
+	// Saving a model reloads the installed plugin list.
+	if err := fsutil.WriteJSON(filepath.Join(s.App.Plugins.Dir, "installed.json"), map[string]host.Installed{dailySource: rec}, 0600); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	boardClick(t, tt, "模型")
+	tt.Frame()
+	shot(t, tt, "index-model-menu")
+	boardClick(t, tt, "gpt-6.1-mini")
+	until(t, tt, s, func() bool {
+		p := s.settings.Bots.Models[bots.IndexID]
+		return p.Credential == cr.ID && p.Model == "gpt-6.1-mini" && !s.botChatState(botPage(s.App.Identity.ID, bots.IndexID)).picking
+	})
+	tt.Frame()
+	shot(t, tt, "index-model-picked")
+	s.mu.Lock()
+	draft := s.chat(dailySource).input
+	s.mu.Unlock()
+	if draft != "保留这条草稿" || !tt.HasText("gpt-6.1-mini") {
+		t.Fatalf("Index lost its draft or model: %v", tt.Texts())
+	}
+	if _, model, err := s.App.BotRoute("maker"); err != nil || model != "gpt-6.1" {
+		t.Fatalf("changed another bot's route: %s %v", model, err)
+	}
+	if !tt.HasText("跟随默认") {
+		boardClick(t, tt, "模型")
+	}
+	boardClick(t, tt, "跟随默认")
+	until(t, tt, s, func() bool {
+		_, ok := s.settings.Bots.Models[bots.IndexID]
+		return !ok && !s.botChatState(botPage(s.App.Identity.ID, bots.IndexID)).picking
+	})
+	if _, model, err := s.App.BotRoute(bots.IndexID); err != nil || model != "gpt-6.1" {
+		t.Fatalf("default not restored: %s %v", model, err)
 	}
 }
