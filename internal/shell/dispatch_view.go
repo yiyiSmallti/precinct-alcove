@@ -367,10 +367,13 @@ func (s *Shell) dispatchReceipt(c *ui.Context, pal *palette, plugin, id, detail 
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			statusTag(c, pal, m, word)
 			ui.Text(c, s.taskWho(tk)+" · "+v.ws.Name).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			if ch := s.bots.chats[s.page]; ch != nil && (ch.rail != "progress" || s.sheetW(c) < sidePanelW+460) {
-				if i := ch.outputs.forTask(tk); i >= 0 && smallButton(c, btnSecondary, tx("查看产物")).Clicked() {
-					ch.rail, ch.narrowPanel = "progress", s.sheetW(c) < sidePanelW+460
-					ch.outputs.expanded = i >= visibleBotOutputs
+			if ch := s.bots.chats[s.page]; ch != nil {
+				narrow := s.sheetW(c) < sidePanelW+460
+				i := ch.outputs.forTask(tk)
+				if i >= 0 && (narrow || ch.rail != "progress" || ch.outputs.selected != i || ch.outputs.query != "") &&
+					smallButton(c, btnSecondary, tx("查看产物")).Clicked() {
+					ch.rail, ch.narrowPanel = "progress", narrow
+					ch.outputs.selectSource(i)
 				}
 			}
 			if smallButton(c, btnSecondary, tx("打开任务")).Clicked() {

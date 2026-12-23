@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 )
@@ -114,9 +116,29 @@ func TestBotOutputPanel(t *testing.T) {
 	if !tt.HasText("任务产物") {
 		t.Fatal(tt.Texts())
 	}
-	click("显示全部")
+	click("搜索产物")
+	tt.Type("PNG")
+	tt.Frame()
+	if !tt.HasText("首页.png") || tt.HasText("手册.pdf") {
+		t.Fatal(tt.Texts())
+	}
+	tt.Type("不存在")
+	tt.Frame()
+	if !tt.HasText("未找到匹配项") {
+		t.Fatal(tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if tt.HasText("首页.png") {
+		t.Fatal("query expanded secondary items")
+	}
+	click("其他 2 项")
 	if !ch.outputs.expanded || !tt.HasText("首页.png") || !tt.HasText("说明.md") {
 		t.Fatal(tt.Texts())
+	}
+	click("收起其他文件")
+	if tt.HasText("首页.png") {
+		t.Fatal("secondary files still shown")
 	}
 	if err := os.Remove(filepath.Join(dir, "交付包.zip")); err != nil {
 		t.Fatal(err)
@@ -154,7 +176,7 @@ func TestBotOutputsScopedToTask(t *testing.T) {
 	s.mu.Unlock()
 	until(t, tt, s, func() bool { return len(ch.outputs.files) == 2 })
 	for _, f := range ch.outputs.files {
-		if !f.duplicate || filepath.Dir(f.rel) != f.task.meta.ID {
+		if f.duplicate || filepath.Dir(f.rel) != ch.outputs.sources[f.source].task.meta.ID {
 			t.Fatal(f.rel)
 		}
 	}
@@ -163,7 +185,54 @@ func TestBotOutputsScopedToTask(t *testing.T) {
 	s.loadBotOutputs(ch, s.outputSources(ct, w))
 	s.mu.Unlock()
 	until(t, tt, s, func() bool { return len(ch.outputs.files) == 1 })
-	if ch.outputs.files[0].task != v.tasks["first"] {
+	if ch.outputs.sources[ch.outputs.files[0].source].task != v.tasks["first"] {
 		t.Fatal("stale output after rerun")
+	}
+}
+
+func TestBotOutputDeliveryAndHistory(t *testing.T) {
+	dir := t.TempDir()
+	for _, path := range []string{
+		"新版本.zip", "新版本/申请材料/用户手册.pdf", "新版本/申请材料/源程序.pdf",
+		"新版本/前端源码/index.html", "新版本/核验记录.md", "草稿/index.html", "草稿/说明.md", "旧版本.zip",
+	} {
+		name := filepath.Join(dir, path)
+		if err := os.MkdirAll(filepath.Dir(name), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte("x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := findBotOutputs(dir, "交付包「新版本.zip」，对应交付目录同名文件夹。入口前端源码/index.html，申请材料（用户手册.pdf、源程序.pdf），核验记录.md。", []string{"草稿/index.html", "草稿/说明.md"})
+	older := findBotOutputs(dir, "旧版本.zip", nil)
+	if len(older) != 1 {
+		t.Fatal(older)
+	}
+	older[0].source = 1
+	list := botOutputList{
+		sources: []botOutputSource{{title: "交付报告"}, {title: "交付报告"}},
+		files:   append(files, older...),
+	}
+	groups := list.groups("")
+	if len(groups) != 2 || groups[0].previewCount() != 5 || groups[1].previewCount() != 1 {
+		t.Fatal(groups)
+	}
+	var paths []string
+	for _, f := range groups[0].files[:5] {
+		paths = append(paths, filepath.ToSlash(f.rel))
+	}
+	want := []string{"新版本", "新版本.zip", "新版本/申请材料/源程序.pdf", "新版本/申请材料/用户手册.pdf", "新版本/前端源码/index.html"}
+	if !slices.Equal(paths, want) {
+		t.Fatal(paths)
+	}
+	if matches := list.groups("交付报告 PDF"); len(matches) != 1 || len(matches[0].files) != 2 {
+		t.Fatal(matches)
+	}
+	if matches := list.groups("旧版本"); len(matches) != 1 || matches[0].source != 1 {
+		t.Fatal(matches)
+	}
+	if matches := list.groups("草稿 说明"); len(matches) != 1 || len(matches[0].files) != 1 {
+		t.Fatal(matches)
 	}
 }
