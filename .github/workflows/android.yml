@@ -5,6 +5,8 @@ on:
       - 'mobile/android/**'
       - 'internal/mesh/**'
       - 'internal/orb/**'
+      - 'internal/runtime/**'
+      - 'internal/sandbox/**'
       - 'internal/iui/IntelligentUI/**'
       - '.github/workflows/android.yml'
   workflow_dispatch:
