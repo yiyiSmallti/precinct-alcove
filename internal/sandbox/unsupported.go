@@ -1,4 +1,4 @@
-//go:build !darwin && !linux
+//go:build android || (!darwin && !linux)
 
 package sandbox
 
@@ -9,6 +9,8 @@ import (
 
 func (Task) Command() (*exec.Cmd, error) { return nil, CheckTaskSandbox() }
 
+// Android also satisfies the linux build tag, but runs only the mobile
+// client. It cannot host the Linux bubblewrap sandbox.
 func platformKind() string { return "none" }
 
 // Windows has no bot sandbox in the first phase (ADR 0012 §5): it takes
