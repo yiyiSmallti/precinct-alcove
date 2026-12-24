@@ -17,9 +17,15 @@ export ALCOVE_E2E_NODE=$(command -v node)
 export ALCOVE_E2E_INDEX_BIN="$(cd ../precinct-index && pwd)/bin.js"
 index_modules=$(mktemp -d)
 deps=$("$ALCOVE_E2E_NODE" -p 'Object.entries(require(process.argv[1]).dependencies || {}).map(([k,v]) => k + "@" + v).join(" ")' "$(dirname "$ALCOVE_E2E_INDEX_BIN")/package.json")
-npm install --prefix "$index_modules" --no-audit --no-fund @earendil-works/pi-ai@1.8.0 $deps
+npm install --prefix "$index_modules" --no-audit --no-fund @earendil-works/pi-ai@1.8.0 playwright-core@1.66.1 $deps
 export ALCOVE_RUNTIME_MODULES="$index_modules/node_modules"
 go test -tags e2e ./e2e -count=1 -v
+```
+
+隔离任务的 `render_html` 通过宿主调用本机 Chrome、Edge 或 Chromium。每次使用独立临时配置，页面只能加载当前任务内的资源。macOS 装有上述浏览器时，可用下面的命令检查页面交互、跨任务隔离和两个独立任务的截图。
+
+```sh
+ALCOVE_TEST_TASK_BROWSER=1 go test -tags e2e ./internal/taskbrowser ./internal/app -run '^(TestBrowser|TestWorkspaceBoundary|TestDailyFreshBotIndex)$' -count=1
 ```
 
 各场景的报告写入 `e2e/report/`。Daily 测试需要 Dovetail 的 `plugins/alcove/daily/build.sh` 产出的 `precinct-daily-<版本>.tgz`，通过 `DOVETAIL_DAILY_TGZ` 指定。`DAILY_E2E_MODEL_LOG=<文件>` 可记录假模型的请求。
@@ -73,7 +79,7 @@ ALCOVE_SIGN="Apple Development: …" installer/build.sh   # 用固定证书签�
 
 本机自用的构建建议设 `ALCOVE_SIGN`（`security find-identity -v -p codesigning` 列出可用证书）。ad hoc 签名按哈希认应用，每次重新构建在钥匙串看来都是新应用，启动读凭据时会再要登录密码；用证书签名后重新构建也沿用已授予的访问。
 
-每个平台的运行时位于 `resources/<平台>/runtime/`。执行 `installer/stage-runtime.sh` 时，脚本校验官方 Node 24 归档的 SHA-256，把 Index 复制到 `index/`，并按目标平台将 `@earendil-works/pi-ai@1.8.0` 和 Index 的依赖安装到 `node_modules/`。可用 `PRECINCT_INDEX_DIR` 指定 Index 源码，默认取相邻的 `../precinct-index`。开发时可用 `ALCOVE_RUNTIME_MODULES` 指定运行时依赖目录。
+每个平台的运行时位于 `resources/<平台>/runtime/`。执行 `installer/stage-runtime.sh` 时，脚本校验官方 Node 24 归档的 SHA-256，把 Index 复制到 `index/`，并按目标平台将 `@earendil-works/pi-ai@1.8.0`、`playwright-core` 和 Index 的依赖安装到 `node_modules/`。可用 `PRECINCT_INDEX_DIR` 指定 Index 源码，默认取相邻的 `../precinct-index`。开发时可用 `ALCOVE_RUNTIME_MODULES` 指定运行时依赖目录。
 
 `installer/stage-plugins.sh` 从 `DOVETAIL_DIR` 构建 dovetail、daily、cloister，从 `RUNTIMES_DIR` 构建 pi、codex、dsh，从 `PSTACK_DIR` 打包 pstack（Mason 的编码方法；没有上游检出时按 `upstream.json` 拉取固定提交）。三者默认取相邻的 `../precinct-dovetail`、`../precinct-runtimes` 和 `../precinct-pstack`。七个 tgz 使用同一把第一方私钥签名，随各自的 `.tgz.sig` 放入 `runtime/plugins/`。macOS 和 Windows 版里的包由 `tools/pluginpack` 重新封装：只留本系统的边车，内容不压缩（外层仍是 gzip）。压缩过的包改一行就几乎全变，增量更新包会因此带上整个插件；安装包和归档自己会压缩，下载不会变大。用 Developer ID 签名并设了 `ALCOVE_PLUGIN_CACHE=<目录>` 时，构建出来和上次一样的插件沿用上次签好的包：签名带时间戳，重签一次包就几乎全变，macOS 增量更新包原先 48 MB 里有 45 MB 是这样来的。发版的 macOS 构建用 Actions 缓存保存这个目录。dsh 插件只带适配器、边车和 bridge，首次使用时可下载校验后的 dsh 本体或选择已安装的本机命令。
 

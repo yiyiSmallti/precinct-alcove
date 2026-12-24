@@ -107,3 +107,29 @@ func TestDispatchReviewFallbackAndWithdrawal(t *testing.T) {
 		t.Fatal(string(raw), err, manual)
 	}
 }
+
+func TestRenderHTMLBoundToRuntime(t *testing.T) {
+	b := newTestBridge(allowAll{}, "")
+	spec := LaunchSpec{Kind: KindIndex, BotMemory: BotMemoryPolicy{Own: t.TempDir(), TaskHome: t.TempDir()}}
+	if err := b.bindTaskBrowser("mine", spec); err != nil {
+		t.Fatal(err)
+	}
+	spec.ReadOnly = true
+	if err := b.bindTaskBrowser("read", spec); err != nil {
+		t.Fatal(err)
+	}
+	raw := json.RawMessage(`{"runtime":"mine","options":{"page":"index.html","output":"shot.png"}}`)
+	for _, id := range []string{"read", "other"} {
+		_, err := b.Request(t.Context(), &hostipc.Attachment{Target: id}, renderHTMLMethod, raw)
+		if err == nil || err.Error() != "仅隔离任务可以使用任务浏览器" {
+			t.Fatalf("%s: %v", id, err)
+		}
+	}
+	if _, ok := b.browsers.Load("mine"); !ok {
+		t.Fatal("missing isolated runtime binding")
+	}
+	b.revoke("mine")
+	if _, ok := b.browsers.Load("mine"); ok {
+		t.Fatal("browser still bound after exit")
+	}
+}
