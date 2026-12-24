@@ -1,7 +1,10 @@
 const fs = require('node:fs')
 const lines = require('node:readline').createInterface({ input: process.stdin })[Symbol.asyncIterator]()
 const send = value => process.stdout.write(JSON.stringify(value) + '\n')
-const receive = async () => JSON.parse((await lines.next()).value)
+const receive = async () => {
+  const line = await lines.next()
+  return line.done ? null : JSON.parse(line.value)
+}
 const origin = 'https://task.invalid'
 const policy = [
   "default-src 'self' data: blob:", "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:",
@@ -11,8 +14,7 @@ const policy = [
 ].join('; ')
 
 // Resolve the trusted browser and driver independently of task files.
-async function render () {
-  const q = await receive()
+async function launch () {
   const paths = process.platform === 'darwin'
     ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
        '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
@@ -23,26 +25,32 @@ async function render () {
   const executablePath = paths.find(p => fs.existsSync(p))
   if (!executablePath) throw Error('需要安装 Chrome、Edge 或 Chromium 才能在隔离任务中截图')
   const { chromium } = require(process.argv[1])
-  const browser = await chromium.launch({
+  return chromium.launch({
     executablePath, headless: true, chromiumSandbox: true, timeout: 15000,
     args: ['--host-resolver-rules=MAP * ~NOTFOUND', '--proxy-server=http://127.0.0.1:0',
       '--proxy-bypass-list=<-loopback>', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp']
   })
+}
+
+// Only the process is reused. Each request has its own storage, cache,
+// routes, pages and windows, even when two tasks have identical URLs.
+async function render (browser, q) {
+  const context = await browser.newContext({
+    viewport: { width: q.width, height: q.height }, deviceScaleFactor: 1,
+    offline: true, serviceWorkers: 'block', acceptDownloads: false
+  })
+  let queue = Promise.resolve()
+  let closing = false
   try {
-    const context = await browser.newContext({
-      viewport: { width: q.width, height: q.height }, deviceScaleFactor: 1,
-      offline: true, serviceWorkers: 'block', acceptDownloads: false
-    })
     context.setDefaultTimeout(7000)
     // Serialize pipe requests so simultaneous fetches cannot swap replies.
-    let queue = Promise.resolve()
     await context.route('**/*', async route => {
       const req = route.request()
       const url = new URL(req.url())
       if (url.protocol !== 'https:' || url.origin !== origin || req.method() !== 'GET') return route.abort()
       let resource
       try { resource = decodeURIComponent(url.pathname.slice(1)) } catch { return route.abort() }
-      if (!resource) return route.abort()
+      if (!resource || closing) return route.abort()
       const reply = queue.then(() => { send({ resource }); return receive() })
       queue = reply.catch(() => {})
       const {data, type} = await reply
@@ -81,6 +89,38 @@ async function render () {
     const png = await page.screenshot({ type: 'png', animations: 'disabled' })
     check()
     return { title, text, png: png.toString('base64') }
-  } finally { await browser.close() }
+  } finally {
+    // Finish outstanding resource replies before the next request reads
+    // stdin. Closing the context also disposes of popups and late timers.
+    closing = true
+    await context.close()
+    await queue
+  }
 }
-render().then(send, err => send({ error: err.message.slice(0, 600) })).finally(() => process.stdin.destroy())
+
+// This Node process supervises just one disposable Chromium. Playwright's
+// exit handler reaps its browser process group if graceful teardown hangs
+// (Edge on macOS can wait for the keychain until its shutdown watchdog).
+process.once('SIGINT', () => process.exit(1))
+process.stdin.once('end', () => {
+  setTimeout(() => process.exit(0), 400).unref()
+})
+async function main () {
+  const browser = await launch()
+  browser.once('disconnected', () => process.stdin.destroy())
+  try {
+    for (;;) {
+      const q = await receive()
+      if (!q) break
+      try {
+        send(await render(browser, q))
+      } catch (err) {
+        send({ error: err.message.slice(0, 600) })
+        break
+      }
+    }
+  } finally {
+    await browser.close()
+  }
+}
+main().catch(err => send({ error: err.message.slice(0, 600) }))

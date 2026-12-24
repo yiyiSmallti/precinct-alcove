@@ -22,10 +22,10 @@ export ALCOVE_RUNTIME_MODULES="$index_modules/node_modules"
 go test -tags e2e ./e2e -count=1 -v
 ```
 
-隔离任务的 `render_html` 通过宿主调用本机 Chrome、Edge 或 Chromium。每次使用独立临时配置，页面只能加载当前任务内的资源。macOS 装有上述浏览器时，可用下面的命令检查页面交互、跨任务隔离和两个独立任务的截图。
+隔离任务的 `render_html` 通过宿主调用本机 Chrome、Edge 或 Chromium。浏览器进程仅供当前任务复用，空闲 15 秒或任务运行时结束后回收。每张截图都使用新的浏览上下文，页面只能加载当前任务内的资源。macOS 装有上述浏览器时，可用下面的命令检查页面交互、跨任务隔离和两个独立任务的截图。
 
 ```sh
-ALCOVE_TEST_TASK_BROWSER=1 go test -tags e2e ./internal/taskbrowser ./internal/app -run '^(TestBrowser|TestWorkspaceBoundary|TestDailyFreshBotIndex)$' -count=1
+ALCOVE_TEST_TASK_BROWSER=1 go test -tags e2e ./internal/taskbrowser ./internal/app -run '^(TestBrowser|TestWarmBrowser|TestConcurrentBrowsers|TestBrowserIdleRetirement|TestWorkspaceBoundary|TestDailyFreshBotIndex)$' -count=1 -v
 ```
 
 各场景的报告写入 `e2e/report/`。Daily 测试需要 Dovetail 的 `plugins/alcove/daily/build.sh` 产出的 `precinct-daily-<版本>.tgz`，通过 `DOVETAIL_DAILY_TGZ` 指定。`DAILY_E2E_MODEL_LOG=<文件>` 可记录假模型的请求。

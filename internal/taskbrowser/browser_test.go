@@ -3,16 +3,20 @@
 package taskbrowser
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func must(t *testing.T, err error) {
@@ -108,5 +112,141 @@ Promise.all(['other/secret.txt','%2e%2e%2fother/secret.txt','file://` + filepath
 	red, green, blue, _ := img.At(1, 1).RGBA()
 	if img.Bounds().Dx() != 833 || img.Bounds().Dy() != 511 || !(red < green && green < blue) {
 		t.Fatal(img.Bounds(), img.At(1, 1))
+	}
+}
+
+// Reuse must save process startup, never storage or stale resources.
+// Exercise the same relative filenames in two independent workspaces.
+func TestWarmBrowser(t *testing.T) {
+	if os.Getenv("ALCOVE_TEST_TASK_BROWSER") != "1" {
+		t.Skip("requires staged runtime and Chromium")
+	}
+	open := func() *Browser {
+		b, err := Open(t.TempDir(), os.Getenv("ALCOVE_E2E_NODE"), os.Getenv("ALCOVE_RUNTIME_MODULES"))
+		must(t, err)
+		t.Cleanup(b.Close)
+		return b
+	}
+	idle := func(b *Browser) *worker {
+		pool.Lock()
+		defer pool.Unlock()
+		if pool.idle[b] == nil {
+			t.Fatal("browser not parked")
+		}
+		return pool.idle[b]
+	}
+	run := func(b *Browser, label string) *worker {
+		t.Helper()
+		must(t, b.root.WriteFile("index.html", []byte(`<!doctype html><body><button onclick="document.querySelector('dialog').showModal()">Open</button><dialog></dialog><script src="main.js"></script>`), 0600))
+		must(t, b.root.WriteFile("main.js", []byte(`document.querySelector("dialog").textContent = (localStorage.seen || document.cookie || "`+label+`"); localStorage.seen="old"; document.cookie="prior=1"`), 0600))
+		start := time.Now()
+		r, err := b.Render(t.Context(), json.RawMessage(`{"page":"index.html","output":"shot.png","width":390,"height":844,"steps":[{"action":"click","value":"button"},{"action":"wait_for","value":"dialog[open]"}]}`))
+		must(t, err)
+		t.Logf("%s %s", label, time.Since(start))
+		if got := r.(map[string]any)["text"].(string); !strings.Contains(got, label) {
+			t.Fatalf("stale data: %s", got)
+		}
+		return idle(b)
+	}
+	a, b := open(), open()
+	first := run(a, "first")
+	for _, label := range []string{"second", "third", "fourth", "fifth", "sixth"} {
+		if run(a, label) != first {
+			t.Fatal("relaunched for consecutive screenshots")
+		}
+	}
+	other := run(b, "another")
+	if first == other {
+		t.Fatal("shared browser across tasks")
+	}
+	a.Close()
+	select {
+	case <-first.done:
+	default:
+		t.Fatal("worker still running")
+	}
+	if _, err := os.Stat(first.cmd.Dir); !os.IsNotExist(err) {
+		t.Fatal("temporary profile was not removed", err)
+	}
+	if run(b, "after-close") != other {
+		t.Fatal("closing one task stopped another")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	_, err := b.Render(ctx, json.RawMessage(`{"page":"index.html","output":"cancel.png","steps":[{"action":"wait_ms","value":"5000"}]}`))
+	if err == nil || ctx.Err() == nil {
+		t.Fatal("did not cancel", err)
+	}
+	if _, err := b.root.Stat("cancel.png"); !os.IsNotExist(err) {
+		t.Fatal("cancelled capture produced output")
+	}
+	if run(b, "recovered") == other {
+		t.Fatal("cancelled worker was reused")
+	}
+}
+
+func TestBrowserIdleRetirement(t *testing.T) {
+	if os.Getenv("ALCOVE_TEST_TASK_BROWSER") != "1" {
+		t.Skip("requires staged runtime and Chromium")
+	}
+	b, err := Open(t.TempDir(), os.Getenv("ALCOVE_E2E_NODE"), os.Getenv("ALCOVE_RUNTIME_MODULES"))
+	must(t, err)
+	defer b.Close()
+	must(t, b.root.WriteFile("index.html", []byte("<body>idle</body>"), 0600))
+	shot := json.RawMessage(`{"page":"index.html","output":"idle.png"}`)
+	_, err = b.Render(t.Context(), shot)
+	must(t, err)
+	pool.Lock()
+	w := pool.idle[b]
+	pool.Unlock()
+	if w == nil {
+		t.Fatal("expected warm browser")
+	}
+	select {
+	case <-w.done:
+	case <-time.After(idleTimeout + 4*time.Second):
+		t.Fatal("idle browser not stopped")
+	}
+	if _, err := os.Stat(w.cmd.Dir); !os.IsNotExist(err) {
+		t.Fatal("idle profile was not removed", err)
+	}
+	_, err = b.Render(t.Context(), shot)
+	must(t, err)
+}
+
+// More simultaneous tasks than slots must cause eviction, never context
+// sharing. Use identical paths in every task and render a second round.
+func TestConcurrentBrowsers(t *testing.T) {
+	if os.Getenv("ALCOVE_TEST_TASK_BROWSER") != "1" {
+		t.Skip("requires staged runtime and Chromium")
+	}
+	tasks := make([]*Browser, cap(slots)+2)
+	for i := range tasks {
+		b, err := Open(t.TempDir(), os.Getenv("ALCOVE_E2E_NODE"), os.Getenv("ALCOVE_RUNTIME_MODULES"))
+		must(t, err)
+		t.Cleanup(b.Close)
+		tasks[i] = b
+		must(t, b.root.WriteFile("index.html", fmt.Appendf(nil, "<body>workspace-%d</body>", i), 0600))
+	}
+	for range 2 {
+		var group sync.WaitGroup
+		for i, b := range tasks {
+			group.Go(func() {
+				r, err := b.Render(t.Context(), json.RawMessage(`{"page":"index.html","output":"same.png","width":320,"height":180}`))
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if r.(map[string]any)["text"] != fmt.Sprintf("workspace-%d", i) {
+					t.Errorf("task %d got %v", i, r)
+				}
+			})
+		}
+		group.Wait()
+		pool.Lock()
+		if pool.active != 0 || len(pool.idle) != cap(slots) {
+			t.Errorf("active=%d idle=%d", pool.active, len(pool.idle))
+		}
+		pool.Unlock()
 	}
 }
