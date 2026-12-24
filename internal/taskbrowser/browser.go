@@ -17,9 +17,9 @@ import (
 	"io/fs"
 	"mime"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -29,6 +29,9 @@ var driver string
 type Browser struct {
 	root          *os.Root
 	node, modules string
+	life          context.Context
+	cancel        context.CancelFunc
+	workers       sync.WaitGroup
 }
 
 func Open(dir, node, modules string) (*Browser, error) {
@@ -36,10 +39,16 @@ func Open(dir, node, modules string) (*Browser, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Browser{root, node, modules}, nil
+	life, cancel := context.WithCancel(context.Background())
+	return &Browser{root: root, node: node, modules: modules, life: life, cancel: cancel}, nil
 }
 
-func (b *Browser) Close() { b.root.Close() }
+func (b *Browser) Close() {
+	b.cancel()
+	b.discardIdle()
+	b.workers.Wait()
+	b.root.Close()
+}
 
 type options struct {
 	Page   string `json:"page"`
@@ -133,9 +142,6 @@ type message struct {
 	Text     string
 }
 
-// Limit concurrent Chromium processes even when many bots render at once.
-var slots = make(chan struct{}, 3)
-
 // Use a pipe for every request, including subresources and new tabs. No
 // directory supplied by the page is ever used to resolve driver code.
 func (b *Browser) Render(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -148,41 +154,25 @@ func (b *Browser) Render(ctx context.Context, raw json.RawMessage) (any, error) 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	select {
-	case slots <- struct{}{}:
-		defer func() { <-slots }()
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	tmp, err := os.MkdirTemp("", "alcove-html-")
+	stop := context.AfterFunc(b.life, cancel)
+	defer stop()
+	w, err := b.checkout(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(tmp)
-	cmd := exec.CommandContext(ctx, b.node, "--input-type=commonjs", "-e", driver, filepath.Join(b.modules, "playwright-core"))
-	cmd.Dir = tmp
-	cmd.Env = []string{"HOME=" + tmp, "TMPDIR=" + tmp, "LANG=en_US.UTF-8", "PATH=/usr/bin:/bin:/usr/sbin:/sbin"}
-	in, err := cmd.StdinPipe()
-	if err != nil {
-		return nil, err
-	}
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	if err = cmd.Start(); err != nil {
-		return nil, err
-	}
+	reusable := false
+	defer func() { b.release(w, reusable) }()
+	interrupt := context.AfterFunc(ctx, w.abort)
 	defer func() {
-		in.Close()
-		cancel()
-		cmd.Wait()
+		if !interrupt() {
+			reusable = false
+		}
 	}()
-	enc := json.NewEncoder(in)
+	enc := json.NewEncoder(w.in)
 	if err = enc.Encode(q); err != nil {
 		return nil, err
 	}
-	lines := bufio.NewScanner(out)
+	lines := bufio.NewScanner(w.out)
 	lines.Buffer(nil, 100<<20)
 	left := int64(96 << 20)
 	for n := 0; lines.Scan(); n++ {
@@ -217,6 +207,7 @@ func (b *Browser) Render(ctx context.Context, raw json.RawMessage) (any, error) 
 		if err = ctx.Err(); err != nil {
 			return nil, err
 		}
+		reusable = true
 		if err = b.save(q.Output, m.PNG); err != nil {
 			return nil, fmt.Errorf("无法保存到当前工作区 %q", q.Output)
 		}
