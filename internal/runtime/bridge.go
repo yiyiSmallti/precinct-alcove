@@ -17,6 +17,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/redact"
 	"github.com/yiyiSmallti/precinct-alcove/internal/hostipc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
+	"github.com/yiyiSmallti/precinct-alcove/internal/taskbrowser"
 )
 
 // Bridge is the host end of the @precinct/alcove-bridge bundle (SPEC 3.1):
@@ -24,6 +25,7 @@ import (
 // here and are passed to the Answerer (the UI). Each decision is appended to
 // an audit log (PRD F3: every approval decision has a local record).
 type Bridge struct {
+	browsers sync.Map // authenticated runtime id -> pinned isolated workspace
 	remote   sync.Map // runtime id to authenticated task owner
 	Answerer Answerer
 	// Review gives a delegated task's dispatcher first refusal. A zero result
@@ -271,12 +273,51 @@ func (b *Bridge) Attached(runtimeID string) bool {
 	return b.srv.Attachment(runtimeID) != nil
 }
 
+const renderHTMLMethod = "task.renderHtml"
+
+func (b *Bridge) bindTaskBrowser(id string, spec LaunchSpec) error {
+	if spec.BotMemory.TaskHome == "" || spec.Kind != KindIndex || spec.ReadOnly {
+		return nil
+	}
+	browser, err := taskbrowser.Open(spec.BotMemory.Own, spec.Node, spec.RuntimeModules)
+	if err != nil {
+		return err
+	}
+	b.browsers.Store(id, browser)
+	return nil
+}
+
+func (b *Bridge) revoke(id string) {
+	b.srv.Revoke(id)
+	if v, ok := b.browsers.LoadAndDelete(id); ok {
+		v.(*taskbrowser.Browser).Close()
+	}
+}
+
+// Only Launch can bind a workspace. The caller cannot select a task, root,
+// runtime executable, or browser profile in its request.
+func (b *Bridge) renderHTML(ctx context.Context, id string, raw json.RawMessage) (any, error) {
+	browser, ok := b.browsers.Load(id)
+	if !ok {
+		return nil, errors.New("仅隔离任务可以使用任务浏览器")
+	}
+	var req struct{ Options json.RawMessage }
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return nil, err
+	}
+	return browser.(*taskbrowser.Browser).Render(ctx, req.Options)
+}
+
 // hostipc.Handler.
 
 func (b *Bridge) OnAttach(a *hostipc.Attachment) {}
 
 func (b *Bridge) Request(ctx context.Context, a *hostipc.Attachment, method string, params json.RawMessage) (any, error) {
 	switch method {
+	case renderHTMLMethod:
+		ctx, done := b.track(ctx, a.Target, requestID(params))
+		defer done()
+		return b.renderHTML(ctx, a.Target, params)
 	case "model.chatgptAccess":
 		if b.ChatGPTAccess == nil {
 			return nil, errors.New("ChatGPT 登录不可用")

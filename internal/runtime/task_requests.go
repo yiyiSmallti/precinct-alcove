@@ -32,6 +32,10 @@ func isAccessMethod(method string) bool {
 func (t *ownedTask) Request(ctx context.Context, a *hostipc.Attachment, method string, b json.RawMessage) (any, error) {
 	asked, done := t.asked.track(ctx, requestID(b))
 	defer done()
+	// Render beside the sandbox even when no window is attached.
+	if method == renderHTMLMethod {
+		return t.bridge.renderHTML(asked, a.Target, b)
+	}
 	var lost *hostipc.Attachment
 	for {
 		t.mu.Lock()

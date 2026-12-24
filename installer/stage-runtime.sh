@@ -54,7 +54,7 @@ modules() {
   index_deps=$(node -p 'Object.entries(require(process.argv[1]).dependencies || {}).map(([k, v]) => `, ${JSON.stringify(k)}: ${JSON.stringify(v)}`).join("")' "${PRECINCT_INDEX_DIR:-$root/../precinct-index}/package.json")
   cat > "$3/package.json" <<JSON
 { "name": "alcove-runtime", "private": true,
-  "dependencies": { "@earendil-works/pi-ai": "$PI_AI_VERSION"$index_deps } }
+  "dependencies": { "@earendil-works/pi-ai": "$PI_AI_VERSION", "playwright-core": "1.66.1"$index_deps } }
 JSON
   (cd "$3" && npm install --no-audit --no-fund --omit=dev --ignore-scripts --os="$1" --cpu="$2" >/dev/null)
   # npm's records and shims are for the build machine.

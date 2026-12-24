@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"image/png"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -181,7 +182,14 @@ func testFreshIndex(t *testing.T, isolated bool) {
 		mode = bots.WorkspaceIsolated
 	}
 	seen := make(chan string, 1)
+	render := isolated && os.Getenv("ALCOVE_TEST_TASK_BROWSER") == "1"
 	model.Respond = func(body []byte) (*fakemodel.ToolCall, string) {
+		if render && strings.Count(string(body), "tool_result") == 1 {
+			return &fakemodel.ToolCall{Name: "render_html", Input: map[string]any{
+				"page": "index.html", "width": 390, "height": 844, "output": "shots/demo.png",
+				"steps": []map[string]string{{"action": "click", "value": "button"}, {"action": "wait_for", "value": "dialog[open]"}},
+			}}, ""
+		}
 		if strings.Contains(string(body), "tool_result") {
 			return nil, "完成"
 		}
@@ -240,6 +248,7 @@ test "$(cat "$skill")" = reusable
 if cat "$1" || ls .. || echo bad >> "$0" || echo bad >> "$skill"; then exit 1; fi
 ln -s "$1" alias
 if cat alias || cat "$0.previous"; then exit 2; fi
+echo '<button onclick="document.querySelector(&quot;dialog&quot;).showModal()">Open</button><dialog>OK</dialog>' > index.html
 echo isolated > demo.txt
 `), 0600); err != nil {
 			t.Fatal(err)
@@ -266,7 +275,17 @@ echo isolated > demo.txt
 		t.Helper()
 		for {
 			if data, err := os.ReadFile(filepath.Join(project, "demo.txt")); err == nil && strings.TrimSpace(string(data)) == "isolated" {
-				break
+				if !render {
+					return
+				}
+				if f, err := os.Open(filepath.Join(project, "shots/demo.png")); err == nil {
+					defer f.Close()
+					cfg, err := png.DecodeConfig(f)
+					if err != nil || cfg.Width != 390 || cfg.Height != 844 {
+						t.Fatalf("screenshot: %+v %v", cfg, err)
+					}
+					return
+				}
 			}
 			select {
 			case <-ctx.Done():

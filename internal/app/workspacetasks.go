@@ -652,7 +652,7 @@ func (a *App) firstPrompt(ctx context.Context, g TaskGrant, prompt string) (side
 	// A new project contains no copy of the bot. Resolve bundled tools
 	// against its installation, keeping normal permission checks in force.
 	if g.Isolated {
-		prompt += "\n\n本任务在独立沙盒中运行，文件写在当前工作区内。只能只读使用此助手自带的技能和脚本，无法访问历史任务、其他项目或共享工具。"
+		prompt += "\n\n本任务在独立沙盒中运行，文件写在当前工作区内。只能只读使用此助手自带的技能和脚本，无法访问历史任务、其他项目或共享工具。需要预览或截图时，用 render_html 打开工作区相对路径的 HTML，指定宽高、点击步骤和 PNG 输出路径。页面依赖请放在工作区内。"
 	}
 	if !g.Isolated && g.Dedicated && g.Plugin == dailyBrain && g.Bot != "" && !isOrgBot(g.Bot) && a.Bots != nil {
 		if b, ok := a.localBot(g.Bot); ok && b.Source == bots.SourceSelf && b.Home == a.Identity.ID {

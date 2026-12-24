@@ -240,10 +240,16 @@ func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
 	cmd.Env = launchEnv(spec)
 	started := false
 	if spec.Bridge != nil {
+		if err := spec.Bridge.bindTaskBrowser(id, spec); err != nil {
+			if spec.OnCleanup != nil {
+				spec.OnCleanup()
+			}
+			return nil, err
+		}
 		cmd.Env = append(cmd.Env, spec.Bridge.launchEnv(id)...)
 		defer func() {
 			if !started {
-				spec.Bridge.srv.Revoke(id)
+				spec.Bridge.revoke(id)
 			}
 		}()
 	}
@@ -326,7 +332,7 @@ func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
 		}
 		p.mu.Unlock()
 		if spec.Bridge != nil {
-			spec.Bridge.srv.Revoke(id)
+			spec.Bridge.revoke(id)
 		}
 		if spec.OnCleanup != nil {
 			spec.OnCleanup()
