@@ -15,7 +15,7 @@ final class Capabilities {
   static final String GIT_COMMIT = "git.commit", GIT_PUSH = "git.push";
   static final String PR_LIST = "pr.list", PR_MERGE = "pr.merge";
   static final String AUTOMATIONS = "automation.list", AUTOMATION_PAUSE = "automation.setPaused";
-  static final String BOTS = "bot.list", BOT_SAVE = "bot.save";
+  static final String BOTS = "bot.list", BOT_SKILLS = "bot.skills", BOT_SAVE = "bot.save";
   static final String USAGE = "usage";
   static final String SEND_FILES = "task.sendFiles";
   // Older desktops know terminal.start too, but their window refuses it.

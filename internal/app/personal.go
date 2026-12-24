@@ -136,6 +136,19 @@ func (a *App) soulChanged() {
 	}
 }
 
+// Bot workers receive their role from the delegating bot. Explicitly
+// clear any inherited persona without changing the organisation baseline.
+func (a *App) runtimeSoul(ctx context.Context, org, isolated bool) ([]string, string, func(), error) {
+	if isolated || (!org && botExecutor(ctx)) {
+		return []string{SoulFileEnv + "="}, "", func() {}, nil
+	}
+	file, hash, cleanup, err := a.prepareSoulFile(org)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	return []string{SoulFileEnv + "=" + file}, hash, cleanup, nil
+}
+
 // prepareSoulFile writes the resolved SOUL.md for one runtime launch into
 // <RunDir>/soul-<token>.md (0600) and returns its path, content hash and
 // cleanup function (ADR 0006 §2).

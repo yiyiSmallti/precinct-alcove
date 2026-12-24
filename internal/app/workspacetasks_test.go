@@ -226,8 +226,28 @@ func TestIsolatedBotProject(t *testing.T) {
 		t.Fatalf("unrelated session: %v", err)
 	}
 	w, _ := a.Workspaces.Find(first)
+	skill := filepath.Join(b.Dir, "skills", "task-isolation")
+	if err := os.MkdirAll(skill, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(b.Dir, "scripts"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	policy, err := a.taskIsolation(w)
 	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := filepath.EvalSymlinks(a.Layout.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mirror := filepath.Join(a.Layout.Root, "bot-skills", b.ID, "task-isolation", "SKILL.md")
+	other := filepath.Join(a.Layout.Root, "bot-skills", "other", "task-isolation", "SKILL.md")
+	prompt := a.isolatedWorkerPrompt("read "+mirror+" then "+other, *policy)
+	if strings.Contains(prompt, mirror) || !strings.Contains(prompt, filepath.Join(root, "bots", b.ID, "skills", "task-isolation", "SKILL.md")) || !strings.Contains(prompt, filepath.Join(root, "bots", b.ID, "scripts")) || !strings.Contains(prompt, other) || len(policy.Reads) != 2 {
+		t.Fatalf("wrong resource paths %q %v", prompt, policy.Reads)
+	}
+	if err := os.Remove(filepath.Join(b.Dir, "scripts")); err != nil {
 		t.Fatal(err)
 	}
 	a.removeIsolatedState(w)
@@ -253,5 +273,31 @@ func TestIsolatedBotProject(t *testing.T) {
 	}
 	if res, err := a.startTask(t.Context(), dailyBrain, req); err == nil && (res.Accepted || res.Reason == "") {
 		t.Fatal("isolated workspace lent to non-isolated task")
+	}
+}
+
+func TestWorkerSoulIsSeparate(t *testing.T) {
+	a := invApp(t)
+	ctx := withTask(t.Context(), &tasks.Task{Source: dailyBrain})
+	for _, isolated := range []bool{false, true} {
+		env, hash, done, err := a.runtimeSoul(ctx, false, isolated)
+		if err != nil || hash != "" || !slices.Equal(env, []string{SoulFileEnv + "="}) {
+			t.Fatal(env, hash, err)
+		}
+		done()
+	}
+	for _, org := range []bool{false, true} {
+		c := t.Context()
+		if org {
+			c = ctx
+		}
+		env, _, done, err := a.runtimeSoul(c, org, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer done()
+		if path := envValue(env, SoulFileEnv); path == "" {
+			t.Fatal("lost normal or org persona", org)
+		}
 	}
 }

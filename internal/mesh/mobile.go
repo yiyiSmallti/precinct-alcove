@@ -16,6 +16,7 @@ const (
 	MethodAutomationList  = "remote.automation.list"
 	MethodAutomationPause = "remote.automation.setPaused"
 	MethodBotList         = "remote.bot.list"
+	MethodBotSkills       = "remote.bot.skills"
 	MethodBotSave         = "remote.bot.save"
 	MethodUsage           = "remote.usage"
 	// Voice input recognized on the computer, as its own voice settings say.

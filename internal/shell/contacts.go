@@ -532,21 +532,26 @@ func (s *Shell) botLayout(c *ui.Context, pal *palette, ct app.Contact, ch *botCh
 		if ct.ID != bots.IndexID {
 			ch.reader.buttons(c, pal)
 		}
-		// The bot's two panels are one switch: the window's segmented
-		// control, the panel shown raised; a press on it folds it away.
+		// The raised panel folds away when pressed again.
 		segmentTrack(c, pal, "bot-panels", func() {
-			for _, item := range []struct{ id, label string }{{"progress", tx("协作进度")}, {"settings", tx("设定")}} {
-				if item.id == "settings" && ct.ID == bots.IndexID {
-					continue
-				}
-				if segment(c, pal, "bot-panel:"+item.id, item.label, item.label, rail == item.id) {
+			panel := func(id, label string) {
+				if segment(c, pal, "bot-panel:"+id, label, label, rail == id) {
 					ch.narrowPanel = !wide
-					ch.rail = item.id
-					if rail == item.id {
+					ch.rail = id
+					if rail == id {
 						ch.rail = "closed"
 					}
 				}
 			}
+			panel("progress", tx("协作进度"))
+			if ct.ID == bots.IndexID {
+				return
+			}
+			if s.App != nil && !s.isRemote() && s.manageable(ct) &&
+				segment(c, pal, "bot-panel:skills", tx("管理 Bot 技能"), tx("技能"), false) {
+				s.openBotEditor(ct, "技能")
+			}
+			panel("settings", tx("设定"))
 		})
 		if actions != nil {
 			actions()
@@ -650,7 +655,7 @@ func (s *Shell) botRail(c *ui.Context, pal *palette, ct app.Contact, ch *botChat
 	}})
 	paneBody(c, "bot-settings-body", 4, func() {
 		if prof.CanAutomate && s.App != nil && !s.isRemote() && s.manageable(ct) && smallButton(c, btnSecondary, tx("编辑设定与记忆")).Clicked() {
-			s.openBotEditor(ct)
+			s.openBotEditor(ct, "人设")
 		}
 		railRow(c, pal, tx("负责"), ct.Signature)
 		railRow(c, pal, tx("设备"), deviceTitle(ct.HomeName))

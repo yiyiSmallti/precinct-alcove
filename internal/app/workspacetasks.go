@@ -654,7 +654,7 @@ func (a *App) firstPrompt(ctx context.Context, g TaskGrant, prompt string) (side
 	if g.Isolated {
 		prompt += "\n\n本任务在独立沙盒中运行，文件写在当前工作区内。只能只读使用此助手自带的技能和脚本，无法访问历史任务、其他项目或共享工具。"
 	}
-	if g.Dedicated && g.Plugin == dailyBrain && g.Bot != "" && !isOrgBot(g.Bot) && a.Bots != nil {
+	if !g.Isolated && g.Dedicated && g.Plugin == dailyBrain && g.Bot != "" && !isOrgBot(g.Bot) && a.Bots != nil {
 		if b, ok := a.localBot(g.Bot); ok && b.Source == bots.SourceSelf && b.Home == a.Identity.ID {
 			dir := filepath.Join(b.Dir, "scripts")
 			if info, err := os.Lstat(dir); err == nil && info.IsDir() {

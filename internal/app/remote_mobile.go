@@ -53,6 +53,8 @@ type mobileRequest struct {
 	Name        string   `json:"name"`
 	Signature   string   `json:"signature"`
 	Soul        string   `json:"soul"`
+
+	SkillChanges map[string]bool `json:"skillChanges"`
 	// Audio is mono 16 kHz PCM, 16-bit little endian.
 	Audio []byte `json:"audio"`
 }
@@ -73,7 +75,7 @@ func (a *App) handleMobileRequest(ctx context.Context, peer mesh.TrustedPeer, me
 	case mesh.MethodFilesList, mesh.MethodFilesSearch, mesh.MethodFilesRead, mesh.MethodFilesWrite,
 		mesh.MethodGitStatus, mesh.MethodGitStage, mesh.MethodGitCommit, mesh.MethodGitPush,
 		mesh.MethodPRList, mesh.MethodPRMerge, mesh.MethodAutomationList, mesh.MethodAutomationPause,
-		mesh.MethodBotList, mesh.MethodBotSave, mesh.MethodUsage,
+		mesh.MethodBotList, mesh.MethodBotSkills, mesh.MethodBotSave, mesh.MethodUsage,
 		mesh.MethodVoiceStatus, mesh.MethodVoiceTranscribe:
 	default:
 		return nil, false, nil
@@ -115,6 +117,18 @@ func (a *App) mobileCall(ctx context.Context, method string, r mobileRequest) (a
 			rows = append(rows, row)
 		}
 		return mobileResult{"bots": rows}, err
+	case mesh.MethodBotSkills:
+		p, err := a.mobileBotSkillPage(r.ID)
+		if err != nil {
+			return nil, err
+		}
+		selected := botSkillNames(p.Skills)
+		rows := make([]mobileResult, 0, len(p.SkillOptions))
+		for _, sk := range p.SkillOptions {
+			rows = append(rows, mobileResult{"name": sk.Name, "description": chatClip(sk.Description, 240),
+				"scope": sk.Scope, "plugin": sk.Plugin, "selected": slices.Contains(selected, sk.Name), "available": sk.Enabled})
+		}
+		return mobileResult{"skills": rows}, nil
 	case mesh.MethodBotSave:
 		return a.mobileSaveBot(r)
 	}
@@ -627,7 +641,51 @@ func mobileBot(b bots.Bot) (mobileResult, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	return mobileResult{"id": b.ID, "name": b.Name, "signature": b.Signature, "soul": string(soul), "revision": mobileRevision(raw) + mobileRevision(soul)}, nil
+	return mobileResult{"canManageSkills": true, "id": b.ID, "name": b.Name, "signature": b.Signature, "soul": string(soul), "revision": mobileRevision(raw) + mobileRevision(soul)}, nil
+}
+
+// Remote edits stay restricted to the owner's self-created bots. Never
+// serialize the desktop editor, which includes private notes and paths.
+func (a *App) mobileBotSkillPage(id string) (BotSettingsPage, error) {
+	b, err := a.managedBot(id)
+	if err != nil || b.Source != bots.SourceSelf {
+		return BotSettingsPage{}, bots.ErrNotFound
+	}
+	var p BotSettingsPage
+	p.Bot = b
+	err = a.loadBotSkills(&p)
+	return p, err
+}
+
+// Apply only explicit changes, leaving old clients and untouched skill
+// references (including the skills/name spelling) alone.
+func (a *App) mobileSkillChanges(id string, changes map[string]bool) ([]string, error) {
+	p, err := a.mobileBotSkillPage(id)
+	if err != nil {
+		return nil, err
+	}
+	matched := 0
+	for _, sk := range p.SkillOptions {
+		on, changed := changes[sk.Name]
+		if !changed || (on && !sk.Enabled) {
+			continue
+		}
+		matched++
+		p.SetSkill(sk.Name, on)
+	}
+	if matched != len(changes) {
+		return nil, errors.New("技能已改变，请重新打开助手设置")
+	}
+	p.Notes, err = a.Bots.Notes(id)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range p.SkippedSkills() {
+		if changes[name] {
+			return nil, fmt.Errorf("记忆和技能说明超过 64 KB，无法自动加载 %s，请减少选择", name)
+		}
+	}
+	return p.Skills, nil
 }
 
 func (a *App) mobileSaveBot(r mobileRequest) (any, error) {
@@ -637,6 +695,9 @@ func (a *App) mobileSaveBot(r mobileRequest) (any, error) {
 		return nil, errors.New("请填写有效的助手指令")
 	}
 	if r.ID == "" {
+		if len(r.SkillChanges) > 0 {
+			return nil, errors.New("请先创建助手")
+		}
 		d := bots.Def{ID: "bot-" + shortRandHex(8), Name: strings.TrimSpace(r.Name), Signature: r.Signature, Source: bots.SourceSelf,
 			Brain: bots.Brain{Runtime: "index", Credential: "default", Model: "default"}, Triggers: []bots.Trigger{{Kind: "chat"}, {Kind: "card"}},
 			Hands: bots.Hands{Sandbox: true, Devices: "home", Workspaces: "none", Concurrency: 1}}
@@ -646,6 +707,7 @@ func (a *App) mobileSaveBot(r mobileRequest) (any, error) {
 		}
 		return mobileBot(b)
 	}
+	defer a.useBot(r.ID)()
 	b, err := a.Bots.Get(r.ID)
 	if err != nil || b.Source != bots.SourceSelf {
 		return nil, bots.ErrNotFound
@@ -669,6 +731,13 @@ func (a *App) mobileSaveBot(r mobileRequest) (any, error) {
 	var doc map[string]json.RawMessage
 	if err = json.Unmarshal(raw, &doc); err != nil {
 		return nil, err
+	}
+	if len(r.SkillChanges) > 0 {
+		skills, err := a.mobileSkillChanges(b.ID, r.SkillChanges)
+		if err != nil {
+			return nil, err
+		}
+		doc["skills"], _ = json.Marshal(skills)
 	}
 	doc["name"], _ = json.Marshal(b.Name)
 	doc["signature"], _ = json.Marshal(b.Signature)

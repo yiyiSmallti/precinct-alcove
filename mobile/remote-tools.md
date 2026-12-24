@@ -23,8 +23,9 @@ iOS 与 Android 在现有加密连接上使用这些 JSON-RPC 方法。方法名
 | --- | --- | --- |
 | remote.automation.list | 读 | 返回 automations，字段见 internal/app/automations.go，paused 缺失即未暂停，时间为 RFC 3339 |
 | remote.automation.setPaused | 写 | bot、id、paused 布尔值 |
-| remote.bot.list | 写 | 返回 bots 数组，含自建助手的 id、name、signature、soul、revision。指令正文仅完全控制可读 |
-| remote.bot.save | 写 | name、signature、soul。编辑还要原 id 和 revision。返回保存后的助手 |
+| remote.bot.list | 写 | 返回 bots 数组，含自建助手的 id、name、signature、soul、revision。支持技能管理时另有 canManageSkills。指令正文仅完全控制可读 |
+| remote.bot.skills | 写 | 自建助手的 id。返回 skills 数组，含 name、description、scope、plugin、selected 和 available，不返回技能正文或目录 |
+| remote.bot.save | 写 | name、signature、soul。编辑还要原 id 和 revision。可传 skillChanges（技能名到选中状态的映射），未指定的技能保持原样。返回保存后的助手 |
 | remote.activity.list | 读 | 「新完成」动态，新的在前，最多 200 条。返回 entries，每项含 id、workspaceId、taskId、title、who（执行者）、outcome（done、failed 或 stopped）、preview（最后一条回复的前三行）、at（RFC 3339）和 unread。unread 就是快照里该任务的 unread：只有任务未读时它最新的一条算未读，不另存一份 |
 | remote.activity.read | 写 | workspaceId 与 taskId 把该任务标为已读（与在电脑上打开任务相同）；或 all 为 true 全部已读 |
 | remote.activity.clear | 写 | ids 字符串数组清除这些条目；或 read 为 true 清除所有已读条目。清除一条未读条目时任务也会标为已读 |

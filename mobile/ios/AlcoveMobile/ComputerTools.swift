@@ -106,6 +106,51 @@ private struct PersonalBots: View {
     }
 }
 
+private struct BotSkillsPage: View {
+    @Binding var bot: BotSettings
+    @State private var query = ""
+
+    var body: some View {
+        DesktopContent { try await $0.botSkills(bot.id) } content: { skills in
+            let matches = skills.filter {
+                query.isEmpty || [$0.name, $0.description, $0.plugin].joined(separator: " ").localizedCaseInsensitiveContains(query)
+            }
+            List {
+                Text("选中的技能说明会随对话发给此助手。返回助手设置后点保存。")
+                    .font(.footnote).foregroundStyle(Pc.ink3)
+                if matches.isEmpty { Text("没有匹配的技能") }
+                ForEach(matches) { skill in
+                    Toggle(isOn: selection(skill)) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(skill.name).font(.headline)
+                            Text(source(skill)).font(.caption).foregroundStyle(Pc.ink3)
+                            if !skill.description.isEmpty { Text(skill.description).font(.footnote) }
+                        }
+                    }
+                }
+            }
+        }
+        .searchable(text: $query, prompt: "搜索技能")
+        .navigationTitle("管理技能")
+    }
+
+    private func source(_ skill: BotSkill) -> String {
+        if !skill.available { return "技能不可用，可取消选择" }
+        if skill.scope == "plugin" { return "插件 · " + skill.plugin }
+        return skill.scope == "bot" ? "助手自带" : "个人"
+    }
+
+    private func selection(_ skill: BotSkill) -> Binding<Bool> {
+        Binding {
+            bot.skillChanges?[skill.name] ?? skill.selected
+        } set: { on in
+            var changes = bot.skillChanges ?? [:]
+            changes[skill.name] = on == skill.selected ? nil : on
+            bot.skillChanges = changes
+        }
+    }
+}
+
 private struct BotEditor: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -120,6 +165,13 @@ private struct BotEditor: View {
             Form {
                 TextField("名字", text: $bot.name)
                 TextField("简介", text: $bot.signature, axis: .vertical)
+                if bot.canManageSkills == true {
+                    NavigationLink {
+                        BotSkillsPage(bot: $bot)
+                    } label: {
+                        Label("管理技能", systemImage: "books.vertical")
+                    }
+                }
                 Section("助手指令") { TextEditor(text: $bot.soul).frame(minHeight: 180) }
                 if bot.id.isEmpty { Text("使用电脑的默认模型，仅在本机运行，不授予项目访问权限。").font(.footnote) }
                 if !errorText.isEmpty { Text(errorText).foregroundStyle(.red) }
