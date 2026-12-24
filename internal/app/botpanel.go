@@ -61,7 +61,7 @@ func (a *App) BotProfile(id string) (BotProfile, bool) {
 		Runtime:     b.Brain.Runtime,
 		Executors:   b.Hands.ActiveExecutors(),
 		Isolated:    b.Hands.Workspaces == bots.WorkspaceIsolated,
-		Skills:      append([]string{}, b.Skills...),
+		Skills:      botSkillNames(b.Skills),
 		Plugins:     append([]string{}, b.Requires.Plugins...),
 		Triggers:    append([]bots.Trigger{}, b.Triggers...),
 		CanAutomate: true,

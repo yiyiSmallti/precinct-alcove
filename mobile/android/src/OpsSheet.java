@@ -178,9 +178,64 @@ final class OpsSheet {
         });
   }
 
+  // Like the other fields, changes belong to the editor until Save.
+  private void skills(String id, Map<String, Boolean> changes) {
+    LinearLayout page = a.column();
+    a.label(page, tr("选中的技能说明会随对话发给此助手。返回助手设置后点保存。"));
+    a.controls.page(tr("管理技能"), page, null);
+    a.query(
+        Capabilities.BOT_SKILLS,
+        obj("id", id),
+        reply -> {
+          if (!page.isAttachedToWindow()) return;
+          EditText search = a.editor(tr("搜索技能"));
+          search.setSingleLine();
+          a.fill(page, search);
+          List<JSONObject> options = rows(reply, "skills");
+          LinearLayout list = a.column();
+          a.fill(page, list);
+          a.pc.watch(search, query -> skillRows(list, options, changes, query));
+          skillRows(list, options, changes, "");
+        });
+  }
+
+  private void skillRows(
+      LinearLayout list, List<JSONObject> options, Map<String, Boolean> changes, String query) {
+    list.removeAllViews();
+    String filter = query.trim().toLowerCase(Locale.ROOT);
+    for (JSONObject sk : options) {
+      String name = sk.optString("name"), desc = sk.optString("description");
+      String scope = sk.optString("scope");
+      String source =
+          "plugin".equals(scope)
+              ? tr("插件") + " · " + sk.optString("plugin")
+              : "bot".equals(scope) ? tr("助手自带") : tr("个人");
+      if (!sk.optBoolean("available")) source = tr("技能不可用，可取消选择");
+      if (!(name + " " + desc + " " + source).toLowerCase(Locale.ROOT).contains(filter)) continue;
+      LinearLayout card = a.card(list);
+      boolean selected = sk.optBoolean("selected");
+      Switch on = new Switch(a);
+      on.setText(name);
+      on.setTextColor(a.INK);
+      on.setChecked(changes.getOrDefault(name, selected));
+      on.setOnCheckedChangeListener(
+          (v, checked) -> {
+            if (checked == selected) changes.remove(name);
+            else changes.put(name, checked);
+          });
+      a.fill(card, on);
+      a.label(card, source);
+      if (!desc.isEmpty()) a.label(card, desc);
+    }
+    if (list.getChildCount() == 0) a.label(list, tr("没有匹配的技能"));
+  }
+
   private void edit(JSONObject bot) {
     String id = bot.optString("id");
     LinearLayout form = a.column();
+    Map<String, Boolean> changes = new HashMap<>();
+    if (bot.optBoolean("canManageSkills"))
+      a.fill(form, a.button(tr("管理技能"), a.TINT, a.BLUE, () -> skills(id, changes)));
     String[] keys = {"name", "signature", "soul"}, labels = {tr("名字"), tr("简介"), tr("助手指令")};
     EditText[] fields = new EditText[3];
     for (int i = 0; i < 3; i++) {
@@ -214,6 +269,13 @@ final class OpsSheet {
                 a.toast(tr("请填写名字和助手指令"));
                 return;
               }
+              if (!changes.isEmpty()) {
+                try {
+                  p.put("skillChanges", new JSONObject(changes));
+                } catch (JSONException e) {
+                  throw new IllegalStateException(e);
+                }
+              }
               a.write(
                   Capabilities.BOT_SAVE,
                   p,
@@ -225,6 +287,7 @@ final class OpsSheet {
             }));
     java.util.function.BooleanSupplier changed =
         () -> {
+          if (!changes.isEmpty()) return true;
           for (int i = 0; i < 3; i++)
             if (!fields[i].getText().toString().equals(bot.optString(keys[i]))) return true;
           return false;

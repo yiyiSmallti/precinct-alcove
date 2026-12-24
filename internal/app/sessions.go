@@ -178,6 +178,11 @@ func (a *App) promptPluginSession(ctx context.Context, entry queueEntry, slot *q
 		// created by the prompt.
 		p.Resume(ctx, sessionID)
 	}
+	// Repeat the current resource paths on a resumed assignment, too: a
+	// previous turn may still refer to Daily's non-isolated mirror.
+	if plugin == dailyBrain && p.Spec.BotMemory.TaskHome != "" {
+		entry.prompt = a.isolatedWorkerPrompt(entry.prompt, p.Spec.BotMemory)
+	}
 	// Asked as it goes out, so that a queued prompt is asked about once.
 	prompt, err := a.hookPrompt(ctx, wsID, sessionID, alrt.NormalizeKind(p.Spec.Kind), "orchestration", entry.prompt)
 	if err != nil {

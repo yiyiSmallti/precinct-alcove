@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -47,9 +46,11 @@ func (a *App) NewContact(src bots.DirectoryBot) (bots.Bot, error) {
 
 type BotSettingsPage struct {
 	bots.Editor
-	Skills, Servers, OriginalTools []string
-	Notes                          bots.OwnerNotes
-	Patrol                         Patrol
+	skillSizes             map[string]int64
+	SkillOptions           []Skill
+	Servers, OriginalTools []string
+	Notes                  bots.OwnerNotes
+	Patrol                 Patrol
 	// OrgIssuesOn is whether the organisation's policy lets the bot take
 	// the code Issues its orgIssues names, here and now.
 	OrgIssuesOn bool
@@ -75,21 +76,8 @@ func (a *App) BotSettingsPage(id string) (BotSettingsPage, error) {
 	if err != nil {
 		return p, err
 	}
-	p.Skills = slices.Clone(e.Skills)
-	files, _ := os.ReadDir(filepath.Join(e.Dir, "skills"))
-	for _, f := range files {
-		if f.IsDir() && !slices.Contains(p.Skills, f.Name()) {
-			p.Skills = append(p.Skills, f.Name())
-		}
-	}
-	skills, err := a.Skills("")
-	if err != nil {
+	if err := a.loadBotSkills(&p); err != nil {
 		return p, err
-	}
-	for _, s := range skills {
-		if s.Enabled && !slices.Contains(p.Skills, s.Name) {
-			p.Skills = append(p.Skills, s.Name)
-		}
 	}
 	servers, err := a.MCPServers("")
 	if err != nil {
@@ -132,35 +120,18 @@ func (a *App) ChangeBotNote(id string, rev int, act string, target int, text str
 func (a *App) botContext(b bots.Bot) string {
 	notes, _ := a.Bots.Notes(b.ID)
 	result := notes.Context()
-	var skills []Skill
-	for _, entry := range b.Skills {
-		name, ok := bots.SkillName(entry)
-		if !ok {
+	shared := sync.OnceValue(func() map[string]Skill {
+		skills, _ := a.Skills("")
+		return sharedBotSkills(skills)
+	})
+	for _, name := range botSkillNames(b.Skills) {
+		sk, size := resolveBotSkill(b.Dir, name, shared)
+		if !sk.Enabled || size > int64(botContextLimit-len(result)) {
 			continue
 		}
-		path := filepath.Join(b.Dir, "skills", name)
-		if _, err := os.Lstat(path); os.IsNotExist(err) {
-			if skills == nil {
-				skills, _ = a.Skills("")
-			}
-			i := slices.IndexFunc(skills, func(s Skill) bool { return s.Name == name && s.Enabled })
-			if i < 0 {
-				continue
-			}
-			path = skills[i].Dir
-		}
-		if fi, err := os.Lstat(path); err != nil || !fi.IsDir() {
-			continue
-		}
-		if fi, err := os.Lstat(filepath.Dir(path)); err != nil || !fi.IsDir() {
-			continue
-		}
-		if fi, err := os.Lstat(filepath.Join(path, "SKILL.md")); err != nil || !fi.Mode().IsRegular() {
-			continue
-		}
-		raw, err := a.SkillFileText(path, "SKILL.md")
-		if err == nil && len(raw)+len(result) <= 64<<10 {
-			result += "\n\n技能 " + name + "\n" + raw
+		raw, err := a.SkillFileText(sk.Dir, "SKILL.md")
+		if err == nil && len(raw)+len(result) <= botContextLimit {
+			result += botSkillHeader(name) + raw
 		}
 	}
 	return result

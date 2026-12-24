@@ -190,3 +190,32 @@ func (a *App) sealIsolatedBot(p *alrt.BotMemoryPolicy, kind string) error {
 	}
 	return nil
 }
+
+// Daily normally hands a worker a mirrored copy under bot-skills/<id>.
+// The isolated worker can only see the installed bot's own skills and
+// scripts. Derive its instructions from the same checked paths the OS and
+// Index received. Never grant access to a path taken from the prompt.
+func (a *App) isolatedWorkerPrompt(text string, memory alrt.BotMemoryPolicy) string {
+	if memory.TaskHome == "" {
+		return text
+	}
+	var resources []string
+	for _, dir := range memory.Reads {
+		switch filepath.Base(dir) {
+		case "skills":
+			id := filepath.Base(filepath.Dir(dir))
+			sep := string(filepath.Separator)
+			for _, root := range append([]string{a.Layout.Root}, memory.Sealed...) {
+				mirror := filepath.Join(root, "bot-skills", id) + sep
+				text = strings.ReplaceAll(text, mirror, dir+sep)
+			}
+			resources = append(resources, "技能目录 "+dir)
+		case "scripts":
+			resources = append(resources, "工具脚本目录 "+dir)
+		}
+	}
+	if len(resources) == 0 {
+		return text
+	}
+	return text + "\n\n本次隔离任务只读使用以下助手资源，以这里的路径为准。直接按绝对路径读取技能、调用脚本，路径含空格时请加引号。项目文件写在当前工作区内。\n" + strings.Join(resources, "\n")
+}

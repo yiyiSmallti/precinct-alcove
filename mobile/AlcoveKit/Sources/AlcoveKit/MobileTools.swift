@@ -51,12 +51,20 @@ public struct MobileAutomation: Decodable, Identifiable, Sendable {
     public var id: String
 }
 
+public struct BotSkill: Decodable, Identifiable, Sendable {
+    public var name, description, scope, plugin: String
+    public var selected, available: Bool
+    public var id: String { name }
+}
+
 public struct BotSettings: Codable, Identifiable, Sendable {
     public var id = ""
     public var name = ""
     public var signature = ""
     public var soul = ""
     public var revision = ""
+    public var canManageSkills: Bool?
+    public var skillChanges: [String: Bool]?
     public init() {}
 }
 
@@ -151,6 +159,11 @@ public extension RemoteSession {
     func personalBots() async throws -> [BotSettings] {
         struct Reply: Decodable { let bots: [BotSettings] }
         return try await rpc.call("remote.bot.list", RPCConnection.Empty(), as: Reply.self).bots
+    }
+
+    func botSkills(_ id: String) async throws -> [BotSkill] {
+        struct Reply: Decodable { let skills: [BotSkill] }
+        return try await rpc.call("remote.bot.skills", ["id": id], as: Reply.self).skills
     }
 
     func saveBot(_ bot: BotSettings) async throws -> BotSettings {

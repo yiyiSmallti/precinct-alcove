@@ -100,3 +100,72 @@ func TestBotMemoryConfinesExecutor(t *testing.T) {
 		t.Fatalf("workspace write: %q, %v", out, err)
 	}
 }
+
+// Exercise the actual Index tools inside the host's process sandbox.
+// The test creates only synthetic bot data and never invokes a model.
+func TestIsolatedWorkerResources(t *testing.T) {
+	node, index := os.Getenv("ALCOVE_E2E_NODE"), os.Getenv("ALCOVE_E2E_INDEX_BIN")
+	if node == "" || index == "" || goruntime.GOOS != "darwin" {
+		t.Skip("needs packaged Node and Index on macOS")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := filepath.Join(root, "Application Support", "Alcove")
+	own := filepath.Join(root, "only this project")
+	home := filepath.Join(data, "isolated-tasks", "this")
+	bots := filepath.Join(data, "bots")
+	actor := filepath.Join(bots, "writer")
+	skills, scripts := filepath.Join(actor, "skills"), filepath.Join(actor, "scripts")
+	probe := filepath.Join(root, "probe", "verify.mjs")
+	for _, dir := range []string{own, home, filepath.Dir(probe), scripts, filepath.Join(skills, "test-skill"), filepath.Join(bots, "other"), filepath.Join(root, "previous")} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := map[string]string{
+		filepath.Join(skills, "test-skill", "SKILL.md"): "---\nname: test-skill\ndescription: test this skill\n---\nBUNDLED-INSTRUCTIONS",
+		filepath.Join(scripts, "helper.sh"):             "echo TOOL-OK",
+		filepath.Join(actor, "notes"):                   "private", filepath.Join(bots, "other", "notes"): "private",
+		filepath.Join(root, "previous", "notes"): "private",
+		probe: `import {pathToFileURL} from 'node:url'
+import fs from 'node:fs'
+import assert from 'node:assert/strict'
+const [index,skills,scripts,actor,other,previous] = process.argv.slice(2)
+const {createBuiltinTools}=await import(pathToFileURL(index+'/lib/tools.js'))
+const {discoverSkills}=await import(pathToFileURL(index+'/lib/context.js'))
+const tools=createBuiltinTools({getCwd:process.cwd,bridge:{live(){}},isolatedTask:true})
+const run=(name,args)=>tools.find(t=>t.name===name).execute(args,{mode:'workspace'})
+const skill=skills+'/test-skill/SKILL.md'
+assert.ok(discoverSkills(process.cwd()).some(s=>s.path===skill))
+assert.match(await run('read',{file_path:skill}),/BUNDLED-INSTRUCTIONS/)
+assert.match(await run('bash',{command:'sh "' + scripts + '/helper.sh"'}),/TOOL-OK/)
+for (const path of [actor+'/notes',other+'/notes',previous+'/notes']) {
+  await assert.rejects(run('read',{file_path:path}))
+  assert.throws(()=>fs.readFileSync(path))
+}
+for (const path of [skill,scripts+'/helper.sh']) assert.throws(()=>fs.writeFileSync(path,'tampered'))
+fs.writeFileSync('result.txt','ok')
+`,
+	}
+	for path, data := range files {
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	spec := LaunchSpec{Kind: KindIndex, Command: node, Args: []string{probe, filepath.Dir(index), skills, scripts, actor, filepath.Join(bots, "other"), filepath.Join(root, "previous")}, Cwd: own,
+		RuntimeModules: filepath.Dir(index), HostEnv: []string{"ALCOVE_PLUGIN_SKILL_DIRS=" + skills},
+		BotMemory: BotMemoryPolicy{TaskHome: home, Own: own, Roots: []string{bots}, Sealed: []string{data}, Reads: []string{skills, scripts}}}
+	cmd, err := runtimeCommand(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Dir, cmd.Env = own, launchEnv(spec)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("sandbox: %v: %s", err, out)
+	}
+	if out, err := os.ReadFile(filepath.Join(own, "result.txt")); err != nil || string(out) != "ok" {
+		t.Fatal(string(out), err)
+	}
+}

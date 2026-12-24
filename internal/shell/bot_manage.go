@@ -36,6 +36,7 @@ type botDialog struct {
 	card                app.BoardItem
 	scroll              ui.ScrollState
 	patrolSrc           patrolSourceState
+	skills              botSkillView
 }
 
 func (s *Shell) botManagerButton(c *ui.Context, pal *palette) {
@@ -56,8 +57,12 @@ func (s *Shell) botManagerButton(c *ui.Context, pal *palette) {
 	}
 }
 
-func (s *Shell) openBotEditor(ct app.Contact) {
-	d := &botDialog{title: fmt.Sprintf(tx("%s 的设定"), ct.Name), section: "人设"}
+func (s *Shell) openBotEditor(ct app.Contact, section string) {
+	d := &botDialog{title: fmt.Sprintf(tx("%s 的设定"), ct.Name), section: section}
+	if section == "技能" {
+		d.title = fmt.Sprintf(tx("%s 的技能"), ct.Name)
+		d.skills.standalone = true
+	}
 	s.bots.dialog = d
 	s.botOperation(d, func() (func(), error) {
 		p, err := s.App.BotSettingsPage(ct.ID)
@@ -126,7 +131,9 @@ func (s *Shell) botManagementDialog(c *ui.Context, pal *palette) {
 			return
 		}
 		tabs := []string{"模板库", "导入目录", "群聊"}
-		if d.page.ID != "" {
+		if d.skills.standalone {
+			tabs = nil
+		} else if d.page.ID != "" {
 			tabs = []string{"人设", "工具与 MCP", "技能", "触发", "权限", "记忆", "巡视", "派任务"}
 		} else if d.section == "任务讨论" || d.section == "确认创建" || d.section == "群消息" || d.section == "新群聊" || d.section == "群设置" {
 			tabs = nil
@@ -149,6 +156,9 @@ func (s *Shell) botManagementDialog(c *ui.Context, pal *palette) {
 				}
 			}
 		})
+		if d.section == "技能" && d.page.ID != "" {
+			d.skillFilters(c, pal)
+		}
 		ui.Scroll(c).Key("bot-section-" + d.section).TrackScroll(&d.scroll).Shrink(1).MinHeight(0).Children(func() {
 			ui.Column(c).Padding(0, 20, 16).Gap(12).Children(func() {
 				switch d.section {
@@ -173,9 +183,18 @@ func (s *Shell) botManagementDialog(c *ui.Context, pal *palette) {
 				return
 			}
 			ui.Row(c).Padding(8, 20, 16).AlignItems(ui.Center).Gap(8).Children(func() {
-				botHint(c, tx("保存前自动备份，MCP 在运行时下次启动时生效。"))
-				ui.Spacer(c)
-				if button(c, btnPrimary, tx("保存设定")).Clicked() {
+				save := tx("保存设定")
+				if d.skills.standalone {
+					save = tx("保存")
+					ui.Spacer(c)
+					if button(c, btnGhost, tx("取消")).Clicked() {
+						open = false
+					}
+				} else {
+					botHint(c, tx("保存前自动备份，MCP 在运行时下次启动时生效。"))
+					ui.Spacer(c)
+				}
+				if button(c, btnPrimary, save).Clicked() {
 					e := d.page.Editor
 					s.botOperation(d, func() (func(), error) {
 						return func() { s.bots.dialog = nil; s.loadContacts() }, s.App.SaveBotEditor(e)
@@ -274,15 +293,7 @@ func (s *Shell) botEditorBody(c *ui.Context, pal *palette, d *botDialog) {
 			}
 		}
 	case "技能":
-		botHint(c, tx("选中后，Bot 会在对话中读取该技能的说明。"))
-		if len(p.Skills) == 0 {
-			botHint(c, tx("暂无技能，可在技能页添加个人技能。"))
-		}
-		for _, name := range p.Skills {
-			if botToggle(c, pal, "skill-"+name, name, slices.Contains(e.Skills, name)) {
-				toggleName(&e.Skills, name)
-			}
-		}
+		s.botSkillList(c, pal, d)
 	case "权限":
 		if e.Source == bots.SourceSelf {
 			isolated := e.Hands.Workspaces == bots.WorkspaceIsolated

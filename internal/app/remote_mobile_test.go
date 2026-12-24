@@ -35,7 +35,7 @@ func TestMobileRolesAndFiles(t *testing.T) {
 		raw, _ := json.Marshal(r)
 		return a.HandleRemoteRequest(context.Background(), mesh.TrustedPeer{Role: role}, method, raw)
 	}
-	for _, m := range []string{mesh.MethodFilesWrite, mesh.MethodGitStage, mesh.MethodGitPush, mesh.MethodGitCommit, mesh.MethodPRMerge, mesh.MethodBotSave, mesh.MethodBotList, mesh.MethodAutomationPause} {
+	for _, m := range []string{mesh.MethodFilesWrite, mesh.MethodGitStage, mesh.MethodGitPush, mesh.MethodGitCommit, mesh.MethodPRMerge, mesh.MethodBotSave, mesh.MethodBotList, mesh.MethodBotSkills, mesh.MethodAutomationPause} {
 		if mesh.IsReadOnlyMethod(m) {
 			t.Fatal(m)
 		}
@@ -226,5 +226,74 @@ func TestMobileBotScheduleAndAttachment(t *testing.T) {
 	b, err := os.ReadFile(p)
 	if err != nil || string(b) != "ok" {
 		t.Fatal(p, err)
+	}
+}
+
+func TestMobileBotSkills(t *testing.T) {
+	a := newSkillsApp(t)
+	defer a.Close()
+	r := mobileRequest{Name: "周报助手", Soul: "整理本周项目"}
+	created, err := a.mobileSaveBot(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.ID = created.(mobileResult)["id"].(string)
+	r.Revision = created.(mobileResult)["revision"].(string)
+	dir, err := a.CreateSkill(SkillPersonal, "", "report", "整理周报")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(r)
+	res, err := a.HandleRemoteRequest(t.Context(), mesh.TrustedPeer{Role: mesh.RoleFull}, mesh.MethodBotSkills, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(res)
+	if !strings.Contains(string(body), "整理周报") || strings.Contains(string(body), dir) || strings.Contains(string(body), r.Soul) {
+		t.Fatal(string(body))
+	}
+	if _, err := a.mobileBotSkillPage("code"); err == nil {
+		t.Fatal("exposed first-party bot settings")
+	}
+	if err := a.SetSkillEnabled(SkillPersonal, "", dir, "report", false); err != nil {
+		t.Fatal(err)
+	}
+	r.SkillChanges = map[string]bool{"report": true}
+	if _, err := a.mobileSaveBot(r); err == nil {
+		t.Fatal("enabled a globally disabled skill")
+	}
+	if err := a.SetSkillEnabled(SkillPersonal, "", filepath.Join(filepath.Dir(dir), disabledDir, "report"), "report", true); err != nil {
+		t.Fatal(err)
+	}
+	r.SkillChanges = map[string]bool{"../report": true}
+	if _, err = a.mobileSaveBot(r); err == nil {
+		t.Fatal("accepted unknown skill")
+	}
+	r.SkillChanges = map[string]bool{"report": true}
+	updated, err := a.mobileSaveBot(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.mobileSaveBot(r); err == nil {
+		t.Fatal("stale update")
+	}
+	r.Revision = updated.(mobileResult)["revision"].(string)
+	r.SkillChanges = nil
+	updated, err = a.mobileSaveBot(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := a.Bots.Get(r.ID)
+	if err != nil || !strings.Contains(a.botContext(b), "整理周报") {
+		t.Fatal(err, b.Skills)
+	}
+	r.Revision = updated.(mobileResult)["revision"].(string)
+	r.SkillChanges = map[string]bool{"report": false}
+	if _, err = a.mobileSaveBot(r); err != nil {
+		t.Fatal(err)
+	}
+	b, err = a.Bots.Get(r.ID)
+	if err != nil || len(b.Skills) != 0 {
+		t.Fatal(err, b.Skills)
 	}
 }

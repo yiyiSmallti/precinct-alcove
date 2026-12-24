@@ -1653,15 +1653,9 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	// User network settings also apply to org routes; no plugin may revive an
 	// inherited proxy after the user's explicit choice.
 	extra = append(netproxy.Strip(extra), proxy.Env()...)
-	var soulEnv []string
-	soulHash, soulCleanup := "", func() {}
-	if rc.isolation == nil {
-		var soulFile string
-		soulFile, soulHash, soulCleanup, err = a.prepareSoulFile(owner != "")
-		if err != nil {
-			return nil, err
-		}
-		soulEnv = []string{SoulFileEnv + "=" + soulFile}
+	soulEnv, soulHash, soulCleanup, err := a.runtimeSoul(ctx, owner != "", rc.isolation != nil)
+	if err != nil {
+		return nil, err
 	}
 	if owner != "" {
 		soulEnv = append(soulEnv, "ALCOVE_ORG_BASELINE=1")

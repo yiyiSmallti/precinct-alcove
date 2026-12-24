@@ -425,6 +425,28 @@ func panelAsks(task *app.PanelTask) string {
 	return task.Detail
 }
 
+// Daily's assignment id, not the ticket id, identifies the actual task.
+// A retry may have continued the previous assignment's session.
+func (s *Shell) panelWorkSession(task *app.PanelTask) string {
+	if task.WorkspaceID == "" || task.Plugin == "" || len(task.Attempts) == 0 {
+		return ""
+	}
+	want := task.Attempts[len(task.Attempts)-1].ID
+	for i := len(task.Attempts) - 1; i >= 0 && want != ""; i-- {
+		attempt := task.Attempts[i]
+		if attempt.ID != want {
+			continue
+		}
+		id := app.TaskSessionID(task.Plugin, attempt.ID)
+		v := s.views[task.WorkspaceID]
+		if (v != nil && v.tasks[id] != nil) || s.indexed(task.WorkspaceID, id) {
+			return id
+		}
+		want = attempt.RetryOf
+	}
+	return ""
+}
+
 // The inbox and the board preview offer the same pending decision.
 func (s *Shell) panelChoices(c *ui.Context, pal *palette, task *app.PanelTask) {
 	th := c.Theme()
@@ -437,6 +459,9 @@ func (s *Shell) panelChoices(c *ui.Context, pal *palette, task *app.PanelTask) {
 		ui.Text(c, tx("已提交，等插件处理")).FontSize(12).TextColor(pal.waiting)
 	}
 	ui.Row(c).Gap(4).Wrap().Children(func() {
+		if id := s.panelWorkSession(task); id != "" && smallButton(c, btnSecondary, tx("打开任务")).Clicked() {
+			s.openTaskSessionLocked(id)
+		}
 		for _, a := range task.Actions {
 			style := a.Style
 			if style == "" {

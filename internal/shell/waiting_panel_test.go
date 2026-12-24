@@ -17,7 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 )
 
@@ -184,4 +186,36 @@ func TestWaitingPanelNotToldAgain(t *testing.T) {
 	push(card)
 	push(plugin, card)
 	expect("gone past the grace", "迁移接口")
+}
+
+func TestWaitingPanelStoppedWorker(t *testing.T) {
+	s, _ := newShell(t)
+	task := app.PanelTask{Plugin: "@precinct/daily", PanelTask: sidecar.PanelTask{
+		ID: "ticket", WorkspaceID: "isolated", Title: "整理材料", State: "waiting",
+		Attempts: []sidecar.PanelAttempt{{ID: "prior"}, {ID: "run", Summary: "你停下了这一轮"}},
+		Actions:  []sidecar.PanelAction{{ID: "retry-id", Label: "继续", Style: "primary"}, {ID: "cancel", Label: "取消", Style: "danger"}},
+	}}
+	id := app.TaskSessionID(task.Plugin, "run")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.index = map[string][]tasks.Task{"isolated": {{ID: app.TaskSessionID(task.Plugin, "prior")}}, "elsewhere": {{ID: id}}}
+	if s.panelWorkSession(&task) != "" {
+		t.Fatal("linked to a different attempt or project")
+	}
+	s.index["isolated"] = append(s.index["isolated"], tasks.Task{ID: id})
+	if s.panelWorkSession(&task) != id {
+		t.Fatal("session missing")
+	}
+	tt := only(s, func(c *ui.Context, pal *palette) { s.waitingPanelRow(c, pal, &task, true) })
+	tt.Frame()
+	for _, label := range []string{"打开任务", "继续", "取消"} {
+		if !tt.HasText(label) {
+			t.Fatal(label, tt.Texts())
+		}
+	}
+	shot(t, tt, "waiting-stopped")
+	task.Attempts = append(task.Attempts, sidecar.PanelAttempt{ID: "retry", RetryOf: "run"})
+	if s.panelWorkSession(&task) != id {
+		t.Fatal("resumed session missing")
+	}
 }

@@ -202,6 +202,14 @@ final class Strings {
     put("更多", "More");
     put("自动化", "Automations");
     put("助手设置", "Assistant settings");
+    put("管理技能", "Manage skills");
+    put("搜索技能", "Search skills");
+    put("选中的技能说明会随对话发给此助手。返回助手设置后点保存。", "Selected instructions are included in this assistant's conversations. Go back to Assistant settings and tap Save.");
+    put("插件", "Plugin");
+    put("助手自带", "Bundled with assistant");
+    put("个人", "Personal");
+    put("技能不可用，可取消选择", "Unavailable. You can deselect this skill.");
+    put("没有匹配的技能", "No matching skills");
     put("用量", "Usage");
     put("退出演示", "Exit demo");
     put("远程桌面", "Remote desktop");
