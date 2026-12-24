@@ -346,7 +346,10 @@ func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
 		params["reasoningEffort"] = spec.ReasoningEffort
 	}
 	var res struct {
-		ServerInfo struct{ Name, Version string } `json:"serverInfo"`
+		ServerInfo struct {
+			Name, Version string
+			IsolatedTask  bool
+		} `json:"serverInfo"`
 	}
 	if err := p.conn.Call(rctx, "initialize", params, &res); err != nil {
 		p.kill()
@@ -356,6 +359,11 @@ func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
 			cause = spec.Redact(cause)
 		}
 		return nil, &NotReady{Cause: cause, ExitCode: cmd.ProcessState.ExitCode(), Stderr: p.Stderr(10)}
+	}
+	if spec.BotMemory.TaskHome != "" && !res.ServerInfo.IsolatedTask {
+		p.kill()
+		<-p.exited
+		return nil, errors.New("内置 Index 不支持任务隔离，请更新 Alcove")
 	}
 	p.Started = time.Now()
 	p.touch()
@@ -393,6 +401,9 @@ func launchEnv(spec LaunchSpec) []string {
 			strings.EqualFold(key, "ALCOVE_PLUGIN_READ_DIRS")
 	}
 	base := os.Environ()
+	if home := spec.BotMemory.TaskHome; home != "" {
+		base = []string{"HOME=" + home, "TMPDIR=" + home, "TMP=" + home, "TEMP=" + home, "PATH=/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin", "LANG=en_US.UTF-8"}
+	}
 	if spec.ClearProxyEnv {
 		base = netproxy.Strip(base)
 	}

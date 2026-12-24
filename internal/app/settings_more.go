@@ -86,7 +86,7 @@ func (a *App) closeComputers() {
 
 // ChatHistoryBytes is the room conversations take on this computer.
 func (a *App) ChatHistoryBytes() (n int64) {
-	for _, dir := range []string{a.Layout.Transcripts(), filepath.Join(a.Layout.IndexHome(), "sessions")} {
+	for _, dir := range []string{a.Layout.Transcripts(), filepath.Join(a.Layout.IndexHome(), "sessions"), filepath.Join(a.Layout.Root, isolatedState)} {
 		_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
 			if err == nil && d.Type().IsRegular() {
 				if info, err := d.Info(); err == nil {

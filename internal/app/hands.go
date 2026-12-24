@@ -781,6 +781,9 @@ func (a *App) cardForHand(botID, cardID string) (board.Card, bots.Bot, error) {
 	if board.Terminal(c.State) {
 		return board.Card{}, bots.Bot{}, errCard("卡片 %s 已经结束", cardID)
 	}
+	if b.Hands.Workspaces == bots.WorkspaceIsolated {
+		return board.Card{}, bots.Bot{}, errCard("隔离任务不能使用卡片共享目录，请直接派发给本机 Index")
+	}
 	return c, b, nil
 }
 
@@ -829,6 +832,9 @@ func (a *App) sandboxOpen(ctx context.Context, botID, cardID, deviceID, reason s
 }
 
 func (a *App) openHand(ctx context.Context, c board.Card, b bots.Bot, deviceID, reason string, needs HandNeeds, skip string) (board.Card, error) {
+	if b.Hands.Workspaces == bots.WorkspaceIsolated {
+		return board.Card{}, errCard("隔离任务不能使用卡片共享目录")
+	}
 	p := a.placements(ctx, b, c, needs, skip)
 	var pick *CandidateDevice
 	for i := range p.Candidates {

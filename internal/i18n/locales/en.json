@@ -3,6 +3,8 @@
   "%d 项_one": "%d item",
   "其他 %d 项_one": "%d more item",
   "其他 %d 项_other": "%d more items",
+  "每个任务自动隔离": "Isolate each task automatically",
+  "新任务由本机 Index 在独立工作区和沙盒中执行，只读复用此 Bot 的技能和脚本。创建失败即停止。关闭后每次选择工作区。": "Local Index creates a workspace and sandbox for each task. Only this bot’s skills and scripts are shared, read-only. If setup fails, the task stops. Turn off to choose a workspace each time.",
   "搜索产物": "Search outputs",
   "搜索文件名、类型或任务": "Search by file, type or task",
   "收起其他文件": "Hide other files",

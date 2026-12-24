@@ -1,8 +1,11 @@
 package app
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -149,5 +152,106 @@ func TestBotSnapshotUsesOnlyMatchingGrants(t *testing.T) {
 		if list := snap.Tasks[ws]; len(list) != 1 || list[0].BotID != "" {
 			t.Fatalf("unrelated task linked to bot: %+v", list)
 		}
+	}
+}
+
+func TestIsolatedBotProject(t *testing.T) {
+	a := invApp(t)
+	a.cfg.ConfirmTask = func(context.Context, string, sidecar.TaskRequest) (string, bool) {
+		t.Fatal("unexpected workspace picker")
+		return "", false
+	}
+	a.cfg.ScratchDir = t.TempDir()
+	b, err := a.Bots.Put(bots.Def{ID: "writer", Name: "测试", Source: bots.SourceSelf, Hands: bots.Hands{Workspaces: bots.WorkspaceIsolated, Executors: []string{"index", "other"}}}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, ok := a.BotProfile(b.ID)
+	if !ok || !profile.Isolated || !slices.Equal(profile.Executors, []string{"index"}) {
+		t.Fatal("incorrect active executors", profile)
+	}
+	memory := a.botMemoryPolicy(t.Context(), Settings{Bots: BotsSettings{Memory: BotMemoryShared}}, b.Dir, true)
+	if err := a.sealIsolatedBot(&memory, "index"); err != nil || memory.Shared || !slices.Contains(memory.Sealed, a.cfg.ScratchDir) {
+		t.Fatal("unsealed coordinator", memory, err)
+	}
+	req := sidecar.TaskRequest{ID: "one", Bot: b.ID, Origin: "daily", Title: "同名项目", Prompt: "test", ReviewCard: "review", Worktree: "same"}
+	for _, change := range []func(*sidecar.TaskRequest){
+		func(r *sidecar.TaskRequest) { r.WorkspaceID = "shared" },
+		func(r *sidecar.TaskRequest) { r.CardID = "bound" },
+		func(r *sidecar.TaskRequest) { r.Device = "remote" },
+		func(r *sidecar.TaskRequest) { r.Executor = "other" },
+	} {
+		r := req
+		change(&r)
+		if got, err := a.startTask(t.Context(), dailyBrain, r); err == nil && (got.Accepted || got.Reason == "") {
+			t.Fatalf("unsafe route %+v", got)
+		}
+	}
+	if a.Sandboxes.Kind() == "none" {
+		if _, err := a.startTask(t.Context(), dailyBrain, req); err == nil {
+			t.Fatal("missing sandbox accepted")
+		}
+		return
+	}
+	project := func() string {
+		t.Helper()
+		// No model is configured. The failed launch must leave the original
+		// grant in place so a retry cannot switch to a shared project.
+		if _, err := a.startTask(t.Context(), dailyBrain, req); err == nil {
+			t.Fatal("missing model succeeded")
+		}
+		g, ok := a.grantFor(dailyBrain, TaskSessionID(dailyBrain, req.ID))
+		if !ok || !g.Isolated || !g.Dedicated || g.Worktree != "" || g.Bot != b.ID || g.Runtime != "index" || g.ReviewCard != "review" {
+			t.Fatalf("bad grant %+v", g)
+		}
+		w, err := a.Workspaces.Find(g.Workspace)
+		if err != nil || w.Isolation == nil || w.Isolation.Bot != b.ID || w.Isolation.Session != g.Session {
+			t.Fatalf("missing isolation %+v %v", w, err)
+		}
+		return w.ID
+	}
+	first := project()
+	if project() != first {
+		t.Fatal("retry switched projects")
+	}
+	req.ID, req.ReuseOf, req.LayerFrom = "two", "one", "one"
+	second := project()
+	if first == second {
+		t.Fatal("reused another project's folder")
+	}
+	if err := a.Workspaces.Move(first, t.TempDir()); err == nil {
+		t.Fatal("relocated isolated workspace")
+	}
+	if _, err := a.OpenSessionRuntime(t.Context(), first, TaskSessionID(dailyBrain, "two"), "index"); err == nil || !strings.Contains(err.Error(), "原任务") {
+		t.Fatalf("unrelated session: %v", err)
+	}
+	w, _ := a.Workspaces.Find(first)
+	policy, err := a.taskIsolation(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.removeIsolatedState(w)
+	if _, err := os.Stat(policy.TaskHome); !os.IsNotExist(err) || w.Missing() {
+		t.Fatal("state cleanup must preserve the project")
+	}
+	if err = os.Symlink(w.Dir, filepath.Join(b.Dir, "scripts")); err == nil {
+		if _, err := a.taskIsolation(w); err == nil {
+			t.Fatal("followed scripts symlink")
+		}
+	}
+	req.ID = "three"
+	a.cfg.ScratchDir = filepath.Join(b.Dir, "bot.json")
+	if _, err := a.startTask(t.Context(), dailyBrain, req); err == nil {
+		t.Fatal("did not stop after create failure")
+	}
+	if _, ok := a.grantFor(dailyBrain, TaskSessionID(dailyBrain, req.ID)); ok {
+		t.Fatal("granted fallback")
+	}
+	b.Hands.Workspaces = "bound"
+	if _, err := a.Bots.Put(b.Def, ""); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := a.startTask(t.Context(), dailyBrain, req); err == nil && (res.Accepted || res.Reason == "") {
+		t.Fatal("isolated workspace lent to non-isolated task")
 	}
 }

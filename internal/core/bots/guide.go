@@ -58,7 +58,7 @@ var fieldWhat = map[string]string{
 	"hands.sandbox":                    "跑命令、读写文件要不要开沙盒（脚本只在沙盒里跑）",
 	"hands.executors":                  "能起的执行者，如 [\"claude-code\", \"codex\"]；改代码、跑构建靠它们",
 	"hands.devices":                    "能去哪些设备：any、home 或设备 id 列表",
-	"hands.workspaces":                 "能不能碰工作区：none（不碰）、ask（每张卡片选一个）、bound（加好友时选定）",
+	"hands.workspaces":                 "能不能碰工作区：none（不碰）、ask（每张卡片选一个）、bound（加好友时选定）、isolated（本机自建 Bot 每个新任务自动创建空工作区，用 Index 强制隔离，失败即停止）",
 	"hands.concurrency":                "同时做几张卡片，缺省 1",
 	"permissions":                      "权限上限，宿主强制",
 	"permissions.network":              "沙盒里能访问的域名；* 是放开全部（要单独勾选）",

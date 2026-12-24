@@ -20,14 +20,22 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 )
 
+// Isolation pins an automatically created project to its original bot and
+// task even after grant eviction, settings changes or a desktop restart.
+type Isolation struct {
+	Bot     string `json:"bot"`
+	Session string `json:"session"`
+}
+
 // Workspace is one workspace record.
 type Workspace struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Dir       string    `json:"dir"`
-	Profile   string    `json:"profile"`
-	Owner     string    `json:"owner"` // "personal", or the plugin that attached it
-	CreatedAt time.Time `json:"createdAt"`
+	Isolation *Isolation `json:"isolation,omitempty"`
+	ID        string     `json:"id"`
+	Name      string     `json:"name"`
+	Dir       string     `json:"dir"`
+	Profile   string     `json:"profile"`
+	Owner     string     `json:"owner"` // "personal", or the plugin that attached it
+	CreatedAt time.Time  `json:"createdAt"`
 }
 
 // Store keeps workspaces.json at Path. DataDir is Alcove's data directory,
@@ -51,6 +59,11 @@ func ProfileName(id string) string { return "ws-" + id }
 
 // Create adds a workspace for dir.
 func (s *Store) Create(name, dir string) (*Workspace, error) {
+	return s.CreateWithIsolation(name, dir, nil)
+}
+
+// CreateWithIsolation records the task binding in the same write as the workspace.
+func (s *Store) CreateWithIsolation(name, dir string, isolation *Isolation) (*Workspace, error) {
 	dir, err := s.checkDir(dir)
 	if err != nil {
 		return nil, err
@@ -72,7 +85,7 @@ func (s *Store) Create(name, dir string) (*Workspace, error) {
 	raw := make([]byte, 6)
 	rand.Read(raw)
 	id := hex.EncodeToString(raw)
-	w := Workspace{ID: id, Name: name, Dir: dir, Profile: ProfileName(id), Owner: "personal", CreatedAt: time.Now().UTC()}
+	w := Workspace{Isolation: isolation, ID: id, Name: name, Dir: dir, Profile: ProfileName(id), Owner: "personal", CreatedAt: time.Now().UTC()}
 	if err := fsutil.WriteJSON(s.Path, append(all, w), 0o600); err != nil {
 		return nil, err
 	}
@@ -102,6 +115,9 @@ func (s *Store) Move(id, dir string) error {
 	}
 	if at < 0 {
 		return ErrNotFound
+	}
+	if all[at].Isolation != nil {
+		return errors.New("不能为隔离任务更换目录")
 	}
 	all[at].Dir = dir
 	return fsutil.WriteJSON(s.Path, all, 0o600)

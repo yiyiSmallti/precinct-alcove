@@ -427,7 +427,10 @@ func botInfo(b bots.Bot) sidecar.BotInfo {
 	info := sidecar.BotInfo{ID: b.ID, Name: b.SoulName, Signature: b.Signature, Source: b.Source, Home: b.Home, Dir: b.Dir, Persona: b.Persona(), Triggers: b.Triggers}
 	info.Permissions.Assign = append([]string{}, b.Assignees()...)
 	info.Tools = append([]string{}, b.Tools...)
-	info.Executors = append([]string{}, b.Hands.Executors...)
+	info.Executors = b.Hands.ActiveExecutors()
+	if b.Hands.Workspaces == bots.WorkspaceIsolated {
+		info.Persona += "\n每次派发新任务时，宿主自动创建独立的空工作区和沙盒。直接交给 Index，不用询问目录，不复用历史文件。隔离失败时停止。"
+	}
 	return info
 }
 

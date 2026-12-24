@@ -177,6 +177,10 @@ func (a *App) filterBotMCP(cwd, wsID string, settings *mcpFile) error {
 	if err != nil {
 		return err
 	}
+	if b.Hands.Workspaces == bots.WorkspaceIsolated {
+		// Local MCP servers run outside the task sandbox.
+		settings.Servers = nil
+	}
 	for _, key := range b.MCPOff {
 		if strings.Contains(key, "|") {
 			if settings.PluginOff == nil {

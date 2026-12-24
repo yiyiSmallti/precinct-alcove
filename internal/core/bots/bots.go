@@ -136,6 +136,8 @@ type Trigger struct {
 	LocalRule string `json:"localRule,omitempty"` // device-local automation revision, never a command or secret
 }
 
+const WorkspaceIsolated = "isolated"
+
 // Hands is where and with what the bot may act.
 type Hands struct {
 	Sandbox     bool     `json:"sandbox"`
@@ -143,6 +145,15 @@ type Hands struct {
 	Devices     any      `json:"devices,omitempty"` // "any", "home" or deviceIds
 	Workspaces  string   `json:"workspaces,omitempty"`
 	Concurrency int      `json:"concurrency,omitempty"`
+}
+
+// ActiveExecutors reflects the host restriction without losing the
+// user's other executor choices when isolation is turned off.
+func (h Hands) ActiveExecutors() []string {
+	if h.Workspaces == WorkspaceIsolated {
+		return []string{"index"}
+	}
+	return append([]string{}, h.Executors...)
 }
 
 // Permissions caps the rest; the host enforces them.
@@ -218,6 +229,9 @@ func Validate(d Def) error {
 		return fmt.Errorf("bot %s: a name of 1 to 40 characters", d.ID)
 	case len([]rune(d.Signature)) > 80:
 		return fmt.Errorf("bot %s: the signature is at most 80 characters", d.ID)
+	}
+	if d.Hands.Workspaces == WorkspaceIsolated && !slices.Contains(d.Hands.Executors, "index") {
+		return errors.New("每个任务自动隔离需要勾选内置 Index")
 	}
 	switch d.Source {
 	case SourceFirstParty, SourceOrg, SourceSelf, SourceImported, SourceLocalAgent:

@@ -53,6 +53,12 @@ func (s *Store) SaveEditor(e Editor) (Bot, error) {
 	d := cur.Def
 	d.Signature, d.Skills, d.Tools, d.MCPOff, d.Triggers = e.Signature, e.Skills, e.Tools, e.MCPOff, e.Triggers
 	d.Hands.Executors = e.Hands.Executors
+	if e.Hands.Workspaces != cur.Hands.Workspaces {
+		if cur.Source != SourceSelf || (e.Hands.Workspaces != WorkspaceIsolated && (cur.Hands.Workspaces != WorkspaceIsolated || e.Hands.Workspaces != "ask")) {
+			return Bot{}, errors.New("不能修改这个 Bot 的工作区模式")
+		}
+		d.Hands.Workspaces = e.Hands.Workspaces
+	}
 	if err := Validate(d); err != nil {
 		return Bot{}, err
 	}

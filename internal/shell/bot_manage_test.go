@@ -31,6 +31,18 @@ func TestBotManageDialog(t *testing.T) {
 			t.Fatalf("未切换到 %s: %v", tab, tt.Texts())
 		}
 	}
+	click("Bot 管理 · 权限")
+	click("每个任务自动隔离")
+	shot(t, tt, "isolated-task")
+	click("保存设定")
+	until(t, tt, s, func() bool { return s.bots.dialog == nil && !s.bots.loading })
+	b, err := s.App.Bots.Get("writer")
+	if err != nil || b.Hands.Workspaces != "isolated" || len(b.Hands.Executors) != 1 || b.Hands.Executors[0] != "index" {
+		t.Fatalf("isolation not saved: %+v %v", b.Hands, err)
+	}
+	click("编辑设定与记忆")
+	until(t, tt, s, func() bool { return s.bots.dialog != nil && !s.bots.dialog.busy })
+	click("Bot 管理 · 记忆")
 	s.mu.Lock()
 	s.bots.dialog.note = "周一开会"
 	s.mu.Unlock()
