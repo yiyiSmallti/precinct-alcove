@@ -10,12 +10,16 @@ import (
 	"strings"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
+	"github.com/yiyiSmallti/precinct-alcove/internal/sandbox"
 )
 
 type BotMemoryPolicy struct {
-	Roots  []string
-	Own    string
-	Shared bool
+	// TaskHome is private to one isolated project. Nonempty requires the
+	// entire Index process, including its children, to run in an OS sandbox.
+	TaskHome string
+	Roots    []string
+	Own      string
+	Shared   bool
 	// Sealed are folders a brain never reads whatever Shared says (Alcove's
 	// data folder), Reads the folders inside them it still reads but never
 	// writes (its plugins' packages and skills). Index enforces both; they
@@ -29,7 +33,7 @@ func (memory BotMemoryPolicy) Enabled() bool {
 }
 
 func (memory BotMemoryPolicy) equal(other BotMemoryPolicy) bool {
-	return memory.Own == other.Own && memory.Shared == other.Shared && slices.Equal(memory.Roots, other.Roots) &&
+	return memory.TaskHome == other.TaskHome && memory.Own == other.Own && memory.Shared == other.Shared && slices.Equal(memory.Roots, other.Roots) &&
 		slices.Equal(memory.Sealed, other.Sealed) && slices.Equal(memory.Reads, other.Reads)
 }
 
@@ -63,6 +67,28 @@ func (memory BotMemoryPolicy) env() []string {
 
 func runtimeCommand(spec LaunchSpec) (*exec.Cmd, error) {
 	memory := spec.BotMemory
+	if memory.TaskHome != "" {
+		if spec.Kind != KindIndex || len(spec.Args) == 0 || spec.Cwd != memory.Own || spec.Dir != "" || spec.Worktree != "" {
+			return nil, errors.New("隔离任务启动参数无效")
+		}
+		command, err := exec.LookPath(spec.Command)
+		if err != nil {
+			return nil, err
+		}
+		command, err = filepath.EvalSymlinks(command)
+		if err != nil {
+			return nil, err
+		}
+		t := sandbox.Task{Executable: command, Args: spec.Args, Dir: memory.Own, Home: memory.TaskHome}
+		if spec.Bridge != nil {
+			t.Bridge = spec.Bridge.Endpoint()
+		}
+		t.Reads = append(slices.Clone(memory.Reads), filepath.Dir(spec.Args[0]))
+		if spec.RuntimeModules != "" {
+			t.Reads = append(t.Reads, spec.RuntimeModules)
+		}
+		return t.Command()
+	}
 	if !memory.Enabled() || spec.Kind == KindIndex {
 		return exec.Command(spec.Command, spec.Args...), nil
 	}

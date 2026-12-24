@@ -284,6 +284,20 @@ func (s *Shell) botEditorBody(c *ui.Context, pal *palette, d *botDialog) {
 			}
 		}
 	case "权限":
+		if e.Source == bots.SourceSelf {
+			isolated := e.Hands.Workspaces == bots.WorkspaceIsolated
+			if botToggle(c, pal, "isolate-tasks", tx("每个任务自动隔离"), isolated) {
+				if isolated {
+					e.Hands.Workspaces = "ask"
+				} else {
+					e.Hands.Workspaces = bots.WorkspaceIsolated
+					if !slices.Contains(e.Hands.Executors, "index") {
+						e.Hands.Executors = append(e.Hands.Executors, "index")
+					}
+				}
+			}
+			botHint(c, tx("新任务由本机 Index 在独立工作区和沙盒中执行，只读复用此 Bot 的技能和脚本。创建失败即停止。关闭后每次选择工作区。"))
+		}
 		botHint(c, tx("允许使用的执行者"))
 		kinds := slices.Clone(e.Hands.Executors)
 		for _, v := range s.availRuntimes {
@@ -292,6 +306,12 @@ func (s *Shell) botEditorBody(c *ui.Context, pal *palette, d *botDialog) {
 			}
 		}
 		for _, k := range kinds {
+			if e.Hands.Workspaces == bots.WorkspaceIsolated {
+				if k == "index" {
+					botHint(c, s.panelExecutorLabel(k))
+				}
+				continue
+			}
 			if botToggle(c, pal, "runtime-"+k, s.panelExecutorLabel(k), slices.Contains(e.Hands.Executors, k)) {
 				toggleName(&e.Hands.Executors, k)
 			}

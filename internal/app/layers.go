@@ -83,6 +83,9 @@ func layerWorkspace(w *workspace.Workspace) layers.Workspace {
 // is a fallback the user is told about (Windows, no LayerFS, too big);
 // with none, layers do not apply (a git repository, 最近会话).
 func (a *App) layerPlan(w *workspace.Workspace) (use bool, why string) {
+	if w.Isolation != nil {
+		return false, ""
+	}
 	if w.Missing() {
 		return false, ""
 	}
@@ -213,6 +216,11 @@ func (a *App) OpenSessionRuntime(ctx context.Context, wsID, sid, kind string) (*
 	}
 	if err := a.checkBotWorkspace(ctx, w.Dir); err != nil {
 		return nil, err
+	}
+	if w.Isolation != nil {
+		ctx = context.WithValue(ctx, isolatedSessionKey{}, sid)
+		ctx = context.WithValue(ctx, botExecutorKey{}, true)
+		return a.openRuntime(ctx, wsID, kind, nil)
 	}
 	use, why := a.layerPlan(w)
 	notes.mu.Lock()

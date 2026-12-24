@@ -824,6 +824,10 @@ func (a *App) sidecarSpec(r host.Installed) sidecar.Spec {
 }
 
 func (a *App) CreateWorkspace(ctx context.Context, name, dir string) (*workspace.Workspace, error) {
+	return a.createWorkspace(ctx, name, dir, nil)
+}
+
+func (a *App) createWorkspace(ctx context.Context, name, dir string, isolation *workspace.Isolation) (*workspace.Workspace, error) {
 	// Alcove's own folder for tasks outside a project is not the plugins' to
 	// refuse: without it there is nowhere to start.
 	if name != Scratch {
@@ -832,7 +836,7 @@ func (a *App) CreateWorkspace(ctx context.Context, name, dir string) (*workspace
 			return nil, err
 		}
 	}
-	w, err := a.Workspaces.Create(name, dir)
+	w, err := a.Workspaces.CreateWithIsolation(name, dir, isolation)
 	if err != nil {
 		return nil, err
 	}
@@ -1075,6 +1079,7 @@ func (a *App) RemoveWorkspaceReviewed(ctx context.Context, id string, reviewed [
 		a.pluginLog("host", "warn", "forgetting a removed project's settings: "+err.Error())
 	}
 	a.Tasks.RemoveWorkspace(id)
+	a.removeIsolatedState(w)
 	a.live.drop(id, "")
 	a.clearChatFiles(w.Dir, w.Dir)
 	// Conversations of an organization workspace are organization data:
@@ -1200,6 +1205,7 @@ func ownerKey(w *workspace.Workspace) string {
 }
 
 type runtimeCmd struct {
+	isolation       *alrt.BotMemoryPolicy
 	workspace       string
 	orgWorkspace    string
 	orgSelection    *OrganizationModel
@@ -1240,6 +1246,16 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 		}
 	}
 	rc := runtimeCmd{kind: alrt.NormalizeKind(kind)}
+	if w.Isolation != nil {
+		sid, _ := ctx.Value(isolatedSessionKey{}).(string)
+		if sid == "" || sid != w.Isolation.Session || rc.kind != alrt.KindIndex || wti != nil || ownerKey(w) != "" {
+			return nil, errors.New("隔离工作区只允许原任务使用内置 Index")
+		}
+		rc.isolation, err = a.taskIsolation(w)
+		if err != nil {
+			return nil, err
+		}
+	}
 	rc.projectEnv, rc.projectTuning = projectEnv, projectTuning
 	var provEnv []string
 	native := false
@@ -1570,36 +1586,54 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 			HostEnv:    hostEnv,
 		})
 	}
-	packages, err := a.pluginPackageDirs(prof)
-	if err != nil {
-		return nil, err
-	}
-	hostEnv := []string{"ALCOVE_PLUGIN_PACKAGES=" + packages}
-	skillDirs, err := a.pluginSkillDirs(prof, codingTask(ctx))
-	if err != nil {
-		return nil, err
-	}
-	if skillDirs != "" {
-		extra = append(extra, "ALCOVE_PLUGIN_SKILL_DIRS="+skillDirs)
-	}
-	personal := ""
-	for _, kv := range extra {
-		if key, v, _ := strings.Cut(kv, "="); key == PersonalHomeEnv {
-			personal = v
+	var hostEnv []string
+	if rc.isolation != nil {
+		memory = *rc.isolation
+		rc.args = []string{a.cfg.IndexBin, "--home", memory.TaskHome, "--isolated-task"}
+		rc.permissionMax = permission.Workspace
+		// No plugin launch variables, shared personal context, MCP servers or
+		// project secrets. The model credential and proxy are applied below.
+		extra = []string{"ALCOVE_PERMISSION_MAX=" + rc.permissionMax}
+		for _, dir := range memory.Reads {
+			if filepath.Base(dir) == "skills" {
+				hostEnv = append(hostEnv, "ALCOVE_PLUGIN_SKILL_DIRS="+dir)
+			}
 		}
-	}
-	memory = a.sealBrain(memory, rc.kind, packages, skillDirs, personal)
-	// A task in its own worktree runs in dir; its plugin servers must too.
-	mcpDir := cwd
-	if dir != "" {
-		mcpDir = dir
-	}
-	mcpConfig, err := a.buildMCPConfig(prof, mcpDir, rc.readOnly, rc.kind == alrt.KindIndex && owner == "" && !tool, !tool)
-	if err != nil {
-		return nil, err
-	}
-	if mcpConfig != "" {
-		extra = append(extra, MCPConfigEnv+"="+mcpConfig)
+	} else {
+		packages, err := a.pluginPackageDirs(prof)
+		if err != nil {
+			return nil, err
+		}
+		hostEnv = []string{"ALCOVE_PLUGIN_PACKAGES=" + packages}
+		skillDirs, err := a.pluginSkillDirs(prof, codingTask(ctx))
+		if err != nil {
+			return nil, err
+		}
+		if skillDirs != "" {
+			extra = append(extra, "ALCOVE_PLUGIN_SKILL_DIRS="+skillDirs)
+		}
+		personal := ""
+		for _, kv := range extra {
+			if key, v, _ := strings.Cut(kv, "="); key == PersonalHomeEnv {
+				personal = v
+			}
+		}
+		memory = a.sealBrain(memory, rc.kind, packages, skillDirs, personal)
+		if err := a.sealIsolatedBot(&memory, rc.kind); err != nil {
+			return nil, err
+		}
+		// A task in its own worktree runs in dir; its plugin servers must too.
+		mcpDir := cwd
+		if dir != "" {
+			mcpDir = dir
+		}
+		mcpConfig, err := a.buildMCPConfig(prof, mcpDir, rc.readOnly, rc.kind == alrt.KindIndex && owner == "" && !tool, !tool)
+		if err != nil {
+			return nil, err
+		}
+		if mcpConfig != "" {
+			extra = append(extra, MCPConfigEnv+"="+mcpConfig)
+		}
 	}
 	readProxy := a.cfg.ReadSystemProxy
 	if readProxy == nil {
@@ -1619,11 +1653,16 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	// User network settings also apply to org routes; no plugin may revive an
 	// inherited proxy after the user's explicit choice.
 	extra = append(netproxy.Strip(extra), proxy.Env()...)
-	soulFile, soulHash, soulCleanup, err := a.prepareSoulFile(owner != "")
-	if err != nil {
-		return nil, err
+	var soulEnv []string
+	soulHash, soulCleanup := "", func() {}
+	if rc.isolation == nil {
+		var soulFile string
+		soulFile, soulHash, soulCleanup, err = a.prepareSoulFile(owner != "")
+		if err != nil {
+			return nil, err
+		}
+		soulEnv = []string{SoulFileEnv + "=" + soulFile}
 	}
-	soulEnv := []string{SoulFileEnv + "=" + soulFile}
 	if owner != "" {
 		soulEnv = append(soulEnv, "ALCOVE_ORG_BASELINE=1")
 	}
@@ -1927,8 +1966,10 @@ func (a *App) ensure(ctx context.Context, spec alrt.LaunchSpec) (*alrt.Process, 
 		// runtime it starts): busy or not, it may not go on on the old one.
 		p.Stop(0)
 	}
-	a.chatLaunch(ctx, &spec)
-	spec.HostEnv = append(spec.HostEnv[:len(spec.HostEnv):len(spec.HostEnv)], a.CLIEnv()...)
+	if spec.BotMemory.TaskHome == "" {
+		a.chatLaunch(ctx, &spec)
+		spec.HostEnv = append(spec.HostEnv[:len(spec.HostEnv):len(spec.HostEnv)], a.CLIEnv()...)
+	}
 	return a.Runtimes.Ensure(ctx, spec)
 }
 
@@ -2264,6 +2305,9 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, gene
 		ctx = withCodingTask(ctx)
 	}
 	if w, werr := a.Workspaces.ByDir(cwd); werr == nil && w != nil {
+		if w.Isolation != nil {
+			return handle, sidecar.ErrNotPermitted
+		}
 		projectEnv, tuning, serr := a.projectSecretLaunch(ctx, w.ID)
 		if serr != nil {
 			if env, oldTuning, ok := a.runningProjectLaunch(w, kind, nil); ok {
@@ -2318,6 +2362,9 @@ func (a *App) attachWorkspace(ctx context.Context, plugin, id string) error {
 	w, err := a.Workspaces.Find(id)
 	if err != nil {
 		return err
+	}
+	if w.Isolation != nil {
+		return sidecar.ErrNotPermitted
 	}
 	if o := w.OwnerName(); o != workspace.Personal && o != plugin {
 		return fmt.Errorf("%w: workspace %s belongs to %s", sidecar.ErrNotPermitted, w.ID, o)

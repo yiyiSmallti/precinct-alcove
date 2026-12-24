@@ -25,6 +25,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/sidecar"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
+	"github.com/yiyiSmallti/precinct-alcove/internal/sandbox"
 )
 
 // Workspace tasks (task.start, workspace_task capability): a plugin asks to
@@ -56,6 +57,7 @@ type TaskGrant struct {
 	Unstarted bool `json:"unstarted,omitempty"`
 	// Dedicated is inherited only when a subtask reuses a host-created folder.
 	Dedicated bool `json:"dedicated,omitempty"`
+	Isolated  bool `json:"isolated,omitempty"`
 	// Worktree is the worktree name the task asked for; "" none. Its
 	// identity is (plugin, workspace, name): a later task.start naming it
 	// again reuses WorktreeInfo.
@@ -206,8 +208,11 @@ func (a *App) freshBotProject(plugin string, r sidecar.TaskRequest, runtime stri
 		slices.Contains(b.Hands.Executors, runtime)
 }
 
-func (a *App) createBotProject(ctx context.Context, title string) (*workspace.Workspace, error) {
+func (a *App) createBotProject(ctx context.Context, title string, isolation *workspace.Isolation) (*workspace.Workspace, error) {
 	parent := a.ScratchDir()
+	if !filepath.IsAbs(parent) {
+		return nil, errors.New("未配置可用的工作区根目录")
+	}
 	name := strings.TrimSpace(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || strings.ContainsRune(`/\:*?"<>|`, r) {
 			return '-'
@@ -227,7 +232,7 @@ func (a *App) createBotProject(ctx context.Context, title string) (*workspace.Wo
 	if err != nil {
 		return nil, err
 	}
-	w, err := a.CreateWorkspace(ctx, name, dir)
+	w, err := a.createWorkspace(ctx, name, dir, isolation)
 	if err != nil {
 		_ = os.Remove(dir)
 	}
@@ -239,6 +244,30 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 	sid := TaskSessionID(plugin, req.ID)
 	if !pluginSessionID.MatchString(sid) {
 		return sidecar.TaskStart{}, fmt.Errorf("%w: a task id may hold letters, digits and . _ : - only", sidecar.ErrNotPermitted)
+	}
+	// Decide before dispatch, card routing or a reusable grant can select a
+	// shared directory. Only the same task id may resume an isolated project.
+	var isolation *workspace.Isolation
+	if plugin == dailyBrain && req.Bot != "" && req.Bot != bots.IndexID && !isOrgBot(req.Bot) && a.Bots != nil {
+		b, err := a.Bots.Get(req.Bot)
+		if err != nil {
+			return sidecar.TaskStart{}, err
+		}
+		if b.Hands.Workspaces == bots.WorkspaceIsolated {
+			if b.Source != bots.SourceSelf || b.Home != a.Identity.ID || a.ownBotsOff(b) || req.Origin != "daily" ||
+				(req.Device != "" && req.Device != a.Identity.ID) || req.CardID != "" || req.WorkspaceID != "" || strings.HasPrefix(req.ID, "from.") ||
+				req.Branch != "" || req.Base == baseRemoteDefault {
+				return sidecar.TaskStart{Reason: "隔离任务只能在本机新建独立工作区"}, nil
+			}
+			if !slices.Contains(b.Hands.Executors, alrt.KindIndex) || (req.Executor != "" && req.Executor != alrt.KindIndex) {
+				return sidecar.TaskStart{Reason: "隔离任务需要内置 Index"}, nil
+			}
+			if err := sandbox.CheckTaskSandbox(); err != nil {
+				return sidecar.TaskStart{}, err
+			}
+			isolation = &workspace.Isolation{Bot: b.ID, Session: sid}
+			req.Executor, req.ReuseOf, req.LayerFrom, req.Worktree = alrt.KindIndex, "", "", ""
+		}
 	}
 	// Another device of the user's runs it (ADR 0019 决定 3); the executor
 	// and the tier are that device's to check.
@@ -274,7 +303,7 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 	if why != "" {
 		return sidecar.TaskStart{Reason: why}, nil
 	}
-	fresh := a.freshBotProject(plugin, req, rtKind)
+	fresh := isolation != nil || a.freshBotProject(plugin, req, rtKind)
 	if fresh {
 		// Concurrent retries of a single ticket must see its first grant.
 		done := make(chan struct{})
@@ -283,7 +312,7 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 			case <-ctx.Done():
 				return sidecar.TaskStart{}, ctx.Err()
 			case <-pending.(chan struct{}):
-				if g, ok := a.grantFor(plugin, sid); ok && !g.Unstarted {
+				if g, ok := a.grantFor(plugin, sid); ok && !g.Unstarted && g.Bot == req.Bot && g.Isolated == (isolation != nil) {
 					return grantStart(g, sid), nil
 				}
 				return sidecar.TaskStart{}, errors.New("同一任务尚未启动成功，请重试")
@@ -294,6 +323,12 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 	// Asked again after the plugin restarted: the answer stands, and a
 	// start that failed is tried again.
 	if g, ok := a.grantFor(plugin, sid); ok {
+		if isolation != nil || g.Isolated {
+			w, err := a.Workspaces.Find(g.Workspace)
+			if err != nil || !g.Isolated || g.Bot != req.Bot || w.Isolation == nil || w.Isolation.Bot != req.Bot || w.Isolation.Session != sid {
+				return sidecar.TaskStart{}, errors.New("任务与隔离工作区不匹配，已停止")
+			}
+		}
 		if g.Unstarted {
 			a.wtMu.Lock()
 			err := a.recordGrantedTask(g, req.Title)
@@ -325,6 +360,9 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 	// lends it too: the user agreed to the workspace, not to the executor.
 	if ws == "" && req.ReuseOf != "" {
 		if g2, ok := a.grantFor(plugin, TaskSessionID(plugin, req.ReuseOf)); ok {
+			if g2.Isolated {
+				return sidecar.TaskStart{Reason: "不能复用其他任务的隔离工作区"}, nil
+			}
 			if w, err := a.Workspaces.Find(g2.Workspace); err == nil && !w.Missing() {
 				ws = g2.Workspace
 				if g2.Dedicated {
@@ -338,7 +376,7 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 		}
 	}
 	if ws == "" && fresh {
-		w, err := a.createBotProject(ctx, req.Title)
+		w, err := a.createBotProject(ctx, req.Title, isolation)
 		if err != nil {
 			return sidecar.TaskStart{}, fmt.Errorf("新建 Bot 工作区：%w", err)
 		}
@@ -377,6 +415,9 @@ func (a *App) startIn(ctx context.Context, plugin string, req sidecar.TaskReques
 	if mode != taskOrgOwner && w.OwnerName() != workspace.Personal {
 		return sidecar.TaskStart{}, errors.New("tasks run only in the user's own workspaces")
 	}
+	if iso := w.Isolation; iso != nil && (mode != taskDedicated || iso.Session != sid || iso.Bot != req.Bot || plugin != dailyBrain || rtKind != alrt.KindIndex) {
+		return sidecar.TaskStart{}, errors.New("不能使用其他任务的隔离工作区")
+	}
 	if mode == taskDedicated {
 		// Never check out a repository containing the default projects folder.
 		req.Worktree = ""
@@ -384,7 +425,7 @@ func (a *App) startIn(ctx context.Context, plugin string, req sidecar.TaskReques
 	}
 	tier = a.projectTier(ws, tier)
 	now := time.Now().UTC()
-	g := TaskGrant{Plugin: plugin, Workspace: ws, Session: sid, Runtime: rtKind, At: now, Unstarted: true, Dedicated: mode == taskDedicated, Worktree: req.Worktree, Permission: tier}
+	g := TaskGrant{Plugin: plugin, Workspace: ws, Session: sid, Runtime: rtKind, At: now, Unstarted: true, Dedicated: mode == taskDedicated, Isolated: w.Isolation != nil, Worktree: req.Worktree, Permission: tier}
 	if mode != taskOrgOwner && plugin == dailyBrain && req.Origin == "daily" && !strings.HasPrefix(req.ID, "from.") {
 		g.Bot, g.ReviewCard = req.Bot, req.ReviewCard
 	}
@@ -610,6 +651,9 @@ func whyNotReady(err error) string {
 func (a *App) firstPrompt(ctx context.Context, g TaskGrant, prompt string) (sidecar.TaskStart, error) {
 	// A new project contains no copy of the bot. Resolve bundled tools
 	// against its installation, keeping normal permission checks in force.
+	if g.Isolated {
+		prompt += "\n\n本任务在独立沙盒中运行，文件写在当前工作区内。只能只读使用此助手自带的技能和脚本，无法访问历史任务、其他项目或共享工具。"
+	}
 	if g.Dedicated && g.Plugin == dailyBrain && g.Bot != "" && !isOrgBot(g.Bot) && a.Bots != nil {
 		if b, ok := a.localBot(g.Bot); ok && b.Source == bots.SourceSelf && b.Home == a.Identity.ID {
 			dir := filepath.Join(b.Dir, "scripts")

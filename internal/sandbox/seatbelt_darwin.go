@@ -48,6 +48,14 @@ var systemRead = []string{
 var systemDeny = []string{"/Library/Keychains", "/Library/Application Support"}
 
 func (sb *seatbelt) prepare(s *Sandbox, runDir string) error {
+	profile := filesystemProfile(s.readable, s.writable, s.wfiles)
+	// No direct network: only the host proxy's loopback port.
+	profile += fmt.Sprintf("(allow system-socket)\n(allow network-outbound (remote ip \"localhost:%d\"))\n", s.proxy.port())
+	sb.profile = filepath.Join(runDir, "profile.sb")
+	return os.WriteFile(sb.profile, []byte(profile), 0600)
+}
+
+func filesystemProfile(readable, writable, wfiles []string) string {
 	var b strings.Builder
 	w := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	w("(version 1)")
@@ -75,24 +83,32 @@ func (sb *seatbelt) prepare(s *Sandbox, runDir string) error {
 	}
 	w("(allow file-read* %s)", subpaths(read))
 	w("(allow file-read* file-write* (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/tty\") (literal \"/dev/ptmx\") (regex #\"^/dev/ttys[0-9]+$\") (regex #\"^/dev/fd/\"))")
-	if len(s.readable) > 0 {
-		w("(allow file-read* %s)", subpaths(s.readable))
+	if len(readable) > 0 {
+		w("(allow file-read* %s)", subpaths(readable))
 	}
-	w("(allow file-read* file-write* %s)", subpaths(s.writable))
-	if len(s.wfiles) > 0 {
+	w("(allow file-read* file-write* %s)", subpaths(writable))
+	if len(wfiles) > 0 {
 		var lits []string
-		for _, f := range s.wfiles {
+		for _, f := range wfiles {
 			lits = append(lits, "(literal "+quote(f)+")")
 		}
 		w("(allow file-read* file-write* %s)", strings.Join(lits, " "))
 	}
 	// Last, so no allow above can reopen them.
 	w("(deny file-read* file-write* %s)", subpaths(systemDeny))
-	// No direct network: only the host proxy's loopback port.
-	w("(allow system-socket)")
-	w("(allow network-outbound (remote ip \"localhost:%d\"))", s.proxy.port())
-	sb.profile = filepath.Join(runDir, "profile.sb")
-	return os.WriteFile(sb.profile, []byte(b.String()), 0o600)
+	return b.String()
+}
+
+// Index needs the model connection and its host bridge. All commands it
+// starts inherit this process's filesystem sandbox.
+func (t Task) Command() (*exec.Cmd, error) {
+	profile := filesystemProfile(t.Reads, []string{t.Dir, t.Home}, nil)
+	profile += "(deny file-link) (allow system-socket) (allow network-outbound (remote ip \"*:*\")) (allow file-read* (literal " + quote(t.Executable) + "))"
+	if t.Bridge != "" {
+		profile += " (allow network-outbound (remote unix-socket (literal " + quote(canonical(t.Bridge)) + ")))"
+	}
+	args := append([]string{"-p", profile, "--", t.Executable}, t.Args...)
+	return exec.Command(sandboxExec, args...), nil
 }
 
 func (sb *seatbelt) command(s *Sandbox, argv []string, cwd string, env []string) (*exec.Cmd, func(), error) {

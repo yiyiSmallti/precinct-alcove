@@ -743,6 +743,10 @@ func (s *Shell) railModelRow(c *ui.Context, pal *palette, ct app.Contact, ch *bo
 // executor, are named with no menu.
 func (s *Shell) botRuntimeChip(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, fit composerFit) {
 	prof := s.bots.profiles[ct.Home+"/"+ct.ID]
+	if prof.Isolated {
+		lockedRun(c, pal, fit, tx("交给 ")+"Index", tx("每个任务自动隔离"), func() { s.executorMark(c, "index", 16) })
+		return
+	}
 	if !prof.CanAutomate || s.isRemote() || !s.manageable(ct) || isMaker(ct) {
 		lockedRun(c, pal, fit, ct.Name,
 			fmt.Sprintf(tx("「%s」按自己的设定跑，运行时和权限都在它的设定里"), ct.Name),

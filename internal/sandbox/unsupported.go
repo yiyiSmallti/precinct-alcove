@@ -2,7 +2,12 @@
 
 package sandbox
 
-import "errors"
+import (
+	"errors"
+	"os/exec"
+)
+
+func (Task) Command() (*exec.Cmd, error) { return nil, CheckTaskSandbox() }
 
 func platformKind() string { return "none" }
 

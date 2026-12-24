@@ -5,8 +5,10 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -154,6 +156,13 @@ func TestDailyEscalatedQuestionIndex(t *testing.T) {
 // Exercise a real Index process against an offline model, from task.start
 // through the first tool call. No workspace picker is installed.
 func TestDailyFreshBotIndex(t *testing.T) {
+	t.Run("bound", func(t *testing.T) { testFreshIndex(t, false) })
+	if runtime.GOOS == "darwin" {
+		t.Run("isolated", func(t *testing.T) { testFreshIndex(t, true) })
+	}
+}
+
+func testFreshIndex(t *testing.T, isolated bool) {
 	cfg := Config{DataDir: t.TempDir(), MeshListenAddr: "-", Secrets: &memSecrets{m: map[string][]byte{}}, Node: os.Getenv("ALCOVE_E2E_NODE"), IndexBin: os.Getenv("ALCOVE_E2E_INDEX_BIN"), RuntimeModules: os.Getenv("ALCOVE_RUNTIME_MODULES")}
 	if cfg.IndexBin == "" || cfg.Node == "" || cfg.RuntimeModules == "" {
 		t.Skip("Index runtime not staged")
@@ -165,6 +174,12 @@ func TestDailyFreshBotIndex(t *testing.T) {
 	defer model.Close()
 
 	cfg.ScratchDir = t.TempDir()
+	script := filepath.Join(cfg.DataDir, "bots", "maker", "scripts", "make.sh")
+	previous := filepath.Join(cfg.ScratchDir, "previous.txt")
+	mode := "bound"
+	if isolated {
+		mode = bots.WorkspaceIsolated
+	}
 	seen := make(chan string, 1)
 	model.Respond = func(body []byte) (*fakemodel.ToolCall, string) {
 		if strings.Contains(string(body), "tool_result") {
@@ -173,6 +188,10 @@ func TestDailyFreshBotIndex(t *testing.T) {
 		select {
 		case seen <- string(body):
 		default:
+		}
+		if isolated {
+			cmd := fmt.Sprintf("bash %q %q", script, previous)
+			return &fakemodel.ToolCall{Name: "bash", Input: map[string]any{"command": cmd}}, ""
 		}
 		return &fakemodel.ToolCall{Name: "write", Input: map[string]any{"file_path": "demo.txt", "content": "isolated"}}, ""
 	}
@@ -196,13 +215,35 @@ func TestDailyFreshBotIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	b, err := a.Bots.Put(bots.Def{ID: "maker", Name: "测试", Source: bots.SourceSelf, Hands: bots.Hands{Workspaces: "bound", Executors: []string{"index"}}}, "test")
+	b, err := a.Bots.Put(bots.Def{ID: "maker", Name: "测试", Source: bots.SourceSelf, Hands: bots.Hands{Workspaces: mode, Executors: []string{"index"}}}, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(b.Dir, "scripts")
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
+	}
+	if isolated {
+		skill := filepath.Join(b.Dir, "skills", "demo", "SKILL.md")
+		if err := os.MkdirAll(filepath.Dir(skill), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(skill, []byte("reusable"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(previous, []byte("old"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(script, []byte(`set -eu
+skill="$(dirname "$0")/../skills/demo/SKILL.md"
+test "$(cat "$skill")" = reusable
+if cat "$1" || ls .. || echo bad >> "$0" || echo bad >> "$skill"; then exit 1; fi
+ln -s "$1" alias
+if cat alias || cat "$0.previous"; then exit 2; fi
+echo isolated > demo.txt
+`), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	req := sidecar.TaskRequest{ID: "isolated", Bot: b.ID, Origin: "daily", Title: "任务", Prompt: "write file demo.txt", Executor: "index", Worktree: "independent"}
 	start, err := a.startTask(ctx, dailyBrain, req)
@@ -221,20 +262,42 @@ func TestDailyFreshBotIndex(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("no model request")
 	}
-	for {
-		if data, err := os.ReadFile(filepath.Join(w.Dir, "demo.txt")); err == nil && strings.TrimSpace(string(data)) == "isolated" {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatal("no file in the dedicated project")
-		case <-time.After(100 * time.Millisecond):
+	waitForOutput := func(project string) {
+		t.Helper()
+		for {
+			if data, err := os.ReadFile(filepath.Join(project, "demo.txt")); err == nil && strings.TrimSpace(string(data)) == "isolated" {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatal("no file in the dedicated project", project)
+			case <-time.After(100 * time.Millisecond):
+			}
 		}
 	}
+	waitForOutput(w.Dir)
 	retry, err := a.startTask(ctx, dailyBrain, req)
 	if err != nil || retry.WorkspaceID != start.WorkspaceID || retry.SessionID != start.SessionID {
 		t.Fatalf("retry %+v %v", retry, err)
 	}
+	if !isolated {
+		return
+	}
+	// Even a link placed in the trusted scripts folder cannot lend a
+	// subsequent task the original project's output.
+	if err := os.Symlink(filepath.Join(w.Dir, "demo.txt"), script+".previous"); err != nil {
+		t.Fatal(err)
+	}
+	req.ID, req.ReuseOf = "another", req.ID
+	second, err := a.startTask(ctx, dailyBrain, req)
+	if err != nil || !second.Accepted || second.WorkspaceID == start.WorkspaceID {
+		t.Fatalf("same title: %+v %v", second, err)
+	}
+	next, err := a.Workspaces.Find(second.WorkspaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForOutput(next.Dir)
 }
 
 // Exercise the actual Index process against a local model endpoint. Reusing

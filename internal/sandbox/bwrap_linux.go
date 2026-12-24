@@ -99,19 +99,7 @@ func (b *bwrap) prepare(s *Sandbox, runDir string) error {
 	b.filter = filter
 	a := []string{"--die-with-parent", "--new-session", "--unshare-all", "--hostname", "alcove-sandbox",
 		"--ro-bind", "/usr", "/usr", "--ro-bind", "/etc", "/etc", "--ro-bind-try", "/opt", "/opt"}
-	for _, d := range []string{"/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32"} {
-		fi, err := os.Lstat(d)
-		switch {
-		case err != nil:
-		case fi.Mode()&os.ModeSymlink != 0:
-			t, err := os.Readlink(d)
-			if err == nil {
-				a = append(a, "--symlink", t, d)
-			}
-		case fi.IsDir():
-			a = append(a, "--ro-bind", d, d)
-		}
-	}
+	a = systemBins(a)
 	a = append(a, "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--dir", "/run/alcove",
 		"--ro-bind", b.init, innerInit, "--bind", s.proxy.socket(), innerProxy)
 	// Parents before children, so a path inside another (the git objects
@@ -190,4 +178,40 @@ func (b *bwrap) command(s *Sandbox, argv []string, cwd string, env []string) (*e
 	cmd.Env = []string{"PATH=/usr/bin:/bin"}
 	cmd.ExtraFiles = []*os.File{r, ar}
 	return cmd, func() { r.Close(); ar.Close() }, nil
+}
+
+func systemBins(a []string) []string {
+	for _, d := range []string{"/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32"} {
+		fi, err := os.Lstat(d)
+		switch {
+		case err != nil:
+		case fi.Mode()&os.ModeSymlink != 0:
+			t, err := os.Readlink(d)
+			if err == nil {
+				a = append(a, "--symlink", t, d)
+			}
+		case fi.IsDir():
+			a = append(a, "--ro-bind", d, d)
+		}
+	}
+	return a
+}
+
+func (t Task) Command() (*exec.Cmd, error) {
+	bin, err := probe()
+	if err != nil {
+		return nil, err
+	}
+	a := systemBins([]string{"--die-with-parent", "--new-session", "--unshare-all", "--share-net", "--disable-userns", "--cap-drop", "ALL", "--ro-bind", "/usr", "/usr", "--ro-bind", "/etc", "/etc"})
+	a = append(a, "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp")
+	for _, p := range append(t.Reads, t.Executable, t.Bridge) {
+		if p != "" {
+			a = append(a, "--ro-bind", p, p)
+		}
+	}
+	for _, p := range []string{t.Dir, t.Home} {
+		a = append(a, "--bind", p, p)
+	}
+	a = append(a, "--chdir", t.Dir, "--", t.Executable)
+	return exec.Command(bin, append(a, t.Args...)...), nil
 }

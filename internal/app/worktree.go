@@ -107,7 +107,12 @@ func (a *App) DeleteTask(w *workspace.Workspace, task *tasks.Task, discard bool)
 	}
 	a.live.drop(w.ID, task.ID)
 	a.exportEnd(w, task)
-	a.removeIndexSession(task)
+	if w.Isolation != nil && w.Isolation.Session == task.ID {
+		a.Runtimes.StopWorkspace(w.Profile, w.Dir)
+		a.removeIsolatedState(w)
+	} else {
+		a.removeIndexSession(task)
+	}
 	return nil
 }
 

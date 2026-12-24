@@ -23,6 +23,7 @@ type BotProfile struct {
 	// ones its hands may use; both are "" when it declares none.
 	Runtime   string
 	Executors []string
+	Isolated  bool
 	// Skills it brought and the plugins whose tools it uses.
 	Skills  []string
 	Plugins []string
@@ -58,7 +59,8 @@ func (a *App) BotProfile(id string) (BotProfile, bool) {
 		Signature:   b.Signature,
 		HomeName:    a.Identity.Device,
 		Runtime:     b.Brain.Runtime,
-		Executors:   append([]string{}, b.Hands.Executors...),
+		Executors:   b.Hands.ActiveExecutors(),
+		Isolated:    b.Hands.Workspaces == bots.WorkspaceIsolated,
 		Skills:      append([]string{}, b.Skills...),
 		Plugins:     append([]string{}, b.Requires.Plugins...),
 		Triggers:    append([]bots.Trigger{}, b.Triggers...),
