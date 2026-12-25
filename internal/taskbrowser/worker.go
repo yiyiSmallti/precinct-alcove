@@ -74,7 +74,7 @@ func (b *Browser) checkout(ctx context.Context) (*worker, error) {
 	if w != nil {
 		return w, nil
 	}
-	w, err := b.start()
+	w, err := b.start(ctx)
 	if err != nil {
 		b.workers.Done()
 		b.release(nil, false)
@@ -119,14 +119,18 @@ func (b *Browser) discardIdle() {
 	}
 }
 
-func (b *Browser) start() (*worker, error) {
+func (b *Browser) start(ctx context.Context) (*worker, error) {
 	tmp, err := os.MkdirTemp("", "alcove-html-")
 	if err != nil {
 		return nil, err
 	}
 	cmd := exec.Command(b.node, "--input-type=commonjs", "-e", driver, filepath.Join(b.modules, "playwright-core"))
 	cmd.Dir = tmp
-	cmd.Env = []string{"HOME=" + tmp, "TMPDIR=" + tmp, "LANG=en_US.UTF-8", "PATH=/usr/bin:/bin:/usr/sbin:/sbin"}
+	cmd.Env, err = workerEnvironment(ctx, tmp)
+	if err != nil {
+		os.RemoveAll(tmp)
+		return nil, err
+	}
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		os.RemoveAll(tmp)
