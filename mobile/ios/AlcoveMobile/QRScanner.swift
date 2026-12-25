@@ -38,7 +38,7 @@ struct QRScanBox: View {
 
     private func placeholder(_ symbol: String, _ title: String, _ detail: String?) -> some View {
         VStack(spacing: 8) {
-            Image(systemName: symbol).font(.system(size: 30, weight: .light))
+            Image(systemName: symbol).scaledFont(30, weight: .light, relativeTo: .title).accessibilityHidden(true)
             Text(title).font(.pcEmptyTitle)
             if let detail { Text(detail).font(.footnote).multilineTextAlignment(.center).opacity(0.75) }
         }

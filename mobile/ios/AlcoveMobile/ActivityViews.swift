@@ -16,6 +16,7 @@ private struct ActivityPart {
 private struct ActivityBar: View {
     let parts: [ActivityPart]
     @Binding var selected: String?
+    @ScaledMetric(relativeTo: .footnote) private var width = 84.0
 
     private func toggle(_ name: String) {
         selected = selected == name ? nil : name
@@ -37,7 +38,7 @@ private struct ActivityBar: View {
         }
         .frame(height: 8)
         .accessibilityHidden(true)
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), alignment: .leading)], alignment: .leading) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: width), alignment: .leading)], alignment: .leading) {
             ForEach(visible, id: \.name) { p in
                 let active = selected == p.name
                 Button { toggle(p.name) } label: {
@@ -139,11 +140,12 @@ struct ProjectOverview: View {
                         Label("项目概览", systemImage: "chart.bar").font(.subheadline.weight(.semibold))
                         Spacer()
                         Text("近 7 天").font(.caption)
-                        Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption)
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption).accessibilityHidden(true)
                     }
                     .contentShape(Rectangle()).frame(minHeight: 36)
                 }
                 .buttonStyle(.plain).foregroundStyle(Pc.ink).accessibilityIdentifier("project-overview")
+                .accessibilityValue(expanded ? "已展开" : "已收起")
                 ActivityBar(parts: [
                     ActivityPart("待处理", counts["待处理"]?.count ?? 0, Pc.wait),
                     ActivityPart("进行中", counts["进行中"]?.count ?? 0, Pc.accent),
@@ -162,14 +164,14 @@ struct ProjectOverview: View {
                             Button { filter = active ? nil : .day(d.date) } label: {
                                 VStack(spacing: 5) {
                                     Spacer(minLength: 0)
-                                    Text("\(d.count)").font(.caption.weight(.medium).monospacedDigit())
+                                    Text("\(d.count)").font(.caption.weight(.medium).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.6)
                                     RoundedRectangle(cornerRadius: 4).fill(Pc.accent.gradient)
                                         .frame(width: 18, height: max(2, 64 * CGFloat(d.count) / peak))
                                         .opacity(d.count == 0 ? 0.18 : 1)
-                                    Text(d.day).font(.caption2).lineLimit(1).minimumScaleFactor(0.8)
+                                    Text(d.day).font(.caption2).lineLimit(1).minimumScaleFactor(0.5)
                                 }
                                 .foregroundStyle(active ? Pc.accent : Pc.ink2)
-                                .padding(.vertical, 6).frame(maxWidth: .infinity).frame(height: 120)
+                                .padding(.vertical, 6).frame(maxWidth: .infinity).frame(minHeight: 120)
                                 .background(Pc.accent.opacity(active ? 0.13 : 0), in: RoundedRectangle(cornerRadius: 9))
                                 .contentShape(Rectangle())
                             }
@@ -178,6 +180,8 @@ struct ProjectOverview: View {
                             .accessibilityAddTraits(active ? .isSelected : [])
                         }
                     }
+                    // Seven columns share the width.
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility2)
                 }
                 if let filter {
                     HStack {

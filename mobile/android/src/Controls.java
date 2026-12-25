@@ -125,13 +125,16 @@ final class Controls {
     LinearLayout bar = a.row();
     a.pad(bar, 15, 7);
     View start = isSettings ? a.pc.circle(R.drawable.ic_back, tr("返回"), d::dismiss) : new Space(a);
-    bar.addView(start, a.dp(isSettings ? 44 : 64), a.dp(44));
-    a.grow(bar, a.pc.center(title, 17, a.INK, true));
-    if (isSettings) bar.addView(new Space(a), a.dp(44), 1);
+    bar.addView(start, a.dp(isSettings ? 48 : 64), a.dp(48));
+    TextView heading = a.pc.center(title, 17, a.INK, true);
+    a.pc.heading(heading);
+    a.grow(bar, heading);
+    if (isSettings) bar.addView(new Space(a), a.dp(48), 1);
     else {
       TextView done = a.button(tr("完成"), a.WHITE, a.BLUE, close);
       a.pc.pill(done, close);
-      bar.addView(done, a.dp(64), a.dp(44));
+      done.setMinWidth(a.dp(64));
+      bar.addView(done, -2, a.dp(48));
     }
     a.fill(root, bar);
     ScrollView sc = new ScrollView(a);
@@ -345,7 +348,7 @@ final class Controls {
     }
     confirm(
         tr("接收任务提醒"),
-        tr("保持与电脑的加密连接，并在后台显示通知。断开连接或强制退出应用后停止提醒。"),
+        tr("保持与电脑的加密连接，关掉应用界面后也会显示通知，断线会自动重连。断开连接或强制停止应用后不再提醒。"),
         () -> {
           if (Build.VERSION.SDK_INT >= 33)
             a.requestPermissions(new String[] {android.Manifest.permission.POST_NOTIFICATIONS}, 2);
@@ -366,9 +369,12 @@ final class Controls {
     TextView phoneTitle = pc.center(a.phoneName(), 22, a.INK, true);
     phoneTitle.setAutoSizeTextTypeUniformWithConfiguration(
         14, 22, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
-    hero.addView(phoneTitle, -1, a.dp(34));
+    hero.addView(
+        phoneTitle, -1, Math.round(a.dp(34) * Math.max(1, a.getResources().getConfiguration().fontScale)));
     a.gap(hero, 6);
-    hero.addView(pc.center("●  " + connection(), 14, a.MUTED, false));
+    TextView connected = pc.center("●  " + connection(), 14, a.MUTED, false);
+    connected.setContentDescription(connection());
+    hero.addView(connected);
     a.fill(v, hero);
     pc.section(v, tr("电脑"));
     pc.listRow(
@@ -441,7 +447,7 @@ final class Controls {
           tr("远程桌面"),
           () -> {
             close();
-            a.mirror.screen();
+            a.remoteDesktop.open();
           });
       option(v, tr("断开连接"), () -> a.disconnect(""));
       option(v, tr("忘记这台电脑"), a::forget);
@@ -1034,7 +1040,7 @@ final class Controls {
             close();
             a.reader.prompt();
           });
-    if (a.full() && a.running(sid)) option(v, tr("停止本轮"), a::cancelTurn);
+    if (a.full() && a.running(sid)) option(v, tr("停止本轮"), a.conversation::cancelTurn);
     option(
         v,
         tr("打开项目"),

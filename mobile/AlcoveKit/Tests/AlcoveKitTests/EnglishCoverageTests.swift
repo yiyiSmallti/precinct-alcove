@@ -82,6 +82,28 @@ final class EnglishCoverageTests: XCTestCase {
         XCTAssertGreaterThan(seen, 500)
     }
 
+    /// The widget has its own strings; the shared code and the notification
+    /// extension show none.
+    func testExtensionsHaveEnglish() throws {
+        let widget = mobile.appendingPathComponent("ios/AlcoveWidget")
+        func table(_ language: String) throws -> [String: String] {
+            let data = try Data(contentsOf: widget.appendingPathComponent("\(language).lproj/Localizable.strings"))
+            return try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: String])
+        }
+        let english = try table("en")
+        XCTAssertEqual(Set(english.keys), Set(try table("zh-Hans").keys))
+        for (key, value) in english { XCTAssertFalse(value.isEmpty || isChinese(value), key) }
+        let known = Set(english.keys.map(holes))
+        for (folder, known) in [("ios/AlcoveWidget", known), ("ios/AlcoveNotifications", []), ("AlcoveKit/Sources/AlcoveShared", [])] {
+            for file in try FileManager.default.contentsOfDirectory(at: mobile.appendingPathComponent(folder), includingPropertiesForKeys: nil)
+            where file.pathExtension == "swift" {
+                for (literal, _) in literals(Array(try String(contentsOf: file, encoding: .utf8))) where isChinese(literal) {
+                    XCTAssertTrue(known.contains(holes(literal)), "\(file.lastPathComponent): \(literal)")
+                }
+            }
+        }
+    }
+
     /// Interpolated text passed on as a plain String skips the translation
     /// even though its key has one.
     func testInterpolatedStatusTextIsLocalized() throws {

@@ -213,14 +213,14 @@ private struct Crumbs: View {
                 HStack(spacing: 4) {
                     ForEach(Array(parts.enumerated()), id: \.offset) { i, c in
                         if i > 0 {
-                            Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Pc.ink3)
+                            Image(systemName: "chevron.right").scaledFont(9, weight: .semibold, relativeTo: .subheadline).foregroundStyle(Pc.ink3).accessibilityHidden(true)
                         }
                         Button { go(c.path) } label: {
                             Text(c.name)
                                 .font(.subheadline.weight(i == parts.count - 1 ? .semibold : .regular))
                                 .foregroundStyle(i == parts.count - 1 ? Pc.ink : Pc.ink2)
                                 .padding(.horizontal, 8)
-                                .frame(height: 30)
+                                .frame(minHeight: 30)
                                 .background(i == parts.count - 1 ? Pc.paper : Color.clear, in: RoundedRectangle(cornerRadius: Pc.rControl, style: .continuous))
                         }
                         .buttonStyle(.plain)
@@ -257,6 +257,7 @@ private struct FolderRow: View {
                     .foregroundStyle(project ? Pc.accent : Pc.ink2)
                     .frame(width: 32, height: 32)
                     .background(project ? Pc.accent.opacity(0.12) : Pc.well, in: RoundedRectangle(cornerRadius: Pc.rControl, style: .continuous))
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(name).font(.body).foregroundStyle(quiet ? Pc.ink2 : Pc.ink).lineLimit(1)
                     if let detail {
@@ -265,7 +266,7 @@ private struct FolderRow: View {
                 }
                 Spacer(minLength: 4)
                 if !quiet {
-                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Pc.ink3)
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Pc.ink3).accessibilityHidden(true)
                 }
             }
             .padding(.horizontal, 16)

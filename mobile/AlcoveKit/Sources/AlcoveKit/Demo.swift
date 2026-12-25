@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// The demo computer, for App Review and anyone without a desktop: this
@@ -165,6 +166,8 @@ final class DemoHost: @unchecked Sendable {
     private var extraDirs: Set<String> = []
     private var shell = Shell()
     private var nextID = 0
+    /// What each messageId got as its answer.
+    private var sent: [String: TaskSendResponse] = [:]
 
     static let home = "/Users/demo"
     static let scratch = "ws-home"
@@ -281,15 +284,17 @@ final class DemoHost: @unchecked Sendable {
             case RemoteMethod.snapshot:
                 ok(snapshot())
             case RemoteMethod.transcriptGet:
-                struct P: Decodable { var workspaceId: String; var taskId: String }
+                struct P: Decodable { var workspaceId: String; var taskId: String; var limit, before: Int?; var etag: String? }
                 let p = try params(P.self)
-                ok(transcript(p.taskId))
+                ok(Self.page(transcript(p.taskId), limit: p.limit, before: p.before, etag: p.etag))
             case RemoteMethod.taskSend:
-                struct P: Decodable { var workspaceId: String; var sessionId: String?; var text: String; var runtimeKind: String?; var permission: String? }
+                struct P: Decodable { var workspaceId: String; var sessionId: String?; var text: String; var runtimeKind: String?; var permission: String?; var messageId: String? }
                 let p = try params(P.self)
+                if let id = p.messageId, let first = sent[id] { return ok(first) }
                 guard let r = send(p.workspaceId, p.sessionId, p.text, p.runtimeKind, p.permission) else {
                     return fail(-32602, "找不到这个项目或会话")
                 }
+                if let id = p.messageId { sent[id] = r }
                 ok(r)
             case RemoteMethod.taskCancel:
                 struct P: Decodable { var workspaceId: String; var sessionId: String }
@@ -413,6 +418,7 @@ final class DemoHost: @unchecked Sendable {
         var settings: JSONValue
         var panelTasks: [PanelTask]
         var terminalSessions: [TerminalSessionInfo]
+        var sendOnce = true
         var capturedAt: Date
     }
 
@@ -477,6 +483,30 @@ final class DemoHost: @unchecked Sendable {
             return TranscriptResponse(snapshot: TranscriptSnapshot(seq: 0, entries: []), found: false)
         }
         return TranscriptResponse(snapshot: TranscriptSnapshot(title: c.meta.title, seq: c.seq, context: c.context, entries: c.entries), found: true)
+    }
+
+    /// The part of r asked for, as the desktop cuts it.
+    static func page(_ r: TranscriptResponse, limit: Int?, before: Int?, etag: String?) -> TranscriptResponse {
+        guard r.found, limit != nil || etag != nil else { return r }
+        var all = r.snapshot.entries ?? []
+        for i in all.indices where all[i].uid == nil { all[i].uid = "demo#\(i + 1)" } // the demo only adds
+        let end = min(max(before ?? all.count, 0), all.count)
+        let start = max(0, end - (limit ?? all.count))
+        var out = r
+        out.snapshot.entries = Array(all[start..<end])
+        out.paged = true
+        out.start = start
+        out.total = all.count
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys // the same content, the same bytes
+        let body = (try? encoder.encode(out)) ?? Data()
+        let tag = SHA256.hash(data: body).prefix(8).map { String(format: "%02x", $0) }.joined()
+        out.etag = tag
+        if tag == etag {
+            out.unchanged = true
+            out.snapshot = TranscriptSnapshot(seq: r.snapshot.seq)
+        }
+        return out
     }
 
     // MARK: conversations
@@ -1083,6 +1113,14 @@ final class DemoHost: @unchecked Sendable {
             TranscriptEntryData(kind: "tool", toolName: name, args: args, result: result, isError: false, done: true)
         }
 
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-demo-long-chat") {
+            conv("chat-demo-long", Self.sample, "很长的会话", at: ago(1), (1...50).flatMap { i in
+                [user("第 \(i) 个问题"), tool("bash", #"{"command":"echo \#(i)"}"#, "\(i)"),
+                 tool("bash", #"{"command":"ls"}"#, "README.md\nsrc"), said("第 \(i) 个问题的回答。\n\n- 第一点\n- 第二点")]
+            })
+        }
+        #endif
         conv("chat-demo-welcome", Self.scratch, "这台演示电脑能做什么", at: ago(2), [
             user("你好，这台演示电脑上能做什么？"),
             said("""

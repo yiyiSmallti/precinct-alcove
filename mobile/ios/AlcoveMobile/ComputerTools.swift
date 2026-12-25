@@ -31,11 +31,11 @@ struct ComputerTools: View {
     private struct ToolLabel: LabelStyle {
         func makeBody(configuration: Configuration) -> some View {
             HStack(spacing: 12) {
-                configuration.icon.frame(width: 42, height: 42)
+                configuration.icon.dynamicTypeSize(...DynamicTypeSize.xLarge).frame(width: 42, height: 42)
                     .background(Pc.well, in: RoundedRectangle(cornerRadius: 12))
-                configuration.title.foregroundStyle(Pc.ink)
+                configuration.title.foregroundStyle(Pc.ink).multilineTextAlignment(.leading)
                 Spacer()
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(Pc.ink3)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(Pc.ink3).accessibilityHidden(true)
             }
             .padding(.vertical, 6)
             .contentShape(Rectangle())

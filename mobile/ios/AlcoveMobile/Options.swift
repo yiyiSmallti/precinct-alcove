@@ -24,6 +24,7 @@ struct NewOptionsButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("这次怎么做")
+        .largeSymbol("这次怎么做", "slider.horizontal.3")
         .accessibilityIdentifier("new-options")
         .sheet(isPresented: $open) { NewOptionsSheet(target: $target) }
     }
@@ -87,7 +88,7 @@ struct OptionRow<Control: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
+            FlexRow {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(LocalizedStringKey(title)).font(.body.weight(.medium)).foregroundStyle(Pc.ink)
                     Text(LocalizedStringKey(detail)).font(.caption).foregroundStyle(Pc.ink3).lineLimit(2)
@@ -230,7 +231,7 @@ struct ConversationInfoSheet: View {
     private func action(_ title: String, _ icon: String, _ run: @escaping () -> Void) -> some View {
         Button(action: run) {
             HStack(spacing: 12) {
-                Image(systemName: icon).font(.system(size: 16, weight: .medium)).foregroundStyle(Pc.ink2).frame(width: 24)
+                Image(systemName: icon).scaledFont(16, weight: .medium).foregroundStyle(Pc.ink2).frame(minWidth: 24).accessibilityHidden(true)
                 Text(LocalizedStringKey(title)).font(.body).foregroundStyle(Pc.ink)
                 Spacer(minLength: 0)
                 Disclosure()

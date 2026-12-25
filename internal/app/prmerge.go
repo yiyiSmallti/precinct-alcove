@@ -281,7 +281,7 @@ func (a *App) mergePR(ctx context.Context, m PRMerge, p *forge.PR) {
 	})
 	if done {
 		a.tellPR(m, p.Number, "已由 Alcove 自动合并")
-		a.alertAbout("", m.Task, "PR 已自动合并")
+		a.alertIn(m.Workspace, "", m.Task, "PR 已自动合并")
 	}
 }
 
@@ -320,7 +320,7 @@ func (a *App) endPRMerge(ctx context.Context, m PRMerge, why string) {
 	})
 	if err == nil && ended && why != "" {
 		a.tellPR(m, forge.NumberOf(m.URL), why)
-		a.alertAbout("", m.Task, "PR 自动合并已取消")
+		a.alertIn(m.Workspace, "", m.Task, "PR 自动合并已取消")
 	}
 }
 

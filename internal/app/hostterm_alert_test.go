@@ -28,7 +28,7 @@ func TestHostTerminalHooksBroadcastAlerts(t *testing.T) {
 
 	h.hook(term, &termsess.Hook{Event: "Stop"})
 	h.hook(term, &termsess.Hook{Event: "Notification", Payload: json.RawMessage(`{"notification_type":"idle_prompt","message":"idle"}`)})
-	if len(got) != 1 || got[0].Kind != mesh.AlertDone || got[0].Session != "term-1" {
+	if len(got) != 1 || got[0].Kind != mesh.AlertDone || got[0].Session != "term-1" || got[0].Workspace != "ws-1" {
 		t.Fatalf("Stop alert = %+v", got)
 	}
 

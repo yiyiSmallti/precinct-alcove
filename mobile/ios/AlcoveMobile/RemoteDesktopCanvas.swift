@@ -26,7 +26,9 @@ struct RemoteDesktopStage: UIViewRepresentable {
 /// ScreenTouch's business; this view feeds it and shows the result.
 final class RemoteDesktopCanvas: UIView, UITextFieldDelegate {
     static let keyBarHeight: CGFloat = 52
-    private static let barSize: CGFloat = 48
+    /// Kept clear beside the picture for the controls. It stays when they
+    /// fade: a picture that moved then would slip from under a finger.
+    static let barSize: CGFloat = 52
 
     private weak var ctrl: RemoteDesktopController?
     private let picture: AVSampleBufferDisplayLayer
@@ -78,6 +80,14 @@ final class RemoteDesktopCanvas: UIView, UITextFieldDelegate {
         send(touch.cancelled())
         link?.invalidate()
         link = nil
+    }
+
+    /// Forgets the fingers on the picture: what they held is gone.
+    func letGo() {
+        fingers = []
+        send(touch.cancelled())
+        pacer = ScreenInputPacer()
+        run()
     }
 
     func toggleFit() {

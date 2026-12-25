@@ -552,7 +552,7 @@ func (h *HostTerminals) hook(t *hostTerm, hk *termsess.Hook) {
 		h.mu.Unlock()
 		hk.Abstain()
 		h.push(t)
-		h.a.alertAbout(mesh.AlertQuestion, t.id, "终端里的任务在等你确认计划")
+		h.a.alertIn(t.ws, mesh.AlertQuestion, t.id, "终端里的任务在等你确认计划")
 		return
 	}
 	if hk.Event == "PermissionRequest" {
@@ -599,7 +599,7 @@ func (h *HostTerminals) hook(t *hostTerm, hk *termsess.Hook) {
 	hk.Abstain()
 	h.push(t)
 	if alertMessage != "" {
-		h.a.alertAbout(alertKind, t.id, alertMessage)
+		h.a.alertIn(t.ws, alertKind, t.id, alertMessage)
 	}
 }
 
@@ -817,7 +817,7 @@ func (h *HostTerminals) report(t *hostTerm, r progstatus.Report) {
 	h.mu.Unlock()
 	h.push(t)
 	if alertMessage != "" {
-		h.a.alertAbout(alertKind, t.id, alertMessage)
+		h.a.alertIn(t.ws, alertKind, t.id, alertMessage)
 	}
 }
 

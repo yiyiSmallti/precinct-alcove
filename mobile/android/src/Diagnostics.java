@@ -131,7 +131,8 @@ final class Diagnostics {
               a.selectComputer(c);
             });
       LinearLayout top = a.row();
-      top.addView(a.pc.line("●", 13, busy || off || s == null ? a.subtle : a.GREEN, true));
+      top.addView(
+          a.pc.quiet(a.pc.line("●", 13, busy || off || s == null ? a.subtle : a.GREEN, true)));
       a.pc.gap(top, 8);
       a.grow(top, a.pc.line(c.optString("name"), 16, a.INK, true));
       top.addView(a.pc.line(here ? tr("正在使用") : tr("连接") + " 〉", 13, a.BLUE, false));
@@ -298,7 +299,9 @@ final class Diagnostics {
   private void result(LinearLayout box, boolean good, String title, String detail) {
     LinearLayout line = a.row(), words = a.column();
     a.pad(line, 2, 6);
-    line.addView(a.pc.line(good ? "✓" : "✕", 16, good ? a.GREEN : a.RED, true), a.dp(24), -2);
+    TextView mark = a.pc.line(good ? "✓" : "✕", 16, good ? a.GREEN : a.RED, true);
+    mark.setContentDescription(good ? tr("正常") : tr("有问题"));
+    line.addView(mark, a.dp(24), -2);
     a.fill(words, a.pc.line(title, 15, a.INK, true));
     a.fill(words, a.text(detail, 13, a.subtle, false));
     a.grow(line, words);

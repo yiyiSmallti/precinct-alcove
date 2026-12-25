@@ -27,14 +27,15 @@ final class ScreenTouch {
     SPENT // until every finger is up
   }
 
-  static final double SLOP = 8;
+  static final double SLOP = 8, POINT_SLOP = 3;
   static final long HOLD = 420;
   private static final long STOPPED_GLIDE = -1;
 
   // The picture: its own size, the room for it, and where it is drawn.
-  double contentW, contentH, width, height;
+  double contentW, contentH, areaX, areaY, width, height;
   double scale = 1, left, top;
-  private boolean whole, custom;
+  boolean whole;
+  private boolean custom;
 
   boolean trackpad, knowsPointer;
   double x = .5, y = .5; // the pointer, as a fraction of the picture
@@ -46,18 +47,35 @@ final class ScreenTouch {
   private List<JSONObject> out = new ArrayList<>();
 
   void resize(double contentW, double contentH, double width, double height) {
+    resize(contentW, contentH, 0, 0, width, height, false);
+  }
+
+  // The area is what bars and the keyboard leave free. Turning the phone starts over with what
+  // suits the new shape; over a keyboard the picture keeps its size and can be panned instead.
+  void resize(
+      double contentW,
+      double contentH,
+      double x,
+      double y,
+      double width,
+      double height,
+      boolean keyboard) {
     if (contentW <= 0 || contentH <= 0 || width <= 0 || height <= 0) return;
     boolean other =
         contentW != this.contentW || contentH != this.contentH || Math.abs(width - this.width) > 1;
-    if (!other && height == this.height) return;
+    if (!other && height == this.height && x == areaX && y == areaY) return;
+    // What was in the middle, before the area changes under it.
+    double nx = across(areaX + this.width / 2), ny = down(areaY + this.height / 2);
     this.contentW = contentW;
     this.contentH = contentH;
     this.width = width;
     this.height = height;
+    areaX = x;
+    areaY = y;
     // A phone held upright would show a whole desktop too small to read.
-    if (other) show(width >= height);
-    else if (custom) clamp();
-    else show(whole);
+    if (other) show(width >= height, nx, ny);
+    else if (custom || keyboard) clamp();
+    else show(whole, nx, ny);
   }
 
   double wholeScale() {
@@ -77,12 +95,15 @@ final class ScreenTouch {
   }
 
   private void show(boolean whole) {
-    double nx = across(width / 2), ny = down(height / 2);
+    show(whole, across(areaX + width / 2), down(areaY + height / 2));
+  }
+
+  private void show(boolean whole, double nx, double ny) {
     this.whole = whole;
     custom = false;
     scale = whole ? wholeScale() : fillScale();
-    left = width / 2 - nx * contentW * scale;
-    top = height / 2 - ny * contentH * scale;
+    left = areaX + width / 2 - nx * contentW * scale;
+    top = areaY + height / 2 - ny * contentH * scale;
     clamp();
   }
 
@@ -104,8 +125,8 @@ final class ScreenTouch {
   }
 
   private void clamp() {
-    left = held(left, contentW * scale, width);
-    top = held(top, contentH * scale, height);
+    left = areaX + held(left - areaX, contentW * scale, width);
+    top = areaY + held(top - areaY, contentH * scale, height);
   }
 
   private static double held(double at, double size, double room) {
@@ -113,11 +134,11 @@ final class ScreenTouch {
   }
 
   private double across(double px) {
-    return unit((px - left) / (contentW * scale));
+    return contentW > 0 ? unit((px - left) / (contentW * scale)) : .5;
   }
 
   private double down(double py) {
-    return unit((py - top) / (contentH * scale));
+    return contentH > 0 ? unit((py - top) / (contentH * scale)) : .5;
   }
 
   private static double unit(double v) {
@@ -135,9 +156,13 @@ final class ScreenTouch {
   // Moves the picture just enough to bring the pointer off the edges.
   private void reveal() {
     double mx = Math.min(56, width / 3), my = Math.min(56, height / 3);
-    double px = pointerX(), py = pointerY();
+    double px = pointerX() - areaX, py = pointerY() - areaY;
     pan(
         Math.min(Math.max(px, mx), width - mx) - px, Math.min(Math.max(py, my), height - my) - py);
+  }
+
+  void showPointer() {
+    if (knowsPointer && contentW > 0) reveal();
   }
 
   boolean holding() {
@@ -183,10 +208,18 @@ final class ScreenTouch {
     double px = two ? (f[0] + f[2]) / 2 : f[0], py = two ? (f[1] + f[3]) / 2 : f[1];
     switch (phase) {
       case PRESSED:
+        if (trackpad) {
+          // The first move that is meant counts from where the finger landed, or short strokes
+          // are lost.
+          if (Math.hypot(px - startX, py - startY) <= POINT_SLOP) break;
+          phase = Phase.POINTING;
+          movePointer(follow(px, py, time));
+          mouse("move");
+          break;
+        }
         if (Math.hypot(px - startX, py - startY) <= SLOP) break;
         boolean sideways = Math.abs(px - startX) > Math.abs(py - startY);
-        if (trackpad) phase = Phase.POINTING;
-        else if (sideways ? contentW * scale > width + 1 : contentH * scale > height + 1)
+        if (sideways ? contentW * scale > width + 1 : contentH * scale > height + 1)
           phase = Phase.PANNING;
         else {
           phase = Phase.SCROLLING;
@@ -402,7 +435,8 @@ final class ScreenTouch {
   // Thins out moves and scrolls, which come faster than the computer can show them, without
   // holding back or overtaking a click.
   static final class Pacer {
-    static final long EVERY = 15;
+    // A move need not wait for the next video frame.
+    static final long EVERY = 15, MOVE_EVERY = 7;
     private JSONObject waiting;
     private long sentAt = Long.MIN_VALUE / 2;
     private double owedX, owedY;
@@ -432,7 +466,8 @@ final class ScreenTouch {
 
     List<JSONObject> flush(long time) {
       List<JSONObject> send = new ArrayList<>();
-      if (waiting != null && time - sentAt >= EVERY) {
+      if (waiting != null
+          && time - sentAt >= (waiting.optString("kind").equals("scroll") ? EVERY : MOVE_EVERY)) {
         take(send);
         if (!send.isEmpty()) sentAt = time;
       }

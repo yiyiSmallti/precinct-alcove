@@ -27,7 +27,6 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
-	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 )
 
 // RemoteSettings controls this device's built-in multi-device E2EE mesh.
@@ -172,7 +171,7 @@ func (b *remoteBroker) approve(ctx context.Context, runtimeID string, req alrt.A
 	if b.a.Mesh != nil {
 		b.a.Mesh.BroadcastNotification(mesh.NotifyApprovalNew, entry.info)
 	}
-	b.a.alertAbout(mesh.AlertApproval, req.SessionID, "有操作等你审批")
+	b.a.alertAsk(wsID, mesh.AlertApproval, req.SessionID, req.RequestID, "有操作等你审批")
 
 	if b.local == nil {
 		select {
@@ -239,7 +238,7 @@ func (b *remoteBroker) AnswerQuestions(ctx context.Context, runtimeID string, re
 	if b.a.Mesh != nil {
 		b.a.Mesh.BroadcastNotification(mesh.NotifyQuestionNew, entry.info)
 	}
-	b.a.alertAbout(mesh.AlertQuestion, req.SessionID, "有问题等你回复")
+	b.a.alertAsk(wsID, mesh.AlertQuestion, req.SessionID, req.RequestID, "有问题等你回复")
 
 	if b.local == nil {
 		select {
@@ -359,7 +358,7 @@ func (a *App) TrackExternalApproval(wsID, runtimeID string, req alrt.ApprovalReq
 	if b.a.Mesh != nil {
 		b.a.Mesh.BroadcastNotification(mesh.NotifyApprovalNew, entry.info)
 	}
-	b.a.alertAbout(mesh.AlertApproval, req.SessionID, "有操作等你审批")
+	b.a.alertAsk(wsID, mesh.AlertApproval, req.SessionID, req.RequestID, "有操作等你审批")
 	var once sync.Once
 	var won RemoteApprovalAnswer
 	var remoteWon bool
@@ -403,7 +402,7 @@ func (a *App) TrackExternalQuestion(wsID, runtimeID string, req alrt.QuestionReq
 	if b.a.Mesh != nil {
 		b.a.Mesh.BroadcastNotification(mesh.NotifyQuestionNew, entry.info)
 	}
-	b.a.alertAbout(mesh.AlertQuestion, req.SessionID, "有问题等你回复")
+	b.a.alertAsk(wsID, mesh.AlertQuestion, req.SessionID, req.RequestID, "有问题等你回复")
 	var once sync.Once
 	var won []alrt.Answer
 	var remoteWon bool
@@ -540,6 +539,7 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 		},
 		Role:                 role,
 		Trees:                true,
+		SendOnce:             true,
 		ScratchID:            scratchID,
 		Workspaces:           wss,
 		Tasks:                taskMap,
@@ -602,28 +602,7 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if err := json.Unmarshal(params, &req); err != nil {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
 		}
-		if saved, ok := a.Tasks.Get(req.WorkspaceID, req.TaskID); ok && saved.IsTerminal() {
-			if a.Terminals != nil {
-				if snap, found := a.Terminals.RemoteTerminalSnapshot(req.WorkspaceID, req.TaskID); found {
-					return mesh.TranscriptResponse{Snapshot: snap, Found: true}, nil
-				}
-			}
-			if snap, found := a.LoadTerminalConversation(req.TaskID); found {
-				return mesh.TranscriptResponse{Snapshot: snap, Found: true}, nil
-			}
-			return mesh.TranscriptResponse{Found: false}, nil
-		}
-		if req.Live {
-			return a.liveTranscript(req.WorkspaceID, req.TaskID), nil
-		}
-		if live, ok := a.hostHistory.transcript(req.WorkspaceID, req.TaskID); ok {
-			return live, nil
-		}
-		var snap events.Snapshot
-		if err := a.Tasks.LoadTranscript(req.WorkspaceID, req.TaskID, &snap); err != nil {
-			return mesh.TranscriptResponse{Found: false}, nil
-		}
-		return mesh.TranscriptResponse{Snapshot: snap, Found: true}, nil
+		return a.remoteTranscript(req), nil
 
 	case mesh.MethodWorkspaceCreate:
 		var req mesh.WorkspaceCreateRequest
@@ -697,120 +676,7 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if err := json.Unmarshal(params, &req); err != nil {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
 		}
-		if len(req.Attachments) == 0 && strings.TrimSpace(req.Text) == "" {
-			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "message text is required"}
-		}
-		ws, err := a.Workspaces.Find(req.WorkspaceID)
-		if err != nil {
-			return nil, err
-		}
-		sid := req.SessionID
-		isNew := false
-		if sid == "" {
-			sid = "chat-" + shortRandHex(6)
-			isNew = true
-		}
-		taskDir := ws.Dir
-		if saved, ok := a.Tasks.Get(ws.ID, sid); ok && saved.Worktree != nil && saved.Worktree.Dir() != "" {
-			taskDir = saved.Worktree.Dir()
-		}
-		if a.RestoringFiles(taskDir) {
-			return nil, ErrRestoring
-		}
-		if sid != "" {
-			if err := a.heldError(ws.ID, sid); err != nil {
-				// In the user's hands in a terminal on this device: nothing
-				// goes in from another either (ADR 0011).
-				return nil, err
-			} else if err := a.handedError(ws.ID, sid); err != nil {
-				// Another agent goes on with it in the same folder.
-				return nil, err
-			}
-		}
-		if sid != "" {
-			if saved, ok := a.Tasks.Get(ws.ID, sid); ok && saved.IsTerminal() {
-				if len(req.Attachments) > 0 {
-					return nil, errors.New("终端不接受聊天附件")
-				}
-				if a.Terminals == nil {
-					return nil, errors.New("桌面端终端会话服务不可用")
-				}
-				if err := a.sendTerminal(ctx, ws, saved, req); err != nil {
-					return nil, err
-				}
-				return mesh.TaskSendResponse{
-					WorkspaceID: ws.ID,
-					SessionID:   sid,
-					RuntimeID:   "terminal:" + sid,
-				}, nil
-			}
-		}
-		if len(req.Attachments) > 0 {
-			if peer.Role != mesh.RoleFull {
-				return nil, errMobileRole
-			}
-			req.Text, err = a.mobileAttachments(req.Text, req.Attachments)
-			if err != nil {
-				return nil, err
-			}
-		}
-		rtKind := req.RuntimeKind
-		if rtKind == "" {
-			rtKind = a.DefaultRuntimeIn(ws.ID)
-		}
-		// A new task gets the mode the phone picked, else this device's
-		// default, as one started in the window does (ADR 0018 决定 1); an
-		// executor other than Index takes it at launch.
-		perm := a.DefaultPermissionIn(ws.ID)
-		if req.Permission != "" {
-			if req.Permission != permission.Norm(req.Permission) {
-				return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "permission 只能是 " + strings.Join(permission.Tiers, "、") + " 之一"}
-			}
-			perm = req.Permission
-		}
-		if perm == permission.Workspace {
-			perm = ""
-		}
-		var proc *alrt.Process
-		if saved, ok := a.Tasks.Get(ws.ID, sid); !isNew && ok {
-			proc, err = a.OpenTaskRuntime(ctx, ws.ID, &saved)
-		} else {
-			proc, err = a.OpenSessionRuntime(withPermission(ctx, perm), ws.ID, sid, rtKind)
-		}
-		if err != nil {
-			return nil, err
-		}
-		if isNew {
-			now := time.Now().UTC()
-			_ = a.Tasks.Put(ws.ID, tasks.Task{
-				ID:         sid,
-				Title:      truncateTitle(req.Text),
-				Runtime:    rtKind,
-				Permission: perm,
-				CreatedAt:  now,
-				UpdatedAt:  now,
-			})
-			a.broadcastStateChanged("task.created")
-		} else {
-			// Restore persisted conversation history when the runtime process was
-			// freshly launched after idle exit, stop, or restart.
-			_ = proc.Resume(ctx, sid)
-		}
-		// An Index session takes the task's mode with the prompt.
-		promptOpts := alrt.PromptOptions{PermissionMode: a.taskMode(proc, ws.ID, sid), MessageID: req.MessageID}
-		if req.Mode == "steer" || req.Mode == "queue" {
-			promptOpts.Mode = req.Mode
-		}
-		prompt, rebuiltSent := a.RebuiltPrompt(ws.ID, sid, req.Text)
-		if _, err := proc.PromptWith(ctx, sid, []any{map[string]string{"type": "text", "text": prompt}}, promptOpts); err != nil {
-			return nil, err
-		}
-		rebuiltSent()
-		return mesh.TaskSendResponse{
-			WorkspaceID: ws.ID,
-			SessionID:   sid,
-			RuntimeID:   proc.ID,
-		}, nil
+		return a.sendTaskOnce(ctx, peer, req)
 
 	case mesh.MethodTaskGTD:
 		if peer.Role != mesh.RoleFull {
@@ -903,7 +769,11 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if a.Screen == nil {
 			return mesh.ScreenListResponse{Supported: false, Reason: "屏幕共享未初始化"}, nil
 		}
-		return a.Screen.List(ctx)
+		list, err := a.Screen.List(ctx)
+		if peer.Role != mesh.RoleFull {
+			list.Windows, list.PhoneDisplay = false, false
+		}
+		return list, err
 
 	case mesh.MethodScreenStart:
 		if a.Screen == nil {
@@ -915,6 +785,10 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 				return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
 			}
 		}
+		if peer.Role != mesh.RoleFull {
+			// Only watching: nothing on the Mac is moved for it.
+			req.WindowID, req.FitWidth, req.FitHeight = 0, 0, 0
+		}
 		order := jsonrpc.RequestOrder(ctx)
 		return a.Screen.Start(ctx, peer.DeviceID, order.Conn(), req)
 
@@ -923,6 +797,15 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			a.Screen.StopSession(peer.DeviceID, jsonrpc.RequestOrder(ctx).Conn())
 		}
 		return map[string]bool{"ok": true}, nil
+
+	case mesh.MethodScreenWindows:
+		if a.Screen == nil {
+			return nil, errors.New("屏幕共享未初始化")
+		}
+		if peer.Role != mesh.RoleFull {
+			return nil, errMobileRole
+		}
+		return a.Screen.Windows(ctx, peer.DeviceID)
 
 	case mesh.MethodScreenKeyframe:
 		if a.Screen == nil {
@@ -945,6 +828,23 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			return nil, err
 		}
 		return map[string]bool{"ok": true}, nil
+
+	case mesh.MethodScreenClipboardGet, mesh.MethodScreenClipboardSet:
+		if a.Screen == nil {
+			return nil, errors.New("屏幕共享未初始化")
+		}
+		if peer.Role != mesh.RoleFull {
+			return nil, errMobileRole
+		}
+		if method == mesh.MethodScreenClipboardGet {
+			return a.Screen.Clipboard(ctx, peer.DeviceID)
+		}
+		var req mesh.ScreenClipboard
+		if err := json.Unmarshal(params, &req); err != nil {
+			// Not err: it may quote the text.
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "剪贴板内容无效"}
+		}
+		return struct{}{}, a.Screen.SetClipboard(ctx, peer.DeviceID, req.Text)
 
 	case mesh.MethodTerminalWatch:
 		var req mesh.TerminalWatchRequest
@@ -1404,6 +1304,129 @@ func (a *App) broadcastStateChanged(reason string) {
 		return
 	}
 	a.Mesh.BroadcastNotification(mesh.NotifyStateChanged, mesh.StateChangedPush{Reason: reason})
+}
+
+// sendTask puts a message into a task, or a new one, for a controller.
+func (a *App) sendTask(ctx context.Context, peer mesh.TrustedPeer, req mesh.TaskSendRequest) (any, error) {
+	if len(req.Attachments) == 0 && strings.TrimSpace(req.Text) == "" {
+		return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "message text is required"}
+	}
+	ws, err := a.Workspaces.Find(req.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	sid := req.SessionID
+	isNew := false
+	if sid == "" {
+		sid, isNew = "chat-"+shortRandHex(6), true
+		if once := onceKey(peer, req.MessageID); once != "" {
+			// A try that failed halfway may have made the conversation.
+			sid = "chat-" + once[:12]
+			_, made := a.Tasks.Get(ws.ID, sid)
+			isNew = !made
+		}
+	}
+	taskDir := ws.Dir
+	if saved, ok := a.Tasks.Get(ws.ID, sid); ok && saved.Worktree != nil && saved.Worktree.Dir() != "" {
+		taskDir = saved.Worktree.Dir()
+	}
+	if a.RestoringFiles(taskDir) {
+		return nil, ErrRestoring
+	}
+	if sid != "" {
+		if err := a.heldError(ws.ID, sid); err != nil {
+			// In the user's hands in a terminal on this device: nothing
+			// goes in from another either (ADR 0011).
+			return nil, err
+		} else if err := a.handedError(ws.ID, sid); err != nil {
+			// Another agent goes on with it in the same folder.
+			return nil, err
+		}
+	}
+	if sid != "" {
+		if saved, ok := a.Tasks.Get(ws.ID, sid); ok && saved.IsTerminal() {
+			if len(req.Attachments) > 0 {
+				return nil, errors.New("终端不接受聊天附件")
+			}
+			if a.Terminals == nil {
+				return nil, errors.New("桌面端终端会话服务不可用")
+			}
+			if err := a.sendTerminal(ctx, ws, saved, req); err != nil {
+				return nil, err
+			}
+			return mesh.TaskSendResponse{
+				WorkspaceID: ws.ID,
+				SessionID:   sid,
+				RuntimeID:   "terminal:" + sid,
+			}, nil
+		}
+	}
+	if len(req.Attachments) > 0 {
+		if peer.Role != mesh.RoleFull {
+			return nil, errMobileRole
+		}
+		req.Text, err = a.mobileAttachments(req.Text, req.Attachments)
+		if err != nil {
+			return nil, err
+		}
+	}
+	rtKind := req.RuntimeKind
+	if rtKind == "" {
+		rtKind = a.DefaultRuntimeIn(ws.ID)
+	}
+	// A new task gets the mode the phone picked, else this device's
+	// default, as one started in the window does (ADR 0018 决定 1); an
+	// executor other than Index takes it at launch.
+	perm := a.DefaultPermissionIn(ws.ID)
+	if req.Permission != "" {
+		if req.Permission != permission.Norm(req.Permission) {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "permission 只能是 " + strings.Join(permission.Tiers, "、") + " 之一"}
+		}
+		perm = req.Permission
+	}
+	if perm == permission.Workspace {
+		perm = ""
+	}
+	var proc *alrt.Process
+	if saved, ok := a.Tasks.Get(ws.ID, sid); !isNew && ok {
+		proc, err = a.OpenTaskRuntime(ctx, ws.ID, &saved)
+	} else {
+		proc, err = a.OpenSessionRuntime(withPermission(ctx, perm), ws.ID, sid, rtKind)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if isNew {
+		now := time.Now().UTC()
+		_ = a.Tasks.Put(ws.ID, tasks.Task{
+			ID:         sid,
+			Title:      truncateTitle(req.Text),
+			Runtime:    rtKind,
+			Permission: perm,
+			CreatedAt:  now,
+			UpdatedAt:  now,
+		})
+		a.broadcastStateChanged("task.created")
+	} else {
+		// Restore persisted conversation history when the runtime process was
+		// freshly launched after idle exit, stop, or restart.
+		_ = proc.Resume(ctx, sid)
+	}
+	// An Index session takes the task's mode with the prompt.
+	promptOpts := alrt.PromptOptions{PermissionMode: a.taskMode(proc, ws.ID, sid), MessageID: req.MessageID}
+	if req.Mode == "steer" || req.Mode == "queue" {
+		promptOpts.Mode = req.Mode
+	}
+	prompt, rebuiltSent := a.RebuiltPrompt(ws.ID, sid, req.Text)
+	if _, err := proc.PromptWith(ctx, sid, []any{map[string]string{"type": "text", "text": prompt}}, promptOpts); err != nil {
+		return nil, err
+	}
+	rebuiltSent()
+	return mesh.TaskSendResponse{
+		WorkspaceID: ws.ID,
+		SessionID:   sid,
+		RuntimeID:   proc.ID,
+	}, nil
 }
 
 func shortRandHex(n int) string {

@@ -287,6 +287,12 @@ final class Settings {
           a.prefs.turn("enterSends", i == 1);
           a.redrawComposer();
         });
+    toggle(
+        use,
+        tr("离线时查看最近的会话"),
+        tr("在手机上加密保存最近 20 个会话的最新内容。关掉会删除已保存的内容。"),
+        a.prefs::keepsChats,
+        a.conversation::keepChats);
     a.label(v, tr("选「发送」时，外接键盘按 Shift+回车换行。"));
     a.controls.screen(tr("聊天"), v, front);
   }
@@ -307,8 +313,12 @@ final class Settings {
           LinearLayout main = a.card(v);
           toggle(
               main, tr("后台提醒"), "", () -> LinkService.enabled(a), on -> a.controls.toggleAlerts());
-          a.label(v, tr("保持与电脑的连接以接收提醒。断开连接或结束应用进程后停止提醒。"));
-          if (LinkService.enabled(a) && !LinkService.allowed(a))
+          a.label(
+              v,
+              tr(
+                  "关掉应用界面后仍保持与电脑的连接，断线会自动重连。断开连接、强制停止应用或手机重启后不再提醒，打开应用即恢复。"));
+          a.label(v, tr("通知里会写会话名称和要批准的命令，锁屏时不显示内容。批准、拒绝和回复需要先解锁手机。"));
+          if (LinkService.enabled(a) && !Alerts.allowed(a))
             a.fill(v, a.text(tr("系统设置里关掉了 AlcoveGO 的通知，现在收不到提醒。"), 14, a.RED, false));
           a.pc.section(v, tr("提醒哪些事"));
           LinearLayout kinds = a.card(v);
@@ -345,11 +355,11 @@ final class Settings {
   }
 
   void tested(boolean allowed) {
-    if (!allowed || !LinkService.allowed(a)) {
+    if (!allowed || !Alerts.allowed(a)) {
       a.controls.confirm(tr("系统没有允许通知"), tr("在系统设置里允许 AlcoveGO 发通知后再试。"), this::system);
       return;
     }
-    LinkService.show(a, "AlcoveGO", tr("这是一条测试通知。看到它就说明通知可用。"), 0);
+    Link.get(a).alerts.test();
     a.toast(tr("已发送，请下拉通知栏查看"));
   }
 

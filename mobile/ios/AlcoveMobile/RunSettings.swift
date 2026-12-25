@@ -44,7 +44,7 @@ struct RunChip: View {
     var body: some View {
         Button { open = true } label: {
             HStack(spacing: 4) {
-                Image(systemName: "cpu").font(.caption)
+                Image(systemName: "cpu").font(.caption).accessibilityHidden(true)
                 Text(model.currentModel.map { model.shortName($0) } ?? String(localized: "模型")).lineLimit(1).truncationMode(.middle)
                 if !(model.currentModel?.efforts ?? []).isEmpty {
                     EffortMeter(effort: model.runEffort, efforts: model.currentModel?.efforts ?? [])
@@ -53,7 +53,7 @@ struct RunChip: View {
             .font(.footnote.weight(.medium))
             .foregroundStyle(Pc.ink2)
             .padding(.horizontal, 11)
-            .frame(height: 32)
+            .frame(minHeight: 32)
             .background(Pc.btn, in: Capsule())
         }
         .buttonStyle(.plain)
@@ -79,6 +79,7 @@ struct RunButton: View {
         .buttonStyle(.plain)
         .accessibilityLabel("模型 \(model.currentModel?.model ?? "")，思考强度 \(DesktopSettings.effortName(model.runEffort))")
         .accessibilityIdentifier("run-button")
+        .largeSymbol("模型", "cpu")
         .sheet(isPresented: $open) { RunSheet() }
     }
 }
@@ -179,7 +180,8 @@ private struct ModelOption: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Pc.accent)
                     .opacity(on ? 1 : 0)
-                    .frame(width: 18)
+                    .frame(minWidth: 18)
+                    .accessibilityHidden(true)
                 Text(choice.model).foregroundStyle(Pc.ink).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 8)
                 if choice.limit > 0 {
@@ -346,7 +348,7 @@ struct MenuValue: View {
     var body: some View {
         HStack(spacing: 5) {
             Text(text).foregroundStyle(Pc.ink2)
-            Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(Pc.ink3)
+            Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(Pc.ink3).accessibilityHidden(true)
         }
     }
 }
@@ -356,21 +358,25 @@ struct ValueRow<Value: View>: View {
     var title: String
     var icon: String?
     @ViewBuilder var value: Value
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
-        HStack(spacing: 12) {
+        let stacked = type.isAccessibilitySize
+        FlexRow {
             if let icon {
                 Image(systemName: icon)
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(Pc.ink2)
                     .frame(width: 32, height: 32)
                     .background(Pc.well, in: RoundedRectangle(cornerRadius: Pc.rControl, style: .continuous))
+                    .accessibilityHidden(true)
             }
-            Text(LocalizedStringKey(title)).foregroundStyle(Pc.ink).fixedSize()
-            Spacer(minLength: 8)
-            value.lineLimit(1).truncationMode(.middle)
+            Text(LocalizedStringKey(title)).foregroundStyle(Pc.ink).fixedSize(horizontal: !stacked, vertical: true)
+            Spacer(minLength: stacked ? 0 : 8)
+            value.lineLimit(stacked ? 3 : 1).truncationMode(.middle)
         }
         .padding(.horizontal, 16)
+        .padding(.vertical, stacked ? 8 : 0)
         .frame(minHeight: icon == nil ? 46 : 52)
     }
 }

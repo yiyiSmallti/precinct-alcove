@@ -179,7 +179,7 @@ func (a *App) alertBotPost(bot, name, id string, issue *sidecar.IssueRef) {
 	if a.cardStartNotice(bot, id) {
 		return // the card told that it is at work
 	}
-	al := mesh.TaskAlert{Message: fmt.Sprintf(tx("%s发来新消息"), name), Bot: bot}
+	al := mesh.TaskAlert{Message: fmt.Sprintf(tx("%s发来新消息"), name), Push: "助手发来新消息", Bot: bot}
 	if issue != nil && issue.ID != "" {
 		if a.IssueHeard(*issue) {
 			return
@@ -187,6 +187,7 @@ func (a *App) alertBotPost(bot, name, id string, issue *sidecar.IssueRef) {
 		al.Issue, al.IssueStep = issue.ID, issue.Step
 		if issue.Step == sidecar.IssueReceived {
 			al.Message = fmt.Sprintf(tx("%s接到组织的新 Issue"), name)
+			al.Push = "助手接到组织的新 Issue"
 		}
 		if issue.Title != "" {
 			al.Title = name + " · " + clipText(issue.Title, 120)

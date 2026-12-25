@@ -108,6 +108,25 @@ final class Navigator {
         answering = nil
     }
 
+    /// Opens what a notification is about, over whatever is on screen.
+    @MainActor func show(_ t: AlertTarget, in model: AppModel) {
+        let covered = me || remoteDesktop || answering != nil
+        me = false
+        remoteDesktop = false
+        answering = nil
+        if !covered { PhoneLinks.dismissSheets() }
+        let place = t.workspace ?? t.session.flatMap { sid in
+            model.snapshot?.tasks.first { $0.value.contains { $0.id == sid } }?.key
+        }
+        if let ws = place, let sid = t.session {
+            open(ws, sid)
+        } else if let bot = t.bot {
+            if path.last != .bot(bot) { push(.bot(bot)) }
+        } else {
+            showWaiting()
+        }
+    }
+
     /// Drops the pages of projects that are gone, and their conversations.
     func forget(missing ids: [String]) {
         let keep: (Route) -> Bool = { r in
@@ -145,13 +164,28 @@ struct MainTabs: View {
         .sheet(item: $nav.answering) { q in QuestionSheet(question: q) }
         .sheet(isPresented: $nav.me) { MeSheet().environment(nav) }
         .fullScreenCover(isPresented: $nav.remoteDesktop) { RemoteDesktopView() }
-        .onChange(of: model.activeID) { nav.reset() }
+        .onChange(of: model.activeID) { nav.reset(); openTapped() }
+        .onChange(of: model.opening, initial: true) { openTapped() }
         .onChange(of: model.workspaces.map(\.id)) { _, ids in
             // A project removed (here or on the desktop) takes its
-            // conversations with it.
-            nav.forget(missing: ids)
+            // conversations with it. A saved list may be missing newer ones.
+            if model.synced { nav.forget(missing: ids) }
         }
         .onChange(of: nav.tab) { dismissKeyboard() }
+    }
+
+    /// A tapped notification may be another computer's: that one comes to
+    /// the front first, which empties the tabs, and then opens it.
+    private func openTapped() {
+        guard let t = model.opening else { return }
+        guard model.desktops.contains(where: { $0.id == t.desktop }) else {
+            model.opening = nil
+            model.notice = String(localized: "这条通知来自一台已经忘记的电脑")
+            return
+        }
+        guard model.activeID == t.desktop else { model.select(t.desktop); return }
+        model.opening = nil
+        nav.show(t, in: model)
     }
 
     private func tabs(_ nav: Navigator) -> some View {
@@ -181,6 +215,7 @@ private struct DemoBanner: View {
             Text("演示模式 · 本机模拟，没有连接真实电脑").font(.caption.weight(.medium))
         }
         .foregroundStyle(Pc.ink2)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1) // room for the page
         .frame(maxWidth: .infinity)
         .padding(.vertical, 6)
         .background(Pc.tint(Pc.wait), ignoresSafeAreaEdges: .top)

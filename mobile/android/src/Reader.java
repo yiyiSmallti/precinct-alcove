@@ -13,7 +13,7 @@ import android.webkit.*;
 import android.widget.*;
 import java.io.*;
 import java.util.*;
-import java.util.regex.*;
+import java.util.function.Supplier;
 import org.json.*;
 
 final class Reader {
@@ -24,9 +24,6 @@ final class Reader {
   }
 
   private static final String BASE = "https://alcove.invalid/";
-  private static final Pattern block =
-      Pattern.compile(
-          "(?ms)^\u0060\u0060\u0060([a-zA-Z0-9_-]*)[ \\t]*\\r?\\n(.*?)^\u0060\u0060\u0060[ \\t]*$");
 
   private String asset(String path) throws Exception {
     try (InputStream in = a.getAssets().open(path);
@@ -79,100 +76,232 @@ final class Reader {
   private final List<WebView> embedded = new ArrayList<>();
 
   void clear() {
-    for (WebView w : embedded) {
-      if (w.getParent() instanceof ViewGroup) ((ViewGroup) w.getParent()).removeView(w);
-      w.destroy();
-    }
-    embedded.clear();
+    release(null);
   }
 
-  void transcript(LinearLayout v, List<JSONObject> entries) {
-    clear();
-    Design pc = a.pc;
-    String agent = pc.agent(a.project, a.session);
-    boolean start = true;
-    for (int i = 0; i < entries.size(); i++) {
-      JSONObject e = entries.get(i);
-      String kind = e.optString("kind"), text = e.optString("text");
-      if ("user".equals(kind)) {
-        if (text.isEmpty()) continue;
-        TextView bubble = a.text(text, a.prefs.chatSize(), a.INK, false);
-        if (!WebLinks.find(text).isEmpty()) {
-          bubble.setText(linked(text));
-          bubble.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
-        }
-        bubble.setLineSpacing(a.dp(a.prefs.lineGap(4)), 1);
-        bubble.setBackground(a.shape(a.well, 18));
-        bubble.setMaxWidth((int) (a.getResources().getDisplayMetrics().widthPixels * .76));
-        bubble.setOnLongClickListener(
-            x -> {
-              copy(text);
-              return true;
-            });
-        a.pad(bubble, 15, 11);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-        lp.gravity = Gravity.END;
-        lp.bottomMargin = a.dp(17);
-        lp.topMargin = a.dp(8);
-        v.addView(bubble, lp);
-        start = true;
+  // The web pages in a view that is taken away, or all of them.
+  void release(View gone) {
+    for (WebView w : new ArrayList<>(embedded)) {
+      Object up = w;
+      while (up != null && up != gone) up = up instanceof View ? ((View) up).getParent() : null;
+      if (gone != null && up == null) continue;
+      if (w.getParent() instanceof ViewGroup) ((ViewGroup) w.getParent()).removeView(w);
+      w.destroy();
+      embedded.remove(w);
+    }
+  }
+
+  // One row of a conversation. was is the view it takes the place of, if any.
+  View row(Turns.Row r, View was) {
+    LinearLayout v = a.column();
+    switch (r.type) {
+      case Turns.USER:
+        user(v, r.text);
+        break;
+      case Turns.HEAD:
+        head(v, !r.text.isEmpty());
+        break;
+      case Turns.TOOLS:
+        tools(v, r, was != null && was.getTag() instanceof Boolean && (Boolean) was.getTag());
+        break;
+      case Turns.REPLY:
+        v.setTag(new Reply());
+        update(v, r);
+        break;
+      case Turns.ACTIONS:
+        LinearLayout actions = a.row();
+        actions.addView(
+            a.pc.control(R.drawable.ic_copy, tr("复制回复"), a.subtle, () -> copy(r.text)));
+        actions.addView(
+            a.pc.control(
+                R.drawable.ic_file, tr("排版阅读"), a.subtle, () -> view("markdown", r.text)));
+        a.fill(v, actions);
+        a.gap(v, 11);
+        break;
+      case Turns.NOTE:
+        boolean bad = r.entries.get(0).optBoolean("isError");
+        TextView t = a.text(r.text, 14, bad ? a.RED : a.MUTED, false);
+        t.setTextIsSelectable(true);
+        a.fill(v, t);
+        a.gap(v, 11);
+        break;
+      default:
+        a.label(v, r.text);
+    }
+    return v;
+  }
+
+  // Draws a reply that went on into the view it has. False for other rows.
+  boolean update(View v, Turns.Row r) {
+    if (r.type != Turns.REPLY || !(v.getTag() instanceof Reply)) return false;
+    Reply reply = (Reply) v.getTag();
+    LinearLayout box = (LinearLayout) v;
+    List<Blocks.Block> now = reply.blocks.update(r.text, r.live);
+    List<String> prints = new ArrayList<>();
+    for (Blocks.Block b : now) prints.add(b.print);
+    Rows d = Rows.diff(reply.prints, prints);
+    for (int i = 0; i < Math.max(d.removed, d.added); i++) {
+      int at = d.same + i;
+      if (i >= d.added) {
+        View gone = box.getChildAt(d.same + d.added);
+        release(gone);
+        box.removeViewAt(d.same + d.added);
         continue;
       }
-      if (start) {
-        LinearLayout head = a.row();
-        head.addView(pc.avatar(agent, 21));
-        pc.gap(head, 5);
-        head.addView(pc.line(pc.agentName(agent), 15, a.INK, true));
-        if (a.workspace.needs(a.session)) {
-          pc.gap(head, 6);
-          head.addView(pc.line(tr("等你处理"), 12, a.waitColor, true));
-        }
-        a.fill(v, head);
-        a.gap(v, 11);
-        start = false;
+      View old = i < d.removed ? box.getChildAt(at) : null;
+      if (old != null && grow(old, now.get(at), r.live)) {
+        // Words being selected stay as they are for now.
+        if (old.getTag() instanceof String) prints.set(at, (String) old.getTag());
+        continue;
       }
-      if ("tool".equals(kind)) {
-        int first = i;
-        boolean done = e.optBoolean("done");
-        while (i + 1 < entries.size() && "tool".equals(entries.get(i + 1).optString("kind")))
-          done &= entries.get(++i).optBoolean("done");
-        LinearLayout tools = a.column();
-        tools.setBackground(a.shape(a.well, 12));
-        a.pad(tools, 9, 4);
-        for (int j = first; j <= i; j++) tool(tools, entries.get(j));
-        if (done && i - first >= 3) {
-          tools.setVisibility(View.GONE);
-          TextView toggle =
-              a.button(
-                  tr("做了 ") + (i - first + 1) + tr(" 步"),
-                  a.well,
-                  a.MUTED,
-                  () ->
-                      tools.setVisibility(
-                          tools.getVisibility() == View.GONE ? View.VISIBLE : View.GONE));
-          a.fill(v, toggle);
-        }
-        a.fill(v, tools);
-        a.gap(v, 13);
-      } else if (!text.isEmpty()) {
-        if ("assistant".equals(kind)) {
-          reply(v, text);
-          if (!a.running(a.session)
-              && (i + 1 == entries.size() || "user".equals(entries.get(i + 1).optString("kind")))) {
-            LinearLayout actions = a.row();
-            actions.addView(pc.control(R.drawable.ic_copy, tr("复制回复"), a.subtle, () -> copy(text)));
-            actions.addView(
-                pc.control(R.drawable.ic_file, tr("排版阅读"), a.subtle, () -> view("markdown", text)));
-            a.fill(v, actions);
-          }
-        } else {
-          TextView t = a.text(text, 14, e.optBoolean("isError") ? a.RED : a.MUTED, false);
-          t.setTextIsSelectable(true);
-          a.fill(v, t);
-        }
-        a.gap(v, 11);
+      if (old != null) {
+        release(old);
+        box.removeViewAt(at);
       }
+      box.addView(block(now.get(at)), at, new LinearLayout.LayoutParams(-1, -2));
     }
+    reply.prints = prints;
+    return true;
+  }
+
+  private static final class Reply {
+    final Blocks blocks = new Blocks();
+    List<String> prints = new ArrayList<>();
+  }
+
+  // The views of a block that may still grow.
+  private static final class Part extends LinearLayout {
+    boolean code;
+    String lang = "", source = "";
+    TextView text;
+
+    Part(MainActivity a) {
+      super(a);
+      setOrientation(VERTICAL);
+    }
+  }
+
+  private static boolean drawn(Blocks.Block b) {
+    return !b.open && b.lang.matches("chart|mermaid|ui|intelligent-ui|html");
+  }
+
+  private int below(Blocks.Block b) {
+    // Where long prose was cut there was an empty line.
+    if (!b.cut) return b.code() ? 9 : 8;
+    float scale = a.getResources().getConfiguration().fontScale;
+    return Math.round(a.prefs.chatSize() * 1.2f * scale) + a.prefs.lineGap(5);
+  }
+
+  private View block(Blocks.Block b) {
+    Part part = new Part(a);
+    part.setPadding(0, 0, 0, a.dp(below(b)));
+    if (!b.code()) {
+      part.text = body();
+      style(part.text, b.text);
+      a.fill(part, part.text);
+      return part;
+    }
+    if (drawn(b)) {
+      if (b.lang.equals("html"))
+        a.fill(
+            part,
+            a.button(tr("预览 HTML · 隔离运行页面脚本"), a.well, a.BLUE, () -> view(b.lang, b.text)));
+      else visual(part, b.lang, b.text);
+      return part;
+    }
+    part.code = true;
+    part.lang = b.lang;
+    part.source = b.text;
+    part.text = code(part, b.lang, () -> part.source, b.text);
+    return part;
+  }
+
+  private boolean grow(View v, Blocks.Block b, boolean live) {
+    if (!(v instanceof Part)) return false;
+    Part part = (Part) v;
+    if (part.text == null || part.code != b.code()) return false;
+    if (b.code() && (drawn(b) || !part.lang.equals(b.lang))) return false;
+    part.setTag(null);
+    if (live && part.text.hasSelection()) {
+      part.setTag("selected");
+      return true;
+    }
+    if (b.code()) {
+      part.source = b.text;
+      part.text.setText(b.text);
+    } else style(part.text, b.text);
+    part.setPadding(0, 0, 0, a.dp(below(b)));
+    return true;
+  }
+
+  private void user(LinearLayout v, String text) {
+    TextView bubble = a.text(text, a.prefs.chatSize(), a.INK, false);
+    if (!WebLinks.find(text).isEmpty()) {
+      bubble.setText(linked(text));
+      bubble.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
+    } else bubble.setContentDescription(tr("你") + "\n" + text);
+    bubble.setLineSpacing(a.dp(a.prefs.lineGap(4)), 1);
+    bubble.setBackground(a.shape(a.well, 18));
+    bubble.setMaxWidth((int) (a.getResources().getDisplayMetrics().widthPixels * .76));
+    bubble.setOnLongClickListener(
+        x -> {
+          copy(text);
+          return true;
+        });
+    a.pad(bubble, 15, 11);
+    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+    lp.gravity = Gravity.END;
+    lp.bottomMargin = a.dp(17);
+    lp.topMargin = a.dp(8);
+    v.addView(bubble, lp);
+  }
+
+  private void head(LinearLayout v, boolean waiting) {
+    Design pc = a.pc;
+    String agent = pc.agent(a.project, a.session);
+    LinearLayout head = a.row();
+    head.addView(pc.avatar(agent, 21));
+    pc.gap(head, 5);
+    TextView name = pc.line(pc.agentName(agent), 15, a.INK, true);
+    pc.heading(name);
+    head.addView(name);
+    if (waiting) {
+      pc.gap(head, 6);
+      head.addView(pc.line(tr("等你处理"), 12, a.waitColor, true));
+    }
+    a.fill(v, head);
+    a.gap(v, 11);
+  }
+
+  private void tools(LinearLayout v, Turns.Row r, boolean open) {
+    LinearLayout tools = a.column();
+    tools.setBackground(a.shape(a.well, 12));
+    a.pad(tools, 9, 4);
+    boolean done = true;
+    for (JSONObject e : r.entries) {
+      tool(tools, e);
+      done &= e.optBoolean("done");
+    }
+    v.setTag(open);
+    if (done && r.entries.size() > 3) {
+      TextView toggle =
+          a.button(tr("做了 ") + r.entries.size() + tr(" 步"), a.well, a.MUTED, () -> {});
+      Runnable draw =
+          () -> {
+            boolean now = (Boolean) v.getTag();
+            tools.setVisibility(now ? View.VISIBLE : View.GONE);
+            a.pc.state(toggle, now ? tr("已展开") : tr("已收起"));
+          };
+      toggle.setOnClickListener(
+          x -> {
+            v.setTag(!(Boolean) v.getTag());
+            draw.run();
+          });
+      draw.run();
+      a.fill(v, toggle);
+    }
+    a.fill(v, tools);
+    a.gap(v, 13);
   }
 
   void tool(LinearLayout box, JSONObject e) {
@@ -188,7 +317,7 @@ final class Reader {
     } catch (Exception ignored) {
     }
     LinearLayout row = a.row();
-    row.setMinimumHeight(a.dp(39));
+    row.setMinimumHeight(a.dp(48));
     boolean edit = name.toLowerCase(Locale.ROOT).matches(".*(edit|patch|write|修改).*");
     if (!e.optBoolean("done") && !e.optBoolean("isError") && a.running(a.session)) {
       FrameLayout mark = new FrameLayout(a);
@@ -219,22 +348,6 @@ final class Reader {
         });
   }
 
-  void reply(LinearLayout v, String text) {
-    Matcher m = block.matcher(text);
-    int pos = 0, count = 0;
-    while (m.find() && count++ < 32) {
-      prose(v, text.substring(pos, m.start()));
-      String lang = m.group(1).toLowerCase(Locale.ROOT), content = m.group(2);
-      if (lang.matches("chart|mermaid|ui|intelligent-ui")) visual(v, lang, content);
-      else if (lang.equals("html"))
-        a.fill(v, a.button(tr("预览 HTML · 隔离运行页面脚本"), a.well, a.BLUE, () -> view(lang, content)));
-      else code(v, lang, content);
-      a.gap(v, 9);
-      pos = m.end();
-    }
-    prose(v, text.substring(pos));
-  }
-
   // A private character: no message has a reason to contain it.
   private static final char MARK = '\uE0A7';
 
@@ -261,10 +374,23 @@ final class Reader {
     return out;
   }
 
+  private TextView body() {
+    TextView body = a.text("", a.prefs.chatSize(), a.INK, false);
+    body.setLineSpacing(a.dp(a.prefs.lineGap(5)), 1);
+    body.setTextIsSelectable(true);
+    return body;
+  }
+
   void prose(LinearLayout box, String raw) {
     String text = raw.trim();
     if (text.isEmpty()) return;
-    TextView body = a.text(text, a.prefs.chatSize(), a.INK, false);
+    TextView body = body();
+    style(body, text);
+    a.fill(box, body);
+    a.gap(box, 8);
+  }
+
+  private void style(TextView body, String text) {
     boolean links = false;
     if (text.length() <= 32768) {
       List<WebLinks.Found> found = WebLinks.find(text);
@@ -297,20 +423,21 @@ final class Reader {
         shown.setSpan(link(f), from, from + f.text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
       }
       body.setText(shown);
-    }
-    body.setLineSpacing(a.dp(a.prefs.lineGap(5)), 1);
-    body.setTextIsSelectable(true);
-    if (links) body.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
-    a.fill(box, body);
-    a.gap(box, 8);
+    } else body.setText(text);
+    if (links && !(body.getMovementMethod() instanceof android.text.method.LinkMovementMethod))
+      body.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
   }
 
   void code(LinearLayout v, String lang, String source) {
+    code(v, lang, () -> source, source);
+  }
+
+  private TextView code(LinearLayout v, String lang, Supplier<String> copied, String source) {
     LinearLayout box = a.column(), bar = a.row();
     box.setBackground(a.shape(a.well, 9));
     a.pad(box, 12, 7);
     a.grow(bar, a.pc.line(lang.isEmpty() ? tr("代码") : lang, 13, a.subtle, true));
-    bar.addView(a.pc.control(R.drawable.ic_copy, tr("复制代码"), a.MUTED, () -> copy(source)));
+    bar.addView(a.pc.control(R.drawable.ic_copy, tr("复制代码"), a.MUTED, () -> copy(copied.get())));
     a.fill(box, bar);
     TextView t = a.text(source, a.prefs.codeSize(), a.INK, false);
     t.setTextIsSelectable(true);
@@ -319,6 +446,7 @@ final class Reader {
     sc.addView(t);
     a.fill(box, sc);
     a.fill(v, box);
+    return t;
   }
 
   // Intelligent UI: internal/iui, the same page and compiler as on iOS.

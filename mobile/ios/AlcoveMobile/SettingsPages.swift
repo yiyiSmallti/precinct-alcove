@@ -152,7 +152,7 @@ private struct ActionLabel: View {
 
     var body: some View {
         ValueRow(title: title, icon: icon) {
-            if !trailing.isEmpty { Image(systemName: trailing).font(.footnote.weight(.semibold)).foregroundStyle(Pc.ink3) }
+            if !trailing.isEmpty { Image(systemName: trailing).font(.footnote.weight(.semibold)).foregroundStyle(Pc.ink3).accessibilityHidden(true) }
         }
     }
 }

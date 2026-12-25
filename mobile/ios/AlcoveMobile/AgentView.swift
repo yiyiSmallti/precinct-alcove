@@ -103,7 +103,7 @@ struct ChatTab: View {
                 .padding(.top, 40)
         } else if found.isEmpty && foundBots.isEmpty {
             VStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").font(.system(size: 24)).foregroundStyle(Pc.ink3)
+                Image(systemName: "magnifyingglass").scaledFont(24, relativeTo: .title2).foregroundStyle(Pc.ink3).accessibilityHidden(true)
                 Text("没有含「\(q)」的会话或助手").font(.footnote).foregroundStyle(Pc.ink3)
             }
             .frame(maxWidth: .infinity)
@@ -217,7 +217,7 @@ private struct ChatHeader: View {
             HStack(spacing: 5) {
                 AgentAvatar(agent: agent, size: 20)
                 Text(agent.title).font(.subheadline.weight(.semibold)).foregroundStyle(Pc.ink).lineLimit(1)
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(Pc.ink3)
+                Image(systemName: "chevron.down").scaledFont(9, weight: .bold, relativeTo: .subheadline).foregroundStyle(Pc.ink3).accessibilityHidden(true)
             }
             HStack(spacing: 4) {
                 if phase == .working { StatusMark(tone: .running, size: 9) }
@@ -385,6 +385,7 @@ struct MeSheet: View {
                             .foregroundStyle(Pc.ink2)
                             .frame(width: 72, height: 72)
                             .background(Pc.well, in: Circle())
+                            .accessibilityHidden(true)
                         Text(model.phoneName).font(.pcTitle).foregroundStyle(Pc.ink)
                         HStack(spacing: 5) {
                             LinkDot()
@@ -404,6 +405,7 @@ struct MeSheet: View {
                                     .foregroundStyle(Pc.ink2)
                                     .frame(width: 42, height: 42)
                                     .background(Pc.well, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .accessibilityHidden(true)
                             } trailing: {
                                 if d.id == model.activeID {
                                     Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Pc.accent)
@@ -420,6 +422,7 @@ struct MeSheet: View {
                                 .foregroundStyle(Pc.accent)
                                 .frame(width: 42, height: 42)
                                 .background(Pc.well, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .accessibilityHidden(true)
                         }
                     }
                     .buttonStyle(RowPress())
@@ -446,6 +449,7 @@ struct MeSheet: View {
                                     .foregroundStyle(Pc.accent)
                                     .frame(width: 42, height: 42)
                                     .background(Pc.well, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .accessibilityHidden(true)
                             }
                         }
                         .buttonStyle(RowPress())
@@ -459,6 +463,7 @@ struct MeSheet: View {
                                 .foregroundStyle(Pc.ink2)
                                 .frame(width: 42, height: 42)
                                 .background(Pc.well, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .accessibilityHidden(true)
                         }
                     }
                     .buttonStyle(RowPress())
@@ -508,12 +513,14 @@ private struct WaitingLine: View {
             HStack(spacing: 10) {
                 Image(systemName: "tray.full.fill")
                     .foregroundStyle(Pc.wait)
+                    .dynamicTypeSize(...DynamicTypeSize.xLarge)
                     .frame(width: 34, height: 34)
                     .background(Pc.wait.opacity(0.13), in: Circle())
+                    .accessibilityHidden(true)
                 Text("\(count) 件事等你处理").font(.subheadline.weight(.semibold)).foregroundStyle(Pc.ink)
                 Spacer(minLength: 4)
                 Text("去待办").font(.footnote.weight(.semibold)).foregroundStyle(Pc.wait)
-                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(Pc.ink3)
+                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(Pc.ink3).accessibilityHidden(true)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
@@ -778,12 +785,12 @@ private struct BotTaskBar: View {
                     nav.open(current.workspace, current.task.id)
                 } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: "doc.text")
+                        Image(systemName: "doc.text").accessibilityHidden(true)
                         Text(current.task.title).lineLimit(1).foregroundStyle(Pc.ink)
                         Spacer(minLength: 0)
                         Text(model.waitLabel(current.task.id) ?? String(localized: "打开任务"))
                             .fontWeight(.semibold)
-                        Image(systemName: "chevron.right")
+                        Image(systemName: "chevron.right").accessibilityHidden(true)
                     }
                 }
                 .accessibilityIdentifier("bot-open-task")

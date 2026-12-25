@@ -124,7 +124,7 @@ private struct ProjectFiles: View {
                     if let line = file.line { Text("第 \(line) 行").font(.caption).foregroundStyle(Pc.ink3) }
                     else if !file.directory { Text(ByteCountFormatter.string(fromByteCount: Int64(file.size), countStyle: .file)).font(.caption).foregroundStyle(Pc.ink3) }
                 }
-            } icon: { Image(systemName: file.directory ? "folder" : "doc") }
+            } icon: { Image(systemName: file.directory ? "folder" : "doc").accessibilityLabel(file.directory ? "文件夹" : "文件") }
         }
     }
 }

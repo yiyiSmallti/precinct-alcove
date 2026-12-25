@@ -24,11 +24,14 @@ type frameFeedback struct {
 	rate, ceiling                 int
 }
 
+const feedbackMaxKbps = 20_000
+
 func newFrameFeedback(req mesh.ScreenStartRequest, relay bool) *frameFeedback {
 	if !req.FrameFeedback || req.BitrateKbps < abrMinKbps || req.BitrateKbps > 4000 {
 		return nil
 	}
-	f := &frameFeedback{rate: req.BitrateKbps, ceiling: req.BitrateKbps}
+	// It starts at BitrateKbps and may rise to MaxKbps while the link is clear.
+	f := &frameFeedback{rate: req.BitrateKbps, ceiling: max(req.BitrateKbps, min(req.MaxKbps, feedbackMaxKbps))}
 	if relay {
 		f.rate = min(2400, f.rate)
 	}

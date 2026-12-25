@@ -21,6 +21,8 @@ public enum PhoneSetting {
     public static let terminalCursor = "terminal.cursor"
     public static let terminalKeys = "terminal.keys"
     public static let links = "links.open"
+    /// Conversations are not kept for reading offline; off (they are) by default.
+    public static let noOfflineChats = "chat.noOfflineCopies"
 }
 
 public enum Appearance: String, CaseIterable, Sendable {
@@ -114,24 +116,44 @@ public extension TaskAlert {
     }
 }
 
+public extension TaskAlert {
+    /// What the alert is about, when it says.
+    func target(on desktop: String?) -> AlertTarget? {
+        guard let desktop, session != nil || workspace != nil || bot != nil || request != nil else { return nil }
+        let what: AlertTarget.Kind
+        switch category {
+        case .needsYou: what = kind == "question" ? .question : .approval
+        case .done: what = .done
+        case .failed: what = .failed
+        case .progress: what = .progress
+        case .other: what = .other
+        }
+        return AlertTarget(desktop: desktop, workspace: workspace, session: session, request: request, bot: bot, kind: what)
+    }
+}
+
 /// Which alerts show while the app is open. The computer in front sends its
 /// alerts over the link and may push the same ones; each shows once.
 public struct ForegroundAlerts: Sendable {
-    private var shown: [(message: String, at: Date)] = []
+    private var shown: [(message: String, about: AlertTarget?, at: Date)] = []
     public init() {}
 
     /// Whether an alert from the link is shown in the app.
     public mutating func show(_ alert: TaskAlert, muted: Set<AlertCategory>, quiet: Bool, at now: Date = Date()) -> Bool {
         shown.removeAll { now.timeIntervalSince($0.at) > 30 }
-        shown.append((alert.message, now))
+        shown.append((alert.message, alert.target(on: ""), now))
         return !quiet && !muted.contains(alert.category)
     }
 
     /// Whether a push that arrived with the app open is shown: not when the
-    /// link already brought it.
-    public mutating func showPush(_ message: String, quiet: Bool, at now: Date = Date()) -> Bool {
+    /// link already brought it. A push may word it without names, so what it
+    /// is about counts too.
+    public mutating func showPush(_ message: String, about target: AlertTarget? = nil, quiet: Bool, at now: Date = Date()) -> Bool {
         shown.removeAll { now.timeIntervalSince($0.at) > 30 }
-        if let i = shown.firstIndex(where: { $0.message == message }) {
+        var about = target
+        about?.desktop = ""
+        about?.waiting = nil
+        if let i = shown.firstIndex(where: { $0.message == message || about != nil && $0.about == about }) {
             shown.remove(at: i)
             return false
         }

@@ -16,6 +16,8 @@ public final class TranscriptEntry {
     }
 
     public fileprivate(set) var key = 0
+    /// The desktop's id of a saved entry; nil for one folded here.
+    public fileprivate(set) var uid: String?
     public var kind: Kind
     public var text = ""
     public var streaming = false
@@ -88,6 +90,15 @@ public final class TranscriptSession {
     /// Calls the restored transcript has; their streamed copies are not
     /// shown again.
     private var savedCalls: Set<String> = []
+    /// The restored calls, for what is still heard of them.
+    private var restoredCalls: [String: TranscriptEntry] = [:]
+    /// Streamed calls (turn/step/index) not shown again.
+    private var skipped: Set<String> = []
+    /// Results of calls on a page not loaded yet.
+    private var early: [String: (result: String, isError: Bool)] = [:]
+    /// Where the entries begin in the conversation: more than 0 when only
+    /// its newest pages were loaded.
+    public private(set) var start = 0
     private var next = 0
     private var agents: [String: TranscriptEntry] = [:]
     private var agentCalls: Set<String> = []
@@ -116,7 +127,8 @@ public final class TranscriptSession {
         next = 0
         seq = -1
         savedSeq = -1
-        savedCalls = []
+        savedCalls = []; restoredCalls = [:]; skipped = []; early = [:]
+        start = 0
         tools = [:]; live = [:]; think = [:]; calls = [:]
         attempts = [:]; settled = []
         compactions = [:]; closed = []; compactCall = [:]
@@ -296,6 +308,11 @@ public final class TranscriptSession {
             let m = field(data, "message")
             let callID = field(m, "toolCallId").string
             guard !callID.isEmpty else { return false }
+            if isEarlier(callID) {
+                early[callID] = (textOf(field(m, "content")), field(m, "isError").bool)
+                finished += 1
+                return false
+            }
             let t = tool(callID, "", "")
             if !t.done { finished += 1 }
             t.result = textOf(field(m, "content"))
@@ -374,7 +391,7 @@ public final class TranscriptSession {
         func savedCall(_ id: String) {
             if id.isEmpty { return }
             savedCalls.insert(id)
-            if let t = tools[id] { discard(t); dropCall(t) }
+            if let t = tools[id], t !== restoredCalls[id] { discard(t); dropCall(t) }
         }
         func savedCompaction(_ cid: String, closing: Bool) {
             if let en = compactions[cid] {
@@ -486,6 +503,7 @@ public final class TranscriptSession {
 
     private func dropAttempt(_ prefix: String) -> Bool {
         var changed = false
+        skipped = skipped.filter { !$0.hasPrefix(prefix) }
         for en in dropStreamed(&live, prefix) { remove(en); changed = true }
         for en in dropStreamed(&think, prefix) { remove(en); changed = true }
         for en in dropStreamed(&calls, prefix) { dropCall(en); changed = true }
@@ -495,7 +513,11 @@ public final class TranscriptSession {
     private func streamCall(_ key: String, _ id: String, _ name: String, _ delta: String) {
         var en = calls[key]
         if en == nil {
-            if !id.isEmpty, tools[id] != nil || savedCalls.contains(id) { return } // already settled
+            if skipped.contains(key) { return }
+            if !id.isEmpty, tools[id] != nil || savedCalls.contains(id) || restoredCalls[id] != nil { // already settled
+                skipped.insert(key)
+                return
+            }
             let e = TranscriptEntry(kind: .tool)
             e.streaming = true
             add(e)
@@ -551,7 +573,7 @@ public final class TranscriptSession {
         switch kind {
         case "tool-output":
             let callID = field(p, "callId").string
-            if callID.isEmpty || savedCalls.contains(callID) && tools[callID] == nil { return false }
+            if callID.isEmpty || savedCalls.contains(callID) && tools[callID] == nil || isEarlier(callID) { return false }
             let t = tool(callID, "", "")
             if t.done { return false }
             t.output = Self.tail(t.output + text, max: Self.outputMax)
@@ -570,11 +592,19 @@ public final class TranscriptSession {
         }
     }
 
+    /// Whether a call nothing is known of was made on a page not loaded.
+    private func isEarlier(_ callID: String) -> Bool {
+        start > 0 && tools[callID] == nil && restoredCalls[callID] == nil
+    }
+
     @discardableResult
     private func tool(_ callID: String, _ name: String, _ args: String) -> TranscriptEntry {
         let t: TranscriptEntry
         if let e = tools[callID] {
             t = e
+        } else if let e = restoredCalls[callID] {
+            t = e
+            tools[callID] = e
         } else {
             t = TranscriptEntry(kind: .tool)
             add(t)
@@ -668,19 +698,83 @@ public final class TranscriptSession {
     /// Replaces the entries with a saved transcript. Calls that never
     /// finished show as such unless alive is true (a live terminal session
     /// whose tool call is still in progress or awaiting confirmation, see
-    /// callsLive) and no later turn began or ended after them.
-    public func restore(_ snap: TranscriptSnapshot, alive: Bool = false) {
+    /// callsLive) and no later turn began or ended after them. at is where
+    /// the snapshot's entries begin when it has only the newest ones.
+    public func restore(_ snap: TranscriptSnapshot, alive: Bool = false, at: Int = 0) {
+        var shown = entries[...]
         reset()
+        start = at
         title = snap.title ?? ""
         seq = snap.seq
         savedSeq = snap.seq
         context = snap.context ?? 0
+        entries = entriesOf(snap, alive: alive, ended: false)
+        // An entry's key is at least its place in the conversation, so an
+        // earlier page always fits before it. One shown already keeps its
+        // key: the view holds its place and what is unfolded by it.
+        for (i, e) in entries.enumerated() {
+            shown = shown.drop { $0.key < at + i + 1 }
+            let same = shown.prefix(40).firstIndex {
+                if let a = $0.uid, let b = e.uid { return a == b }
+                return $0.kind == e.kind && $0.toolName == e.toolName && ($0.kind == .tool ? $0.args == e.args : $0.text == e.text)
+            }
+            next = max(next + 1, at + i + 1)
+            if let same {
+                next = max(next, shown[same].key)
+                shown = shown[(same + 1)...]
+            }
+            e.key = next
+        }
+    }
+
+    /// Puts what page has before the first entry shown above it, whatever was
+    /// folded meanwhile; the rows shown keep their ids. Entries can change
+    /// their places on the desktop, so page is asked for up to and with the
+    /// first entry shown, which is found by its uid. False when it is not
+    /// there: the conversation is no longer the one shown.
+    @discardableResult
+    public func prepend(_ page: TranscriptSnapshot, at: Int, alive: Bool = false) -> Bool {
+        var page = page
+        let all = page.entries ?? []
+        guard at >= 0, let first = entries.first else { return false }
+        if let uid = first.uid, all.contains(where: { $0.uid != nil }) {
+            guard let i = all.lastIndex(where: { $0.uid == uid }) else { return false }
+            let shown = Set(entries.compactMap(\.uid))
+            page.entries = all[..<i].filter { $0.uid.map { !shown.contains($0) } ?? true }
+        } else {
+            guard at + all.count >= start, at <= start else { return false }
+            page.entries = Array(all[..<(start - at)])
+        }
+        let ended = entries.contains { $0.kind == .user || $0.kind == .notice }
+        let older = entriesOf(page, alive: alive, ended: ended)
+        for (i, e) in older.enumerated() { e.key = first.key - older.count + i }
+        entries.insert(contentsOf: older, at: 0)
+        start = at
+        return true
+    }
+
+    /// The finished entries as a snapshot, the newest limit of them, and
+    /// where they begin.
+    public func saved(limit: Int) -> (snapshot: TranscriptSnapshot, at: Int) {
+        let all = entries.filter { !$0.streaming }
+        let ids = Dictionary(restoredCalls.map { (ObjectIdentifier($1), $0) } + tools.map { (ObjectIdentifier($1), $0) }, uniquingKeysWith: { a, _ in a })
+        let kept = all.suffix(limit).map { e in
+            TranscriptEntryData(uid: e.uid, kind: e.kind.rawValue, text: e.text, callId: ids[ObjectIdentifier(e)], toolName: e.toolName, args: e.args,
+                                result: e.result, isError: e.isError, done: e.done, agent: e.agent, agentStatus: e.agentStatus,
+                                agentSteps: e.agentSteps, agentResult: e.agentResult)
+        }
+        return (TranscriptSnapshot(title: title, seq: seq, context: context, entries: kept), start + all.count - kept.count)
+    }
+
+    /// ended: a turn began or ended after these entries.
+    private func entriesOf(_ snap: TranscriptSnapshot, alive: Bool, ended: Bool) -> [TranscriptEntry] {
         let all = snap.entries ?? []
         // A turn ends at the user's next message or a notice of its end
         // (interrupted, failed): calls before that never finish.
-        let lastTurn = all.lastIndex { $0.kind == TranscriptEntry.Kind.user.rawValue || $0.kind == TranscriptEntry.Kind.notice.rawValue } ?? -1
-        for (i, d) in all.enumerated() {
+        let lastTurn = ended ? all.count : all.lastIndex { $0.kind == TranscriptEntry.Kind.user.rawValue || $0.kind == TranscriptEntry.Kind.notice.rawValue } ?? -1
+        return all.enumerated().map { i, d in
             let e = TranscriptEntry(kind: TranscriptEntry.Kind(rawValue: d.kind) ?? .notice, text: d.text ?? "")
+            e.uid = d.uid.flatMap { $0.isEmpty ? nil : $0 }
             e.toolName = d.toolName ?? ""
             e.args = d.args ?? ""
             e.result = d.result ?? ""
@@ -690,6 +784,11 @@ public final class TranscriptSession {
             e.agentStatus = d.agentStatus ?? ""
             e.agentSteps = d.agentSteps ?? 0
             e.agentResult = d.agentResult ?? ""
+            if let id = d.callId, !id.isEmpty, e.kind == .tool {
+                if !e.done, let r = early[id] { e.result = r.result; e.isError = r.isError; e.done = true }
+                early[id] = nil
+                restoredCalls[id] = e
+            }
             if !alive || i < lastTurn {
                 if e.kind == .tool, !e.done {
                     e.done = true
@@ -698,7 +797,7 @@ public final class TranscriptSession {
                 }
                 if e.agentStatus == "running" { e.agentStatus = "stopped" }
             }
-            add(e)
+            return e
         }
     }
 

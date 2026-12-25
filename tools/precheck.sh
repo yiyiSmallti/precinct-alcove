@@ -57,6 +57,16 @@ if [ -n "$go_files" ]; then
   fi
 fi
 
+# 手机端的共用 Swift 包（它的测试也读 iOS 应用的源码）和推送服务：改到了、本机又有工具才测，其余交给 CI。
+if printf '%s\n' "$changed" | grep -qE '^mobile/(AlcoveKit|ios)/' && [ "$(uname)" = Darwin ] && command -v swift >/dev/null; then
+  step "swift test mobile/AlcoveKit"
+  swift test --package-path mobile/AlcoveKit
+fi
+if printf '%s\n' "$changed" | grep -q '^services/push/' && command -v node >/dev/null; then
+  step "node --test services/push"
+  node --test services/push/worker.test.mjs
+fi
+
 # 改动落在哪些 Go 包：文件所在目录往上找到第一个有 Go 文件的目录
 # （内嵌的 json/js/html 改了，也算所在包改了）。
 pkgs=""

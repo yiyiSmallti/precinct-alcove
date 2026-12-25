@@ -15,6 +15,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 )
 
 // Patrol is device-local. Sharing or importing a bot cannot enable it.
@@ -401,6 +402,8 @@ func (a *App) runPatrol(ctx context.Context, b bots.Bot, p Patrol, turn discussi
 		return cur, e
 	}
 	a.botsChanged()
-	a.alert(notice)
+	if notice != "" {
+		a.sendAlert(mesh.TaskAlert{Message: notice, Push: "助手巡视有新建议"})
+	}
 	return cur, nil
 }

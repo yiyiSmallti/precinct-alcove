@@ -115,7 +115,7 @@ func TestControlRelayRejectsScreenStream(t *testing.T) {
 	if err := rc.rpc.Notify(ctx, MethodScreenInput, ScreenInputRequest{Kind: "move"}); err != nil {
 		t.Fatal(err)
 	}
-	for _, method := range []string{MethodScreenStart, MethodScreenInput, MethodScreenKeyframe, MethodScreenStop} {
+	for _, method := range []string{MethodScreenStart, MethodScreenInput, MethodScreenKeyframe, MethodScreenStop, MethodScreenWindows, MethodScreenClipboardGet, MethodScreenClipboardSet} {
 		if err := rc.Call(ctx, method, nil, nil); err == nil {
 			t.Fatal("control relay accepted", method)
 		}

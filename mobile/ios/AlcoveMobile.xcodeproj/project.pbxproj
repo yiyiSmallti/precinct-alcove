@@ -11,6 +11,10 @@
 		AC0000000000000000000101 /* AlcoveKit in Frameworks */ = {isa = PBXBuildFile; productRef = AC0000000000000000000301 /* AlcoveKit */; };
 		AC0000000000000000000103 /* ThinkingOrbsKit in Frameworks */ = {isa = PBXBuildFile; productRef = AC0000000000000000000302 /* ThinkingOrbsKit */; };
 		AC0000000000000000000109 /* LibrariesKit in Frameworks */ = {isa = PBXBuildFile; productRef = AC0000000000000000000309 /* LibrariesKit */; };
+		AC0000000000000000000E10 /* AlcoveShared in Frameworks */ = {isa = PBXBuildFile; productRef = AC0000000000000000000E11 /* AlcoveShared */; };
+		AC0000000000000000000E12 /* AlcoveNotifications.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = AC0000000000000000000E13 /* AlcoveNotifications.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		AC0000000000000000000E20 /* AlcoveShared in Frameworks */ = {isa = PBXBuildFile; productRef = AC0000000000000000000E21 /* AlcoveShared */; };
+		AC0000000000000000000E22 /* AlcoveWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = AC0000000000000000000E23 /* AlcoveWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -21,12 +25,43 @@
 			remoteGlobalIDString = AC0000000000000000000701;
 			remoteInfo = AlcoveMobile;
 		};
+		AC0000000000000000000E14 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = AC0000000000000000000901 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = AC0000000000000000000E15;
+			remoteInfo = AlcoveNotifications;
+		};
+		AC0000000000000000000E24 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = AC0000000000000000000901 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = AC0000000000000000000E25;
+			remoteInfo = AlcoveWidget;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		AC0000000000000000000805 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				AC0000000000000000000E12 /* AlcoveNotifications.appex in Embed Foundation Extensions */,
+				AC0000000000000000000E22 /* AlcoveWidget.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		AC0000000000000000000203 /* IntelligentUI */ = {isa = PBXFileReference; lastKnownFileType = folder; name = IntelligentUI; path = ../../internal/iui/IntelligentUI; sourceTree = "<group>"; };
 		AC0000000000000000000201 /* AlcoveMobile.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AlcoveMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AC0000000000000000000202 /* AlcoveMobileUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AlcoveMobileUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		AC0000000000000000000E13 /* AlcoveNotifications.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = AlcoveNotifications.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		AC0000000000000000000E23 /* AlcoveWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = AlcoveWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -38,6 +73,16 @@
 		AC0000000000000000000402 /* AlcoveMobileUITests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = AlcoveMobileUITests;
+			sourceTree = "<group>";
+		};
+		AC0000000000000000000E16 /* AlcoveNotifications */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = AlcoveNotifications;
+			sourceTree = "<group>";
+		};
+		AC0000000000000000000E26 /* AlcoveWidget */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = AlcoveWidget;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -60,6 +105,22 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AC0000000000000000000E17 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AC0000000000000000000E10 /* AlcoveShared in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AC0000000000000000000E27 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AC0000000000000000000E20 /* AlcoveShared in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -69,6 +130,8 @@
 				AC0000000000000000000401 /* AlcoveMobile */,
 				AC0000000000000000000203 /* IntelligentUI */,
 				AC0000000000000000000402 /* AlcoveMobileUITests */,
+				AC0000000000000000000E16 /* AlcoveNotifications */,
+				AC0000000000000000000E26 /* AlcoveWidget */,
 				AC0000000000000000000602 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -78,6 +141,8 @@
 			children = (
 				AC0000000000000000000201 /* AlcoveMobile.app */,
 				AC0000000000000000000202 /* AlcoveMobileUITests.xctest */,
+				AC0000000000000000000E13 /* AlcoveNotifications.appex */,
+				AC0000000000000000000E23 /* AlcoveWidget.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -92,10 +157,13 @@
 				AC0000000000000000000801 /* Sources */,
 				AC0000000000000000000501 /* Frameworks */,
 				AC0000000000000000000802 /* Resources */,
+				AC0000000000000000000805 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				AC0000000000000000000E18 /* PBXTargetDependency */,
+				AC0000000000000000000E28 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				AC0000000000000000000401 /* AlcoveMobile */,
@@ -131,6 +199,52 @@
 			productReference = AC0000000000000000000202 /* AlcoveMobileUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		AC0000000000000000000E15 /* AlcoveNotifications */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AC0000000000000000000E19 /* Build configuration list for PBXNativeTarget "AlcoveNotifications" */;
+			buildPhases = (
+				AC0000000000000000000E1A /* Sources */,
+				AC0000000000000000000E17 /* Frameworks */,
+				AC0000000000000000000E1B /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				AC0000000000000000000E16 /* AlcoveNotifications */,
+			);
+			name = AlcoveNotifications;
+			packageProductDependencies = (
+				AC0000000000000000000E11 /* AlcoveShared */,
+			);
+			productName = AlcoveNotifications;
+			productReference = AC0000000000000000000E13 /* AlcoveNotifications.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		AC0000000000000000000E25 /* AlcoveWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AC0000000000000000000E29 /* Build configuration list for PBXNativeTarget "AlcoveWidget" */;
+			buildPhases = (
+				AC0000000000000000000E2A /* Sources */,
+				AC0000000000000000000E27 /* Frameworks */,
+				AC0000000000000000000E2B /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				AC0000000000000000000E26 /* AlcoveWidget */,
+			);
+			name = AlcoveWidget;
+			packageProductDependencies = (
+				AC0000000000000000000E21 /* AlcoveShared */,
+			);
+			productName = AlcoveWidget;
+			productReference = AC0000000000000000000E23 /* AlcoveWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -142,6 +256,12 @@
 				LastUpgradeCheck = 2700;
 				TargetAttributes = {
 					AC0000000000000000000701 = {
+						CreatedOnToolsVersion = 27.0;
+					};
+					AC0000000000000000000E15 = {
+						CreatedOnToolsVersion = 27.0;
+					};
+					AC0000000000000000000E25 = {
 						CreatedOnToolsVersion = 27.0;
 					};
 					AC0000000000000000000702 = {
@@ -172,6 +292,8 @@
 			targets = (
 				AC0000000000000000000701 /* AlcoveMobile */,
 				AC0000000000000000000702 /* AlcoveMobileUITests */,
+				AC0000000000000000000E15 /* AlcoveNotifications */,
+				AC0000000000000000000E25 /* AlcoveWidget */,
 			);
 		};
 /* End PBXProject section */
@@ -186,6 +308,20 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		AC0000000000000000000804 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AC0000000000000000000E1B /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AC0000000000000000000E2B /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -209,6 +345,20 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AC0000000000000000000E1A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AC0000000000000000000E2A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -216,6 +366,16 @@
 			isa = PBXTargetDependency;
 			target = AC0000000000000000000701 /* AlcoveMobile */;
 			targetProxy = AC0000000000000000000D01 /* PBXContainerItemProxy */;
+		};
+		AC0000000000000000000E18 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = AC0000000000000000000E15 /* AlcoveNotifications */;
+			targetProxy = AC0000000000000000000E14 /* PBXContainerItemProxy */;
+		};
+		AC0000000000000000000E28 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = AC0000000000000000000E25 /* AlcoveWidget */;
+			targetProxy = AC0000000000000000000E24 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -228,6 +388,7 @@
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_ENABLE_OBJC_ARC = YES;
 				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -239,6 +400,7 @@
 					"$(inherited)",
 				);
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.1.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
@@ -255,11 +417,13 @@
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_ENABLE_OBJC_ARC = YES;
 				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				SDKROOT = iphoneos;
 				SWIFT_COMPILATION_MODE = wholemodule;
@@ -272,8 +436,9 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				ALCOVE_APP_ENTITLEMENTS = Group.entitlements;
+				CODE_SIGN_ENTITLEMENTS = "$(ALCOVE_APP_ENTITLEMENTS)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Alcove;
@@ -291,7 +456,6 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.precinct.alcove.mobile;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -307,8 +471,9 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				ALCOVE_APP_ENTITLEMENTS = Group.entitlements;
+				CODE_SIGN_ENTITLEMENTS = "$(ALCOVE_APP_ENTITLEMENTS)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Alcove;
@@ -326,7 +491,6 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.precinct.alcove.mobile;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -371,6 +535,106 @@
 			};
 			name = Release;
 		};
+		AC0000000000000000000E1C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Group.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Notifications-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = AlcoveGO;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.precinct.alcove.mobile.notifications;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		AC0000000000000000000E1D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Group.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Notifications-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = AlcoveGO;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.precinct.alcove.mobile.notifications;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		AC0000000000000000000E2C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Group.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Widget-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = AlcoveGO;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.precinct.alcove.mobile.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		AC0000000000000000000E2D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Group.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Widget-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = AlcoveGO;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.precinct.alcove.mobile.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -397,6 +661,24 @@
 			buildConfigurations = (
 				AC0000000000000000000C05 /* Debug */,
 				AC0000000000000000000C06 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AC0000000000000000000E19 /* Build configuration list for PBXNativeTarget "AlcoveNotifications" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AC0000000000000000000E1C /* Debug */,
+				AC0000000000000000000E1D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AC0000000000000000000E29 /* Build configuration list for PBXNativeTarget "AlcoveWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AC0000000000000000000E2C /* Debug */,
+				AC0000000000000000000E2D /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -430,6 +712,14 @@
 		AC0000000000000000000309 /* LibrariesKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = LibrariesKit;
+		};
+		AC0000000000000000000E11 /* AlcoveShared */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = AlcoveShared;
+		};
+		AC0000000000000000000E21 /* AlcoveShared */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = AlcoveShared;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

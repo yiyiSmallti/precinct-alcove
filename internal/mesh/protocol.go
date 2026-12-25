@@ -140,6 +140,11 @@ const (
 	MethodScreenStop     = "remote.screen.stop"
 	MethodScreenKeyframe = "remote.screen.keyframe"
 	MethodScreenInput    = "remote.screen.input"
+	// The windows a viewer can choose to see alone.
+	MethodScreenWindows = "remote.screen.windows"
+	// The clipboard of the computer being viewed, for its viewer.
+	MethodScreenClipboardGet = "remote.screen.clipboard.get"
+	MethodScreenClipboardSet = "remote.screen.clipboard.set"
 
 	// Server -> Controller push notifications.
 	NotifyEvent            = "remote.event"
@@ -155,13 +160,15 @@ const (
 	NotifyScreenVideo      = "remote.screen.video"
 	NotifyScreenAudio      = "remote.screen.audio"
 	NotifyScreenState      = "remote.screen.state"
+	NotifyScreenPulse      = "remote.screen.pulse"
 )
 
 // Screen discovery can negotiate a dedicated connection over the control
 // channel. Only that connection, LAN and P2P may carry media or input.
 func requiresScreenTransport(method string) bool {
 	switch method {
-	case MethodScreenStart, MethodScreenStop, MethodScreenKeyframe, MethodScreenInput:
+	case MethodScreenStart, MethodScreenStop, MethodScreenKeyframe, MethodScreenInput, MethodScreenWindows,
+		MethodScreenClipboardGet, MethodScreenClipboardSet:
 		return true
 	}
 	return false
@@ -416,7 +423,9 @@ type Snapshot struct {
 	Device       DeviceInfo `json:"device"`
 	Role         string     `json:"role"` // RoleFull or RoleReadOnly
 	// Trees says the device answers MethodTreeRead and MethodTreeWrite.
-	Trees      bool                    `json:"trees,omitempty"`
+	Trees bool `json:"trees,omitempty"`
+	// SendOnce says a message sent again with its messageId goes in once.
+	SendOnce   bool                    `json:"sendOnce,omitempty"`
 	ScratchID  string                  `json:"scratchId"`
 	Workspaces []workspace.Workspace   `json:"workspaces"`
 	Tasks      map[string][]tasks.Task `json:"tasks"` // workspaceID -> tasks
@@ -880,6 +889,14 @@ type TranscriptRequest struct {
 	// too. Controllers that do not know it get the saved transcript, as
 	// they show a call without a result as one cut off.
 	Live bool `json:"live,omitempty"`
+	// Limit asks for the newest Limit entries only, or with Before for the
+	// Limit entries that end just before that place in the conversation. 0:
+	// all of it.
+	Limit  int `json:"limit,omitempty"`
+	Before int `json:"before,omitempty"`
+	// Etag is the one of the last answer to the same Limit and Before: when
+	// it still holds, the content is not sent again.
+	Etag string `json:"etag,omitempty"`
 }
 
 // TranscriptResponse returns the restored events snapshot.
@@ -895,6 +912,16 @@ type TranscriptResponse struct {
 	Through uint64 `json:"through,omitempty"`
 	// RuntimeID is the runtime the last of them came from.
 	RuntimeID string `json:"runtimeId,omitempty"`
+	// Paged says the host took Limit: Snapshot has the entries from place
+	// Start (of Total) on, without the usage log. Places move when the
+	// conversation is cut back; Entry.UID does not.
+	Paged bool `json:"paged,omitempty"`
+	Start *int `json:"start,omitempty"`
+	Total *int `json:"total,omitempty"`
+	// Etag names what was answered, Through aside. Unchanged: the
+	// request's still holds, and Snapshot is empty.
+	Etag      string `json:"etag,omitempty"`
+	Unchanged bool   `json:"unchanged,omitempty"`
 }
 
 // WorkspaceCreateRequest creates a workspace on the remote host.
@@ -983,7 +1010,9 @@ type TaskSendRequest struct {
 	Text        string `json:"text"`
 	RuntimeKind string `json:"runtimeKind,omitempty"`
 	Mode        string `json:"mode,omitempty"` // "", "queue", or "steer"
-	// MessageID lets a runtime that knows it take a repeated prompt once.
+	// MessageID is the same in every try to send one message: the host
+	// (Snapshot.SendOnce) answers a repeat with the first try's answer, and
+	// a runtime that knows it takes a repeated prompt once.
 	MessageID string `json:"messageId,omitempty"`
 	// Permission is a new task's permission tier or Index mode
 	// (permission.Tiers); empty is the desktop's default. Ignored when
@@ -1122,6 +1151,10 @@ type TaskAlert struct {
 	// Session is the task or session the alert is about, so a click on the
 	// notification can open it on the device that sent the alert.
 	Session string `json:"session,omitempty"`
+	// Workspace is the workspace Session is in; Request the approval or
+	// question it waits on. Both "" when not known.
+	Workspace string `json:"workspace,omitempty"`
+	Request   string `json:"request,omitempty"`
 	// NeedsUser marks an alert without a kind that still waits for the
 	// user, so a phone files it with approvals and questions.
 	NeedsUser bool `json:"needsUser,omitempty"`
@@ -1135,6 +1168,9 @@ type TaskAlert struct {
 	// named), so no other side tells the same step again.
 	Issue     string `json:"issue,omitempty"`
 	IssueStep string `json:"issueStep,omitempty"`
+	// Push is what the push service is told instead of Message, when that
+	// has a name or words of the user's in it. It stays on this device.
+	Push string `json:"-"`
 }
 
 // IssueSteps of an alert Alcove itself gives, next to those a plugin names

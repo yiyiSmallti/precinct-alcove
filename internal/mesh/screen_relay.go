@@ -22,7 +22,8 @@ type ScreenRelayOffer struct {
 
 func screenMethod(method string) bool {
 	switch method {
-	case MethodPing, MethodScreenList, MethodScreenStart, MethodScreenStop, MethodScreenInput, MethodScreenKeyframe:
+	case MethodPing, MethodScreenList, MethodScreenStart, MethodScreenStop, MethodScreenInput, MethodScreenKeyframe,
+		MethodScreenWindows, MethodScreenClipboardGet, MethodScreenClipboardSet:
 		return true
 	}
 	return false

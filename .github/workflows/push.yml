@@ -1,0 +1,26 @@
+name: push
+
+# The tests of the background push service in services/push/ (a Worker,
+# services/push/README.md). They use a temporary key and a mocked Apple.
+# Nothing is published from here: the service is deployed by hand.
+on:
+  pull_request:
+    paths: ['services/push/**', '.github/workflows/push.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: push-${{ github.head_ref }}
+  cancel-in-progress: true
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: node --test services/push/worker.test.mjs

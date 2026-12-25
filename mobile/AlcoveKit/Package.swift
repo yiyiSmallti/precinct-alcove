@@ -9,15 +9,20 @@ let package = Package(
     platforms: [.iOS(.v17), .macOS(.v14)],
     products: [
         .library(name: "AlcoveKit", targets: ["AlcoveKit"]),
+        .library(name: "AlcoveShared", targets: ["AlcoveShared"]),
         .executable(name: "alcove-mobile-probe", targets: ["alcove-mobile-probe"]),
     ],
     dependencies: [
         .package(url: "https://github.com/HaishinKit/libdatachannel-xcframework.git", from: "0.25.0"),
     ],
     targets: [
+        // What the notification and widget extensions need, without the
+        // transports.
+        .target(name: "AlcoveShared"),
         .target(
             name: "AlcoveKit",
             dependencies: [
+                "AlcoveShared",
                 .product(name: "libdatachannel", package: "libdatachannel-xcframework"),
             ]
         ),

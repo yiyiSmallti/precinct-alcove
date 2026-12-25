@@ -32,6 +32,8 @@ public class Units {
     checkup();
     offline();
     screenTouch();
+    ChatUnits.run();
+    ScreenUnits.main(args);
   }
 
   private static void capabilities() throws Exception {
@@ -182,7 +184,7 @@ public class Units {
     // A message saved as sending stays unsure after a kill and asks first.
     Outbox sending = new Outbox();
     sending.add(item("s1", "pc", "key", "s"));
-    sending.uncertain("s1");
+    sending.uncertain("s1", false);
     Outbox killed = new Outbox();
     killed.restore(new JSONObject(sending.save().toString()));
     same(true, killed.find("s1").paused);

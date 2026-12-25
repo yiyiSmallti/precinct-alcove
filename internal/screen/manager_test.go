@@ -64,7 +64,7 @@ func TestPermissionSettingsURL(t *testing.T) {
 }
 
 func TestABRControllerAIMD(t *testing.T) {
-	abr := newABRController(8000)
+	abr := newABRController(8000, 0)
 
 	// Clear link: first tick holds, second tick ramps up +25% (8000 -> 10000).
 	if kbps, changed := abr.step(0, 128); changed || kbps != 8000 {

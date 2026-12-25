@@ -375,6 +375,7 @@ type App struct {
 	SkillLinks   http.RoundTripper // reads share links in tests; nil is the guarded network
 	Vault        *vault.Store
 	alerts       taskAlerts
+	sent         sentOnce
 	deviceRelays sync.Map // channel -> context.CancelFunc
 	Layout       paths.Layout
 	Identity     *identity.Identity

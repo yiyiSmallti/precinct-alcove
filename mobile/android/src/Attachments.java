@@ -50,11 +50,33 @@ final class Attachments {
     return chosen.containsKey(key);
   }
 
+  private String loaded = "";
+
+  // What was chosen before the app was closed, once for each computer.
+  void load() {
+    String computer = a.computer();
+    if (a.demo() || computer.isEmpty() || loaded.equals(computer)) return;
+    loaded = computer;
+    a.mail.attached(
+        computer,
+        all -> {
+          if (!computer.equals(a.computer())) return;
+          for (Map.Entry<String, List<Item>> e : all.entrySet())
+            chosen.putIfAbsent(e.getKey(), new ArrayList<>(e.getValue()));
+          render();
+        });
+  }
+
+  private void save(String key) {
+    a.mail.attach(key, new ArrayList<>(chosen.getOrDefault(key, Collections.emptyList())));
+  }
+
   void sent(String key, List<Item> items) {
     List<Item> left = chosen.get(key);
     if (left == null) return;
     left.removeAll(items);
     if (left.isEmpty()) chosen.remove(key);
+    save(key);
     render();
   }
 
@@ -63,10 +85,13 @@ final class Attachments {
     List<Item> items = chosen.remove(from);
     chosen.remove(to);
     if (items != null) chosen.put(to, items);
+    save(to);
+    save(from);
   }
 
   void reset() {
     chosen.clear();
+    loaded = "";
     strip = null;
   }
 
@@ -136,6 +161,7 @@ final class Attachments {
       all.add(i);
     }
     if (all.isEmpty()) chosen.remove(key);
+    else save(key);
     if (failed != null) a.toast(failed);
     render();
   }
@@ -169,6 +195,11 @@ final class Attachments {
         name = Rules.fileName(name.replaceFirst("\\.[^.]*$", "") + ".jpg");
       }
     }
+    return new Item(name, data, decode(data, 160));
+  }
+
+  // One read back from the phone's storage.
+  static Item item(String name, byte[] data) {
     return new Item(name, data, decode(data, 160));
   }
 
