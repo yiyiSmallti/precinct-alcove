@@ -10,12 +10,13 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 )
 
 type botDialog struct {
-	stopRoom            context.CancelFunc
 	merge               app.NoteMerge
 	title, section, err string
 	busy                bool
@@ -30,8 +31,8 @@ type botDialog struct {
 	confirm             string
 	members, folders    []string
 	folderRoot          string
-	rooms               []bots.Room
 	room                bots.Room
+	project             roomProject // a project group's settings drafts
 	input, criteria     string
 	card                app.BoardItem
 	scroll              ui.ScrollState
@@ -43,7 +44,7 @@ func (s *Shell) botManagerButton(c *ui.Context, pal *palette) {
 	if s.App == nil || s.App.Bots == nil || s.isRemote() {
 		return
 	}
-	if smallButton(c, btnGhost, tx("管理")).Key("bots:manage").Label(tx("管理 Bot")).Tooltip(tx("模板库、导入目录和群聊")).Clicked() {
+	if smallButton(c, btnGhost, tx("管理")).Key("bots:manage").Label(tx("管理 Bot")).Tooltip(tx("模板库和导入目录")).Clicked() {
 		d := &botDialog{title: "管理 Bot", section: "模板库"}
 		s.bots.dialog = d
 		go func() {
@@ -81,7 +82,6 @@ func (s *Shell) botOperation(d *botDialog, work func() (func(), error)) {
 		apply, err := work()
 		s.post(func() {
 			d.busy = false
-			d.stopRoom = nil
 			if d != s.bots.dialog {
 				return
 			}
@@ -115,27 +115,16 @@ func (s *Shell) botManagementDialog(c *ui.Context, pal *palette) {
 		if d.err != "" {
 			ui.Text(c, d.err).Padding(8, 20).FontSize(12).TextColor(c.Theme().Danger).Selectable()
 		}
-		if d.busy && d.stopRoom != nil {
-			ui.Row(c).Padding(8, 20).AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Spinner(c)
-				botHint(c, tx("群成员正在回复"))
-				if smallButton(c, btnSecondary, tx("停止群聊回复")).Clicked() {
-					d.stopRoom()
-				}
-			})
-			ui.Scroll(c).Shrink(1).MinHeight(0).Children(func() { ui.Column(c).Padding(12, 20).Gap(12).Children(func() { roomMessages(c, d) }) })
-			return
-		}
 		if d.busy {
 			ui.Row(c).Padding(20).Gap(8).Children(func() { ui.Spinner(c); ui.Text(c, tx("正在处理…")).FontSize(13) })
 			return
 		}
-		tabs := []string{"模板库", "导入目录", "群聊"}
+		tabs := []string{"模板库", "导入目录"}
 		if d.skills.standalone {
 			tabs = nil
 		} else if d.page.ID != "" {
 			tabs = []string{"人设", "工具与 MCP", "技能", "触发", "权限", "记忆", "巡视", "派任务"}
-		} else if d.section == "任务讨论" || d.section == "确认创建" || d.section == "群消息" || d.section == "新群聊" || d.section == "群设置" {
+		} else if d.section == "任务讨论" || d.section == "确认创建" || d.section == "新群聊" || d.section == "群设置" {
 			tabs = nil
 		} else if d.title != "管理 Bot" {
 			return
@@ -150,9 +139,6 @@ func (s *Shell) botManagementDialog(c *ui.Context, pal *palette) {
 					d.confirm = ""
 					d.err = ""
 					d.scroll = ui.ScrollState{}
-					if tab == "群聊" {
-						s.readRooms(d)
-					}
 				}
 			}
 		})
@@ -164,8 +150,8 @@ func (s *Shell) botManagementDialog(c *ui.Context, pal *palette) {
 				switch d.section {
 				case "模板库", "导入目录", "确认创建":
 					s.botLibrary(c, pal, d)
-				case "群聊", "新群聊", "群设置", "群消息":
-					s.roomBody(c, pal, d)
+				case "新群聊", "群设置":
+					s.roomForm(c, pal, d)
 				case "记忆":
 					s.noteBody(c, pal, d)
 				case "巡视":
@@ -204,9 +190,6 @@ func (s *Shell) botManagementDialog(c *ui.Context, pal *palette) {
 		}
 	})
 	if !open {
-		if d.stopRoom != nil {
-			d.stopRoom()
-		}
 		s.bots.dialog = nil
 	}
 }
@@ -307,7 +290,7 @@ func (s *Shell) botEditorBody(c *ui.Context, pal *palette, d *botDialog) {
 					}
 				}
 			}
-			botHint(c, tx("新任务由本机 Index 在独立工作区和沙盒中执行，只读复用此 Bot 的技能和脚本。创建失败即停止。关闭后每次选择工作区。"))
+			botHint(c, tx("新任务由本机内置执行者在独立项目和沙盒中执行，只读复用此 Bot 的技能和脚本。创建失败即停止。关闭后每次选择项目。"))
 		}
 		botHint(c, tx("允许使用的执行者"))
 		kinds := slices.Clone(e.Hands.Executors)
@@ -363,30 +346,82 @@ func (s *Shell) botEditorBody(c *ui.Context, pal *palette, d *botDialog) {
 	}
 }
 
-func (s *Shell) openCardDiscussion(c *ui.Context, r taskRow) {
-	if r.bot == nil || s.App == nil || s.isRemote() {
+func (s *Shell) openCardDiscussion(c *ui.Context, pal *palette, r taskRow) {
+	if r.orch || s.App == nil || s.isRemote() {
 		return
 	}
 	for _, it := range s.bots.board {
-		if it.ID != r.id || it.ReadOnly {
+		if it.ID != r.id || it.ReadOnly || isOrchCard(it) {
 			continue
 		}
+		s.cardWorkspacePicker(c, pal, it)
 		if it.DoneMeans != "" {
 			ui.Text(c, fmt.Sprintf(tx("完成标准 · %s"), it.DoneMeans)).FontSize(13).Selectable()
 		}
+		s.cardCheckDetails(c, pal, it)
+		s.cardCheckActions(c, pal, it)
 		if smallButton(c, btnSecondary, fmt.Sprintf(tx("完成标准与评论（%d）"), len(it.Comments))).Clicked() {
 			s.bots.dialog = &botDialog{section: "任务讨论", title: "任务讨论", card: it, criteria: it.DoneMeans}
 		}
 		return
 	}
 }
+
+// cardWorkspacePicker is a personal card's 换项目 choice: another personal
+// workspace while no executor is running there (a switch with one running is
+// refused by App.CardAction).
+func (s *Shell) cardWorkspacePicker(c *ui.Context, pal *palette, it app.BoardItem) {
+	if s.App == nil || s.isRemote() || isOrchCard(it) || it.Project != nil || it.Pending || board.Terminal(it.State) {
+		return
+	}
+	if strings.HasPrefix(it.Assignee, "org:") || (it.Home != "" && it.Home != s.App.Identity.ID) {
+		return
+	}
+	opts := make([]pickOption, 0, len(s.workspaces))
+	for _, w := range s.workspaces {
+		if w.OwnerName() != workspace.Personal || w.ID == s.scratchID {
+			continue
+		}
+		opts = append(opts, pickOption{id: w.ID, text: s.wsName(w), on: w.ID == it.WorkspaceID})
+	}
+	if len(opts) == 0 {
+		return
+	}
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, tx("项目")).FontSize(12).TextColor(pal.subtle).Width(40).Shrink(0)
+		if w := s.find(it.WorkspaceID); w != nil {
+			ui.Text(c, s.wsName(*w)).FontSize(12).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		}
+		s.issuePicker(c, pal, "card-ws:"+it.ID, tx("换项目"), tx("换项目"), false, true, opts, "", func(id string) {
+			s.setCardWorkspace(it.ID, id)
+		})
+	})
+}
+
+func (s *Shell) setCardWorkspace(cardID, wsID string) {
+	go func() {
+		_, err := s.App.CardAction(context.Background(), mesh.CardUpdateRequest{ID: cardID, Action: "workspace", WorkspaceID: wsID})
+		s.post(func() {
+			if err != nil {
+				s.notice = tx("换项目失败 · ") + describe(err)
+				return
+			}
+			s.loadContacts()
+		})
+	}()
+}
+
 func (s *Shell) cardDiscussion(c *ui.Context, pal *palette, d *botDialog) {
+	if app.IsOrchestrationCard(d.card.Card) {
+		return
+	}
 	create := d.section == "派任务"
 	if create {
 		textField(c, pal, &d.card.Title, btnM, true).Label(tx("任务标题")).Placeholder(tx("任务标题"))
 		areaField(c, pal, &d.card.Body, btnM, true).Lines(3, 8).Label(tx("任务内容")).Placeholder(tx("任务内容"))
 	} else {
 		ui.Text(c, d.card.Title).FontSize(14).Selectable()
+		s.cardCheckDetails(c, pal, d.card)
 	}
 	botHint(c, tx("完成标准"))
 	areaField(c, pal, &d.criteria, btnM, true).Lines(2, 6).Label(tx("完成标准")).Placeholder(tx("如何验证任务完成？"))

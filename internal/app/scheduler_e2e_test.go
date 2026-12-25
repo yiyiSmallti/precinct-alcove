@@ -41,6 +41,8 @@ func fakeBrain(path string) {
 		}
 	}()
 	seen := map[string]int{}
+	checkMode := os.Getenv("ALCOVE_FAKE_BRAIN_CHECK")
+	checkSeen := 0
 	in := bufio.NewScanner(os.Stdin)
 	in.Buffer(make([]byte, 1<<20), 1<<24)
 	for n := 1; in.Scan(); n++ {
@@ -48,8 +50,19 @@ func fakeBrain(path string) {
 			ID     json.RawMessage
 			Method string
 			Params struct {
-				CardID string
-				Card   struct{ ID, Body, Lease string }
+				CardID      string
+				ID          string
+				Text        string
+				Round       int
+				Bot         string
+				Title       string
+				Body        string
+				DoneMeans   string `json:"doneMeans"`
+				UserWords   string `json:"userWords"`
+				Note        string
+				Deliverable json.RawMessage
+				Checks      json.RawMessage
+				Card        struct{ ID, Body, Lease string }
 			}
 		}
 		if json.Unmarshal(in.Bytes(), &m) != nil || m.ID == nil || m.Method == "" {
@@ -59,22 +72,71 @@ func fakeBrain(path string) {
 		c := m.Params.Card
 		switch m.Method {
 		case "onCardAssigned":
-			if seen[c.ID]++; seen[c.ID] == 1 {
+			if dir := os.Getenv("ALCOVE_FAKE_BRAIN_HOLD_DIR"); dir != "" {
+				_ = os.WriteFile(filepath.Join(dir, "assigned-"+c.ID), []byte("1"), 0o600)
+				for {
+					if _, err := os.Stat(filepath.Join(dir, "release-"+c.ID)); err == nil {
+						break
+					}
+					time.Sleep(10 * time.Millisecond) // sleep: wait for the test to release CardAssigned
+				}
+			}
+			if seen[c.ID]++; seen[c.ID] == 1 && os.Getenv("ALCOVE_FAKE_BRAIN_ACCEPT") == "" {
 				fmt.Fprintln(logf, "refuse", c.ID)
 				delete(reply, "result")
 				reply["error"] = map[string]any{"code": -32000, "message": "busy"}
 				break
 			}
 			fmt.Fprintln(logf, "start", c.ID)
+			fmt.Fprintf(logf, "body %s %q\n", c.ID, c.Body)
+			if strings.Contains(c.Body, "接手方拒绝") {
+				// The bot refuses this card at once (T18): failed with why.
+				lines <- map[string]any{"jsonrpc": "2.0", "id": "r" + c.ID, "method": "cards.update",
+					"params": map[string]any{"id": c.ID, "lease": c.Lease, "state": board.Failed, "note": "拒绝：现在没有绘图工具"}}
+				break
+			}
+			if strings.Contains(c.Body, "不自动完成") {
+				// A card the test itself finishes (T18): taken, never ended.
+				lines <- map[string]any{"jsonrpc": "2.0", "id": "u" + c.ID, "method": "cards.update",
+					"params": map[string]any{"id": c.ID, "lease": c.Lease, "state": board.Running}}
+				break
+			}
 			if !strings.Contains(c.Body, "卡住") {
+				// A card asked for a result (T18) delivers one with a note.
+				delivered := strings.Contains(c.Body, "带成果")
 				time.AfterFunc(300*time.Millisecond, func() {
 					fmt.Fprintln(logf, "end", c.ID)
-					lines <- map[string]any{"jsonrpc": "2.0", "id": "u" + c.ID, "method": "cards.update",
-						"params": map[string]any{"id": c.ID, "lease": c.Lease, "state": board.Done}}
+					update := map[string]any{"id": c.ID, "lease": c.Lease, "state": board.Done}
+					if delivered {
+						update["note"], update["deliverable"] = "立绘 v1", map[string]any{"kind": "files", "summary": "blue.png"}
+					}
+					lines <- map[string]any{"jsonrpc": "2.0", "id": "u" + c.ID, "method": "cards.update", "params": update}
 				})
 			}
 		case "onCardStopped":
 			fmt.Fprintln(logf, "stop", m.Params.CardID)
+		case "onBotInput":
+			fmt.Fprintf(logf, "input %q\n", m.Params.Text)
+		case "onCardAnswer":
+			fmt.Fprintf(logf, "answer %s %s %q\n", m.Params.CardID, m.Params.ID, m.Params.Text)
+		case "onCardCheck":
+			p := m.Params
+			fmt.Fprintf(logf, "check %s %d %s %q %q %q %q %q %s %s\n", p.CardID, p.Round, p.Bot, p.Title, p.Body, p.DoneMeans, p.UserWords, p.Note, p.Deliverable, p.Checks)
+			switch checkMode {
+			case "missing":
+				delete(reply, "result")
+				reply["error"] = map[string]any{"code": -32601, "message": "unknown method onCardCheck"}
+			case "fail-first":
+				checkSeen++
+				if checkSeen == 1 {
+					delete(reply, "result")
+					reply["error"] = map[string]any{"code": -32000, "message": "busy"}
+				} else {
+					reply["result"] = map[string]any{}
+				}
+			default:
+				reply["result"] = map[string]any{}
+			}
 		}
 		lines <- reply
 		if m.Method == "shutdown" {

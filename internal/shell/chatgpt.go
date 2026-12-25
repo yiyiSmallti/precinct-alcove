@@ -17,7 +17,7 @@ type chatGPTLoginUI struct {
 func (s *Shell) chatGPTForm(c *ui.Context, pal *palette) {
 	f := &s.form
 	ui.Row(c).Padding(12, 16).Gap(8).AlignItems(ui.Center).Children(func() {
-		msg, ink := tx("用 ChatGPT 账号连接内置 Index，无需 API 密钥。名称可留空。"), pal.subtle
+		msg, ink := tx("用 ChatGPT 账号连接内置执行者，无需 API 密钥。名称可留空。"), pal.subtle
 		switch {
 		case s.isRemote():
 			msg = tx("请在运行 Alcove 的电脑上登录 ChatGPT。")

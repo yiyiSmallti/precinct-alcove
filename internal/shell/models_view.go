@@ -1348,10 +1348,9 @@ func (s *Shell) runtimePickMenu(mn *ui.Menu, v *wsView, curKind, curName string)
 }
 
 // executorMark is the small picture of whoever runs a message: the agent's
-// one picture (agentFace), or Index's stone. Index runs on more than one
-// runtime (the built-in one, and the older 助手 kind her plugin carried), and
-// she is one person everywhere: those draw her face, never the runtime's own
-// mark.
+// one picture (agentFace), or the built-in executor's neutral mark. The
+// built-in executor and the older 助手 kind are one executor, so both draw
+// the same mark, never Index's face.
 func (s *Shell) executorMark(c *ui.Context, kind string, size float32) {
 	if id, ok := strings.CutPrefix(kind, draftTerminal); ok {
 		s.agentFace(c, id, size)
@@ -1359,7 +1358,7 @@ func (s *Shell) executorMark(c *ui.Context, kind string, size float32) {
 	}
 	switch {
 	case kind == "dsh", alrt.NormalizeKind(kind) == alrt.KindIndex:
-		s.indexPicture(c, size)
+		builtinExecutorMark(c, size)
 	default:
 		s.agentFace(c, kind, size)
 	}
@@ -1369,7 +1368,7 @@ func (s *Shell) executorMark(c *ui.Context, kind string, size float32) {
 // it can; probed once per view.
 func (s *Shell) worktreeReason(v *wsView) string {
 	if s.isRemote() {
-		return tx("在目标设备的工作区中运行")
+		return tx("在目标设备的项目中运行")
 	}
 	if !v.wtChecked {
 		v.wtChecked = true
@@ -1377,7 +1376,7 @@ func (s *Shell) worktreeReason(v *wsView) string {
 		if v.ws.OwnerName() == cloisterPluginName {
 			v.wtReason = tx("组织工作区的文件由组织同步管理")
 		} else if v.ws.OwnerName() != workspace.Personal {
-			v.wtReason = tx("挂载的工作区不能用独立副本")
+			v.wtReason = tx("挂载的项目不能用独立副本")
 		} else if root, err := worktree.Available(v.ws.Dir); err != nil {
 			v.wtReason = err.Error()
 		} else {
@@ -1995,7 +1994,7 @@ func (s *Shell) orgModelChip(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 			}
 		})
 		m.Submenu(tx("个人模型 · 本机请求"), func(menu *ui.Menu) {
-			menu.Item(tx("公开和内部工作区可用 · 请求先脱敏")).Disabled(true)
+			menu.Item(tx("公开和内部项目可用 · 请求先脱敏")).Disabled(true)
 			for _, cr := range s.creds {
 				_, e := app.DeviceEndpoint(cr)
 				name := cr.Label

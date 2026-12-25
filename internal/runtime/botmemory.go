@@ -98,7 +98,7 @@ func runtimeCommand(spec LaunchSpec) (*exec.Cmd, error) {
 	case "darwin":
 		return darwinBotCommand(spec)
 	default:
-		return nil, errors.New("这台设备无法为该运行时强制隔离 bot 记忆，请使用内置 Index")
+		return nil, errors.New("这台设备无法为该运行时强制隔离 bot 记忆，请使用内置执行者")
 	}
 }
 

@@ -44,6 +44,9 @@ func botsRequest(ctx context.Context, svc BotService, plugin, method string, raw
 		if err != nil {
 			return nil, err
 		}
+		if q.Card.For != "" {
+			return c, nil // { card, reused } already
+		}
 		return map[string]any{"card": c}, nil
 	case "cards.update":
 		var q CardUpdate
@@ -51,6 +54,32 @@ func botsRequest(ctx context.Context, svc BotService, plugin, method string, raw
 			return nil, invalid(errors.New("cards.update needs id"))
 		}
 		c, err := svc.UpdateCard(ctx, plugin, q)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"card": c}, nil
+	case "cards.check":
+		var q struct {
+			ID      string `json:"id"`
+			By      string `json:"by"`
+			Verdict string `json:"verdict"`
+			Note    string `json:"note,omitempty"`
+		}
+		if err := json.Unmarshal(raw, &q); err != nil || q.ID == "" || q.By == "" || q.Verdict == "" {
+			return nil, invalid(errors.New("cards.check needs id, by and verdict"))
+		}
+		c, err := svc.CheckCard(ctx, plugin, q.ID, q.By, q.Verdict, q.Note)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"card": c}, nil
+	case "cards.adopt":
+		var q AdoptCardRequest
+		if err := json.Unmarshal(raw, &q); err != nil || q.Key == "" ||
+			(q.By != "index" && (!strings.HasPrefix(q.By, "bot:") || strings.TrimPrefix(q.By, "bot:") == "")) {
+			return nil, invalid(errors.New(`cards.adopt needs by ("index" or "bot:<id>") and key`))
+		}
+		c, err := svc.AdoptCard(ctx, plugin, q)
 		if err != nil {
 			return nil, err
 		}
@@ -73,6 +102,45 @@ func botsRequest(ctx context.Context, svc BotService, plugin, method string, raw
 		}
 		cards, err := svc.ListCards(ctx, q.Assignee)
 		return map[string]any{"cards": cards}, err
+	case "rooms.get":
+		var q struct {
+			RoomID string `json:"roomId"`
+			By     string `json:"by"`
+		}
+		if err := json.Unmarshal(raw, &q); err != nil || q.RoomID == "" || q.By == "" {
+			return nil, invalid(errors.New("rooms.get needs roomId and by"))
+		}
+		rs, ok := svc.(RoomService)
+		if !ok {
+			return nil, unavailable(method)
+		}
+		return rs.RoomGet(ctx, plugin, q.By, q.RoomID)
+	case "rooms.milestone":
+		var q RoomMilestoneRequest
+		if err := json.Unmarshal(raw, &q); err != nil || q.RoomID == "" || q.By == "" || q.Action == "" {
+			return nil, invalid(errors.New("rooms.milestone needs roomId, by and action"))
+		}
+		switch q.Action {
+		case "add":
+			if q.Title == "" {
+				return nil, invalid(errors.New("rooms.milestone add needs title"))
+			}
+		case "rename":
+			if q.MilestoneID == "" || q.Title == "" {
+				return nil, invalid(errors.New("rooms.milestone rename needs milestoneId and title"))
+			}
+		case "waiting":
+			if q.MilestoneID == "" {
+				return nil, invalid(errors.New("rooms.milestone waiting needs milestoneId"))
+			}
+		default:
+			return nil, invalid(errors.New("rooms.milestone action must be add, rename or waiting"))
+		}
+		rs, ok := svc.(RoomService)
+		if !ok {
+			return nil, unavailable(method)
+		}
+		return rs.RoomMilestone(ctx, plugin, q)
 	}
 	if handMethods[method] {
 		var q struct {
@@ -159,6 +227,13 @@ func (m *Manager) BotInput(ctx context.Context, bot, id, text string, ts time.Ti
 // CardAssigned hands a queued card to its bot's brain.
 func (m *Manager) CardAssigned(ctx context.Context, card any) error {
 	return m.callBots(ctx, "onCardAssigned", map[string]any{"card": card})
+}
+
+// CardCheck hands a card entering acceptance to its checker's brain. A
+// plugin from before this method answers method-not-found; the host ignores
+// that and lets the check timeout ask the owner.
+func (m *Manager) CardCheck(ctx context.Context, params any) error {
+	return m.callBots(ctx, "onCardCheck", params)
 }
 
 // CardAnswer hands the owner's answer to a card's question to its brain.

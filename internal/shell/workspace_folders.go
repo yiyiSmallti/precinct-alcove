@@ -18,7 +18,7 @@ func (s *Shell) workspaceFoldersDialog(c *ui.Context, pal *palette) {
 		panel.Key("workspace-folders").Width(504).MaxWidthPercent(92).MaxHeightPercent(80).Radius(radL).Background(pal.content).Border(1, pal.hairline).Clip()
 		ui.Row(c).Padding(12, 20, 8).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-				heading(c, tx("工作区目录"), headingCard)
+				heading(c, tx("项目目录"), headingCard)
 				device := s.activeDeviceLabel()
 				ui.Text(c, fmt.Sprintf(tx("%s · %d 个目录"), device, len(s.workspaces))).FontSize(12).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(device)
 			})

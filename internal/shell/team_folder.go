@@ -126,7 +126,7 @@ func (s *Shell) teamFolderDialog(c *ui.Context, pal *palette) {
 		panel.Key("team-folder").Width(496).MaxWidthPercent(92).Padding(20).Gap(12).Radius(radL).Background(pal.content).Border(1, pal.hairline)
 		heading(c, tx("添加组织备份文件夹"), headingCard)
 		ui.Text(c, f.dir).FontSize(13).Selectable().Tooltip(f.dir)
-		ui.Text(c, tx("使用组织模型和权限，文件留在本机。首次确认、任务结束和关闭工作区时备份到组织，组织那边不会改动这个文件夹；退出组织后本地文件保留。")).FontSize(13)
+		ui.Text(c, tx("使用组织模型和权限，文件留在本机。首次确认、任务结束和关闭项目时备份到组织，组织那边不会改动这个文件夹；退出组织后本地文件保留。")).FontSize(13)
 		ui.Text(c, orgBackupOnly()).FontSize(13).TextColor(pal.waiting)
 		ui.Text(c, tx("数据分级为内部。跳过符号链接、超过 16 MiB 的文件、.git 和 .env 等敏感文件。请先检查目录中是否还有不适合上传的内容。")).FontSize(12).TextColor(c.Theme().TextMuted)
 		if f.existing != "" {
@@ -212,7 +212,7 @@ func (s *Shell) confirmTeamFolder(f *teamFolderChoice) {
 			}
 			w := s.find(id)
 			if w == nil || w.OwnerName() != cloisterPluginName || s.backupOrg() != f.org {
-				s.notice = tx("尚未确认工作区的组织归属，请刷新后查看")
+				s.notice = tx("尚未确认项目的组织归属，请刷新后查看")
 				return
 			}
 			s.notice = ""

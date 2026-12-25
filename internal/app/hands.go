@@ -690,7 +690,7 @@ func (a *App) handEnded(card, device, reason string) {
 	unlock := a.lockCard(card)
 	defer unlock()
 	var execs []board.HandExec
-	_, _ = a.homeCardUpdate(card, func(c *board.Card) error {
+	out, _ := a.homeCardUpdate(card, func(c *board.Card) error {
 		if c.Hand == nil || c.Hand.Device != device {
 			return nil
 		}
@@ -704,6 +704,9 @@ func (a *App) handEnded(card, device, reason string) {
 		return nil
 	})
 	a.boardChanged()
+	if board.Terminal(out.State) {
+		a.cardDepsChanged(context.Background(), out)
+	}
 	// Its executors went with it: the brain hears their sessions ended.
 	a.endHandSessions(execs, reason)
 }
@@ -782,7 +785,7 @@ func (a *App) cardForHand(botID, cardID string) (board.Card, bots.Bot, error) {
 		return board.Card{}, bots.Bot{}, errCard("卡片 %s 已经结束", cardID)
 	}
 	if b.Hands.Workspaces == bots.WorkspaceIsolated {
-		return board.Card{}, bots.Bot{}, errCard("隔离任务不能使用卡片共享目录，请直接派发给本机 Index")
+		return board.Card{}, bots.Bot{}, errCard("隔离任务不能使用卡片共享目录，请直接派发给本机内置执行者")
 	}
 	return c, b, nil
 }
@@ -1108,7 +1111,13 @@ func (a *App) cardTaskStartNow(ctx context.Context, botID, cardID string, in Car
 	if in.Executor == "" || !slices.Contains(b.Hands.Executors, in.Executor) {
 		return mesh.TaskStartResponse{}, errCard("「%s」不能用执行者 %s（hands.executors 里没有）", b.SoulName, in.Executor)
 	}
-	// An executor runs only in the workspace the owner bound the card to.
+	// An executor runs only in the workspace bound to the card; an unbound
+	// personal card gets one of its own (created and bound under this lock).
+	if c.WorkspaceID == "" && in.WorkspaceID == "" {
+		if c, err = a.ensureCardWorkspaceLocked(ctx, botID, cardID); err != nil {
+			return mesh.TaskStartResponse{}, err
+		}
+	}
 	if c.WorkspaceID == "" {
 		return mesh.TaskStartResponse{}, errCard("卡片没有绑定工作区，执行者无处可跑")
 	}
@@ -1443,7 +1452,7 @@ func (a *App) checkHand(c board.Card, dev string, hosted map[string]bool, reacha
 		if x.Hand == nil || x.Hand.Device != dev || x.Hand.State == board.HandStopping {
 			return nil
 		}
-		idle := x.State == board.AwaitingStart || (x.State == board.Waiting && (x.Review || x.Question != ""))
+		idle := x.State == board.AwaitingStart || (x.State == board.Waiting && (x.Review || x.Question != "" || x.AwaitingHand()))
 		switch {
 		case !reachable && x.Hand.State == board.HandOpen:
 			x.Hand.State = board.HandOffline

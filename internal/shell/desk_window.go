@@ -198,7 +198,7 @@ func (s *Shell) deskWindowView(c *ui.Context, v *wsView, w *deskWindow) {
 			}
 		})
 		if s.views[v.ws.ID] != v || w.tab.TaskID != "" && v.tasks[w.tab.TaskID] == nil {
-			ui.Text(c, tx("工作区或任务已不可用")).FontSize(13).TextColor(pal.subtle)
+			ui.Text(c, tx("项目或任务已不可用")).FontSize(13).TextColor(pal.subtle)
 			return
 		}
 		d := &v.desk

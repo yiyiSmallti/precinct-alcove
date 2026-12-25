@@ -20,6 +20,13 @@ func testEnv(t *testing.T) (*Env, *output) {
 		Cwd: t.TempDir(), Data: t.TempDir(), Exe: "/opt/Al'cove/alcove", Version: "1.2.3"}, o
 }
 
+func TestBuiltinExecutorSkillHostKeepsID(t *testing.T) {
+	hosts := SkillHosts(t.TempDir(), t.TempDir())
+	if len(hosts) == 0 || hosts[0].ID != "index" || hosts[0].Title != "内置执行者" {
+		t.Fatalf("built-in executor skill host = %+v", hosts)
+	}
+}
+
 func TestWanted(t *testing.T) {
 	for args, want := range map[string]bool{"": false, "task list": true, "status": true, "--help": true, "alcove://join?x=1": false, "--host": false, "--queue": false, "--psn_0_1": false} {
 		if got := Wanted(append([]string{"alcove"}, strings.Fields(args)...)); got != want {

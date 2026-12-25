@@ -66,7 +66,7 @@ func (s *Shell) idlePreferenceRow(c *ui.Context, pal *palette) {
 				}
 			}
 		}
-	}).Tooltip(tx("个人 Index 会话达到 20 万 token，空闲 54 分钟后执行 /compact，可能产生模型费用。"))
+	}).Tooltip(tx("个人内置执行者会话达到 20 万 token，空闲 54 分钟后执行 /compact，可能产生模型费用。"))
 }
 
 // Index reports usage but no cache TTL. Use completion time as the start

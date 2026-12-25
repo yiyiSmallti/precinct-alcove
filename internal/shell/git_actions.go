@@ -246,7 +246,7 @@ func (s *Shell) gitPromptPreview(c *ui.Context, pal *palette, g *gitReview) {
 		}
 		v := s.view(g.ws)
 		if s.isRemote() || v == nil || v.ws.Dir != g.dir || v.ws.OwnerName() != workspace.Personal {
-			g.err = tx("工作区已经变化，请重新打开")
+			g.err = tx("项目已经变化，请重新打开")
 			return
 		}
 		task := p.task

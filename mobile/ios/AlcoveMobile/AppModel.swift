@@ -67,6 +67,19 @@ final class AppModel {
     var bots: [BotSummary] { snapshot?.bots ?? [] }
     var botMessages: [String: [BotMessage]] = [:]
     var botLoading: Set<String> = []
+    /// The group chats on the active desktop, as remote.room.list gave
+    /// them; the posts of the ones read, by room; the page open's room.
+    var rooms: [RoomSummary] = []
+    var roomPosts: [String: [RoomPost]] = [:]
+    var roomOutbox: [String: [RoomOutboxItem]] = [:]
+    var openRoom: RoomSummary?
+    /// The room whose page is on screen, for loadRooms to keep its header current.
+    var roomPageID: String?
+    var roomsLoading = false
+    var roomHistoryLoading: Set<String> = []
+    /// The desktop said it has no remote.room.*: show no group chats, ask
+    /// no more, until another desktop is picked.
+    var roomsUnsupported = false
     var questions: [PendingQuestion] { pending.questions }
     /// Status per session ("running", "idle", …): as reported, corrected
     /// by each snapshot.
@@ -362,6 +375,14 @@ final class AppModel {
         buffers = [:]
         botMessages = [:]
         botLoading = []
+        rooms = []
+        roomPosts = [:]
+        roomOutbox = [:]
+        openRoom = nil
+        roomPageID = nil
+        roomsUnsupported = false
+        roomsLoading = false
+        roomHistoryLoading = []
         loadSaved()
         if connect { self.connect() }
     }
@@ -599,6 +620,11 @@ final class AppModel {
                     Task { await load(t) }
                 }
             }
+            // The group chats change on the desktop too (remote.stateChanged
+            // reason "rooms" comes through here): read them again with the
+            // snapshot, and the open page's messages.
+            await loadRooms()
+            if let open = roomPageID { await loadRoomHistory(open) }
         } catch {
             report(error)
             // Until one arrives nothing can be sent.

@@ -432,7 +432,7 @@ func (s *Shell) chatSource() PaletteSource {
 		}
 	}
 	for _, ct := range s.bots.contacts {
-		if ct.ID == bots.IndexID {
+		if ct.ID == bots.IndexID || ct.Source == bots.SourceLocalAgent {
 			continue
 		}
 		page := botPage(ct.Home, ct.ID)

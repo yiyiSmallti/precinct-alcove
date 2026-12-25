@@ -53,7 +53,7 @@ func TestSidebarScope(t *testing.T) {
 	check(true, false)
 	click("组织任务")
 	check(false, true)
-	click("工作区管理")
+	click("项目管理")
 	if !tt.HasText("个人开发") || !tt.HasText("团队协作") || !tt.HasText("设计系统") {
 		t.Fatalf("folder list followed session filter: %v", tt.Texts())
 	}
@@ -102,7 +102,7 @@ func TestSidebarAddFolderOnly(t *testing.T) {
 	count := len(s.workspaces)
 	s.mu.Unlock()
 	tt.Frame()
-	boardClick(t, tt, "工作区管理")
+	boardClick(t, tt, "项目管理")
 	if !tt.HasText("已有项目") || !tt.HasText(first.Dir) {
 		t.Fatalf("workspace directory missing: %v", tt.Texts())
 	}
@@ -113,7 +113,7 @@ func TestSidebarAddFolderOnly(t *testing.T) {
 		t.Error("adding a folder changed the current session")
 	}
 	s.mu.Unlock()
-	boardClick(t, tt, "工作区管理")
+	boardClick(t, tt, "项目管理")
 	if !tt.HasText("已有项目") || !tt.HasText(first.Dir) {
 		t.Fatalf("workspace directory missing: %v", tt.Texts())
 	}
@@ -226,7 +226,7 @@ func TestSidebarMultipleDevices(t *testing.T) {
 	s.remote.activeRole = mesh.RoleReadOnly
 	s.mu.Unlock()
 	tt.Frame()
-	boardClick(t, tt, "工作区管理")
+	boardClick(t, tt, "项目管理")
 	if !tt.HasText("Mac Studio · 5 个目录") || !tt.HasText("个人  2") || !tt.HasText("组织  3") || tt.HasText("添加文件夹") || tt.HasText("Windows 工作站") {
 		t.Fatalf("remote directories: %v", tt.Texts())
 	}

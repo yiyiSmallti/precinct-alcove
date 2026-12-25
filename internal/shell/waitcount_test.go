@@ -1,8 +1,8 @@
 package shell
 
 // 待处理的数量是一个数（waitingWhere）：看板的徽标和看板的「待处理」读同一个数，
-// 同一个颜色（status.go 的「待处理」）；Index 的副标题只数没有 bot 认领的那部分
-// （indexWaiting），这里只有 Index 自己的任务，所以和徽标一样；待处理的筛选标签不带数。
+// 同一个颜色（status.go 的「待处理」）；Index 的副标题只数她自己派出或处理的
+// 那部分（indexWaiting），用户自己在内置执行者上开的普通对话不算她的；待处理的筛选标签不带数。
 
 import (
 	"fmt"
@@ -14,6 +14,7 @@ import (
 func TestWaitingCountsAgree(t *testing.T) {
 	s, tt := newShell(t)
 	tt.SetSize(1280, 900)
+	withAssistant(s)
 	v := taskPage(t, s, t.TempDir())
 	openPage(s, v, "chat-fail")
 	s.mu.Lock()
@@ -35,14 +36,14 @@ func TestWaitingCountsAgree(t *testing.T) {
 	if !tt.HasText("1") {
 		t.Fatalf("看板's badge does not count the failed run; texts: %v", tt.Texts())
 	}
-	// Index's line says her share of 待处理 in the words 看板 says it; the
-	// failed run is her own task's, so it is the badge's number too.
+	// The failed run is the user's own conversation, not Index's work: it
+	// stays on 看板's badge and 待处理, but Index's line does not claim it.
 	line := false
 	for _, x := range tt.Texts() {
 		line = line || strings.HasPrefix(x, wordPending+" · 1")
 	}
-	if !line {
-		t.Fatalf("Index does not say 待处理's count; texts: %v", tt.Texts())
+	if line {
+		t.Fatalf("Index claims the user's own failed task; texts: %v", tt.Texts())
 	}
 	if got := indexState(indexReady, waitSum{n: 1, failed: true}, indexLoad{}); got != wordPending+" · 1" {
 		t.Fatalf("indexState for a failed run = %q", got)

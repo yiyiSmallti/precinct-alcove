@@ -171,7 +171,7 @@ func (s *Shell) mcpDistribution(c *ui.Context, pal *palette) {
 			s.mcpImportHead(c, pal, d)
 			ui.SearchField(c, &d.query).Label(tx("搜索客户端或服务")).Placeholder(tx("搜索客户端或服务"))
 		} else {
-			distributionHint(c, tx("勾选要执行的操作。写入和撤回前，会在原文件旁备份已有配置。客户端通过本机 Alcove 连接，独立于工作区开关。"))
+			distributionHint(c, tx("勾选要执行的操作。写入和撤回前，会在原文件旁备份已有配置。客户端通过本机 Alcove 连接，独立于项目开关。"))
 		}
 		if len(d.mcp) == 0 {
 			distributionHint(c, tx("没有发现可导入的服务。"))

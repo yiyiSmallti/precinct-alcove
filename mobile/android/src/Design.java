@@ -90,6 +90,10 @@ final class Design {
     return label;
   }
 
+  String indexName() {
+    return RuntimeNames.indexName();
+  }
+
   ImageView icon(int id, int size, int color) {
     ImageView v = quiet(new ImageView(a));
     v.setImageResource(id);
@@ -125,19 +129,19 @@ final class Design {
   final Map<String, Bitmap> logos = new HashMap<>();
 
   static String key(String kind) {
-    String k = kind.toLowerCase(Locale.ROOT).replaceFirst("-native$", "");
-    if (k.equals("dsh") || k.isEmpty()) return "index";
-    return k.equals("claude-code") ? "claude" : k;
+    return RuntimeNames.key(kind);
   }
 
   String agentName(String kind) {
     String k = key(kind);
-    if (k.equals("index")) return "Index";
-    if (k.equals("shell") || k.equals("terminal")) return tr("终端");
-    for (JSONObject r : rows(a.state, "availableRuntimes"))
-      if (key(r.optString("kind")).equals(k)) return r.optString("title", kind);
-    if (k.equals("claude")) return "Claude Code";
-    return k.substring(0, 1).toUpperCase(Locale.ROOT) + k.substring(1);
+    String title = null;
+    if (!k.equals("index") && !k.equals("shell") && !k.equals("terminal"))
+      for (JSONObject r : rows(a.state, "availableRuntimes"))
+        if (key(r.optString("kind")).equals(k)) {
+          title = r.optString("title", kind);
+          break;
+        }
+    return RuntimeNames.runtimeName(kind, title);
   }
 
   String initial(String name) {
@@ -146,10 +150,44 @@ final class Design {
         : name.substring(0, name.offsetByCodePoints(0, 1)).toUpperCase(Locale.ROOT);
   }
 
+  // Index's own portrait, for her contact row, settings card and brand spots.
+  View indexAvatar(int size) {
+    Bitmap logo = logos.get("index");
+    if (logo == null) {
+      try (InputStream src = a.getAssets().open("agents/index.png")) {
+        logo = BitmapFactory.decodeStream(src);
+        if (logo != null) logos.put("index", logo);
+      } catch (IOException ignored) {
+      }
+    }
+    View v;
+    if (logo != null) {
+      ImageView pic = new ImageView(a);
+      pic.setScaleType(ImageView.ScaleType.CENTER_CROP);
+      pic.setImageBitmap(logo);
+      pic.setBackground(a.shape(Color.WHITE, size));
+      pic.setClipToOutline(true);
+      v = pic;
+    } else {
+      v = center(indexName().substring(0, 1).toUpperCase(Locale.ROOT), size * 2 / 5, a.MUTED, true);
+      v.setBackground(a.shape(a.well, size / 4));
+    }
+    v.setLayoutParams(new LinearLayout.LayoutParams(dp(size), dp(size)));
+    return quiet(v);
+  }
+
   View avatar(String kind, int size) {
     String k = key(kind);
     View v;
-    if (k.equals("shell") || k.equals("terminal")) {
+    if (k.equals("index")) {
+      // The built-in executor as an executor: a neutral mark, not Index's face.
+      FrameLayout f = new FrameLayout(a);
+      f.setBackground(a.shape(a.well, size / 4));
+      int mark = size * 3 / 5;
+      f.addView(icon(R.drawable.ic_person, mark, a.MUTED),
+                new FrameLayout.LayoutParams(dp(mark), dp(mark), Gravity.CENTER));
+      v = f;
+    } else if (k.equals("shell") || k.equals("terminal")) {
       v = icon(R.drawable.ic_terminal, size, 0xffe3e9ec);
       a.pad(v, size / 4, size / 4);
       v.setBackground(a.shape(0xff121a1f, size / 4));
@@ -164,7 +202,7 @@ final class Design {
         ImageView pic = new ImageView(a);
         pic.setScaleType(ImageView.ScaleType.CENTER_CROP);
         pic.setImageBitmap(logos.get(k));
-        pic.setBackground(a.shape(Color.WHITE, k.equals("index") ? size : size / 4));
+        pic.setBackground(a.shape(Color.WHITE, size / 4));
         pic.setClipToOutline(true);
         v = pic;
       } else {
@@ -454,6 +492,9 @@ final class Design {
 
   void chatTitle(String wid, String sid, String caption) {
     String kind = agent(wid, sid);
+    // A conversation runs on an executor: the built-in one is shown as
+    // that, never as Index (her conversation is its own page).
+    boolean butler = key(kind).equals("index");
     a.header.addView(circle(R.drawable.ic_back, tr("返回"), a::back));
     LinearLayout title = a.column(), top = a.row();
     top.setGravity(Gravity.CENTER);

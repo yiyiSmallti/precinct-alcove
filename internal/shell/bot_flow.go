@@ -71,7 +71,7 @@ func (s *Shell) botFlows(ct app.Contact, msgs []bots.Message) ([]botFlow, []int)
 	items := s.boardItems()
 	for i := range items {
 		it := &items[i]
-		if it.ReadOnly || it.Assignee != ct.ID || it.Home != "" && it.Home != ct.Home {
+		if it.ReadOnly || isOrchCard(*it) || it.Assignee != ct.ID || it.Home != "" && it.Home != ct.Home {
 			continue
 		}
 		cards[it.ID] = it
@@ -191,6 +191,9 @@ func stageOf(f *botFlow) flowStage {
 		st.at = len(st.steps)
 	case it.Review:
 		st.at, st.m, st.word = review, markRun, tx(wordInReview)
+	case it.AwaitingHand():
+		// Waiting for cards it handed on: still working, nothing for the user.
+		st.at, st.m, st.word = 1, markRun, tx(wordHandWait)
 	case it.State == board.Failed || it.State == board.Cancelled:
 		st.at = 1
 		if project && it.Deliverable != nil {
@@ -354,6 +357,8 @@ func (s *Shell) botFlowCard(c *ui.Context, pal *palette, ct app.Contact, ch *bot
 		} else if f.said != "" {
 			ui.Text(c, f.said).FontSize(12.5).TextColor(t.TextMuted).MaxLines(3).Ellipsis("…")
 		}
+
+		s.cardResultsBlock(c, pal, it)
 
 		d := it.Deliverable
 		review := it.Review && d != nil && d.URL != ""

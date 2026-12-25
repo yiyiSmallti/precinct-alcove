@@ -543,7 +543,7 @@ final class PairAndApproveUITests: XCTestCase {
         shot("3a-inbox")
         tab("项目")
         let project = app.buttons.matching(NSPredicate(format: "label == %@", workspace)).firstMatch
-        XCTAssertTrue(project.waitForExistence(timeout: 30), "项目页里没有电脑上的工作区「\(workspace)」")
+        XCTAssertTrue(project.waitForExistence(timeout: 30), "项目页里没有电脑上的项目「\(workspace)」")
         observed["homeShowsWorkspace"] = true
         shot("3-projects")
 

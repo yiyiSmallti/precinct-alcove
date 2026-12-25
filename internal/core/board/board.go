@@ -71,9 +71,12 @@ func ValidState(s string) bool {
 
 // Limits of a card (design 3).
 const (
-	MaxTitle = 200
-	MaxBody  = 16 << 10
-	MaxDepth = 3
+	MaxTitle     = 200
+	MaxBody      = 16 << 10
+	MaxDepth     = 3
+	MaxUserWords = 4 << 10
+	MaxNeeds     = 20
+	MaxChecks    = 50
 )
 
 // Deliverable is the panel's deliverable (diff, files, pr, revision, text).
@@ -81,6 +84,9 @@ type Deliverable struct {
 	Kind    string `json:"kind"`
 	Summary string `json:"summary"`
 	URL     string `json:"url,omitempty"`
+	// Paths are the files the deliverable names, relative to the card's
+	// project folder or one of its tasks' output folders.
+	Paths []string `json:"paths,omitempty"`
 }
 
 // Run is one time the card ran.
@@ -105,15 +111,68 @@ type Answer struct {
 type Card struct {
 	DoneMeans string    `json:"doneMeans,omitempty"`
 	Comments  []Comment `json:"comments,omitempty"`
+	// UserWords is the owner's own words for the card, kept after the
+	// completion criteria when the card is handed to its bot.
+	UserWords string `json:"userWords,omitempty"`
+	// Needs are cards that must finish first; they live on this device.
+	Needs []string `json:"needs,omitempty"`
+	// Checker is who accepts the card before it is done ("" for none):
+	// "index" or "bot:<id>", the party that handed the card out.
+	Checker string `json:"checker,omitempty"`
+	// Checks are the acceptance results, oldest first, up to MaxChecks.
+	Checks []Check `json:"checks,omitempty"`
+	// CheckAt is when the card entered waiting for its checker, so comments
+	// during the wait do not restart the timeout.
+	CheckAt *time.Time `json:"checkAt,omitempty"`
+	// CheckRound is which time the card entered waiting for its checker,
+	// starting at 1; CheckDelivered says that round's notice was accepted
+	// by the checker's brain.
+	CheckRound     int  `json:"checkRound,omitempty"`
+	CheckDelivered bool `json:"checkDelivered,omitempty"`
+	// CheckAsked marks a card waiting on its owner because the checker
+	// asked, timed out or returned a third time; only then answering
+	// returns it to rework and 算完成 is allowed.
+	CheckAsked bool `json:"checkAsked,omitempty"`
+	// For is the card this one was handed on for (bots handing work to
+	// each other in one group): the card's bot asked a group member for
+	// it while doing For, and For waits for this card when Blocks is set.
+	// The two are level (no ParentID, no depth); the group is read from
+	// For, never trusted from the plugin.
+	For string `json:"for,omitempty"`
+	// Blocks says the card For waits for this one before it goes on.
+	Blocks bool `json:"blocks,omitempty"`
+	// WaitHand marks a card that waits for the cards it handed on
+	// (For = its id, Blocks): it is waiting, so it gives up its place, but
+	// not on its owner, so it tells no one and nobody's answer is a rework.
+	// It keeps Delivered: the brain resumes it when they are all done.
+	WaitHand bool `json:"waitHand,omitempty"`
+	// Held are the ids of the handed-on cards it still waits for, so a
+	// restart knows when the last one ended; empty once all did.
+	Held []string `json:"held,omitempty"`
 
-	ID          string `json:"id"`
-	Title       string `json:"title"`
-	Body        string `json:"body,omitempty"`
-	Assignee    string `json:"assignee"`
-	Home        string `json:"home"` // the assignee's home device
-	Origin      string `json:"origin"`
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	Body     string `json:"body,omitempty"`
+	Assignee string `json:"assignee"`
+	Home     string `json:"home"` // the assignee's home device
+	Origin   string `json:"origin"`
+	// Room is the project group the card was given in; its goal, rules and
+	// project belong to the group, and RulesRev is the rules version the
+	// card's bot was last sent.
+	Room     string `json:"room,omitempty"`
+	RulesRev int    `json:"rulesRev,omitempty"`
+	// Executor is the runtime the card's work runs in, when its brain
+	// keeps it out of the scheduler (cards.adopt).
+	Executor string `json:"executor,omitempty"`
+	// AdoptKey is the brain's stable key for a card it adopted, so a
+	// repeated call returns the same card after a restart.
+	AdoptKey    string `json:"adoptKey,omitempty"`
 	WorkspaceID string `json:"workspaceId,omitempty"`
-	Worktree    string `json:"worktree,omitempty"`
+	// PendingProjectDir is the folder of an auto-created project whose
+	// binding did not finish yet (a restart resumes it rather than making
+	// another folder). Cleared once WorkspaceID is set.
+	PendingProjectDir string `json:"pendingProjectDir,omitempty"`
+	Worktree          string `json:"worktree,omitempty"`
 	// Automation is the schedule trigger the card came from (its trigger
 	// id), so the 自动化 page can show the runs of each one.
 	Automation  string       `json:"automation,omitempty"`

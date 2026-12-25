@@ -24,7 +24,15 @@ const orchShown = 24 * time.Hour
 func (a *App) orchestrationPanelTasks() []PanelTask {
 	a.orch.watch.Lock()
 	defer a.orch.watch.Unlock()
-	return a.orch.rows
+	// New runs show through their cards; their decision gates keep one
+	// compatibility row until the panel itself reads a card's question.
+	var out []PanelTask
+	for _, r := range a.orch.rows {
+		if a.orch.legacy[r.ID] || strings.HasPrefix(r.ID, "gate_") {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // refreshOrchestration makes the board's rows anew and has the panel redraw
@@ -36,10 +44,26 @@ func (a *App) refreshOrchestration() {
 		return
 	}
 	rows := a.orchestrationRows(v)
+	legacyRuns, legacy := map[string]bool{}, map[string]bool{}
+	for _, r := range v.runs {
+		if !v.carded[r.ID] {
+			legacyRuns[r.ID], legacy[r.ID] = true, true
+		}
+	}
+	for _, s := range v.tasks {
+		if !legacyRuns[s.Run] {
+			continue
+		}
+		legacy[s.ID] = true
+		for _, g := range s.gates {
+			legacy[g.ID] = true
+		}
+	}
 	a.orch.watch.Lock()
 	same := len(rows) == 0 && len(a.orch.rows) == 0 || reflect.DeepEqual(rows, a.orch.rows)
-	a.orch.rows = rows
+	a.orch.rows, a.orch.legacy = rows, legacy
 	a.orch.watch.Unlock()
+	a.syncOrchestrationCards(v, rows)
 	if !same {
 		a.panelChanged()
 	}
@@ -50,7 +74,7 @@ const waitsForGate = "等决策门的答复"
 
 func agentTitle(id string) string {
 	if id == indexAgent {
-		return "Index"
+		return "内置执行者"
 	}
 	if g, ok := agents.Get(id); ok {
 		return g.Title
@@ -265,22 +289,24 @@ func (a *App) editOrchestration(id string, change map[string]any) error {
 		_, err := a.answerGate(v, id, "user", answer)
 		return err
 	}
-	if _, ok := v.run(id); ok && action == "close" {
+	if _, ok := v.run(id); ok && (action == "close" || action == "cancel") {
 		return a.closeRun(v, id, "user")
 	}
 	s := v.byTask[id]
 	if s == nil {
 		return fmt.Errorf("任务不在了")
 	}
+	if isAnswerAction(action) {
+		return a.answerTaskCardAction(v, s, action, "")
+	}
 	last, ok := s.last()
-	switch {
-	case action == "stop" && ok && last.active():
-		if err := a.stopWorker(v, last, "用户停止"); err != nil {
+	if action == "stop" || action == "cancel" {
+		handled, err := a.stopTask(v, s, action == "cancel")
+		if handled {
 			return err
 		}
-		_, err := a.mailbox().Send(Mail{ID: "stopped_" + last.ID, Run: s.Run, From: "user", To: last.Job.By, Type: mailEscalation, Task: s.ID, Dispatch: last.ID,
-			Subject: "用户停掉了执行者：" + s.Title, Body: "没有得到用户同意前，不要再派这个任务。"})
-		return err
+	}
+	switch {
 	case action == "retry" && ok && !last.active():
 		if s.broken() {
 			// It takes a person to try again, and this is one.

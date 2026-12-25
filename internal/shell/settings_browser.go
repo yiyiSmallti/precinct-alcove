@@ -212,7 +212,7 @@ func (s *Shell) browserLinkSettings(c *ui.Context, pal *palette, o app.BrowserOp
 			if segmentPick(c, pal, "browser-links", tx("点链接时用"), &cur, tx("系统浏览器"), tx("内置浏览器")) {
 				s.setBrowserOpts(func(o *app.BrowserOptions) { o.OpenLinks = []string{"", app.BrowserLinksInApp}[cur] })
 			}
-		}).Tooltip(tx("登录网页和工作区以外的链接总是用系统浏览器。"))
+		}).Tooltip(tx("登录网页和项目以外的链接总是用系统浏览器。"))
 		prefRow(c, pal, tx("点 localhost 链接时用"), "", func() {
 			values := []string{"", app.BrowserLinksInApp, app.BrowserLinksSystem}
 			cur := max(0, slices.Index(values, o.Localhost))
@@ -234,7 +234,7 @@ func (s *Shell) newTabsName(o app.BrowserOptions) string {
 		return name
 	}
 	if o.NewTabs == app.BrowserTabsIsolated {
-		return tx("每个工作区分开")
+		return tx("每个项目分开")
 	}
 	return tx("共享")
 }
@@ -249,7 +249,7 @@ func (s *Shell) browserProfileSettings(c *ui.Context, pal *palette, st *browserS
 					}
 				}
 				pick("", tx("共享"))
-				pick(app.BrowserTabsIsolated, tx("每个工作区分开"))
+				pick(app.BrowserTabsIsolated, tx("每个项目分开"))
 				for _, name := range s.profileFor("").Profiles {
 					pick(app.BrowserTabsNamed+name, name)
 				}
@@ -429,7 +429,7 @@ func (s *Shell) browserSettingRows(add settingIndex) {
 	row(tx("点 localhost 链接时用"), "本机网址 localhost 127.0.0.1 端口 预览")
 	row(tx("按住 Shift 用另一种浏览器"), "换一个打开 修饰键 快捷键 modifier click")
 	row(tx("配置档"), "profile")
-	row(tx("新标签的配置档"), "共享 隔离 工作区 profile isolated shared")
+	row(tx("新标签的配置档"), "共享 隔离 工作区 项目 profile isolated shared")
 	row(tx("管理配置档"), "新建 删除 清除数据 cookie 登录 退出 profile clear data")
 	row(tx("导入登录"), "Cookie 其他浏览器 Chrome Edge Safari Firefox 文件 import cookies login")
 	row(tx("数据与权限"), "隐私 privacy")

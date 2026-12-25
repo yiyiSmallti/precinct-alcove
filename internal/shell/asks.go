@@ -262,7 +262,7 @@ func (s *Shell) askCard(c *ui.Context, pal *palette, ask *taskAsk, key any, titl
 				s.askFace(ask)(c, 26)
 			}
 			ui.Text(c, tx("需要你确认")).FontSize(13.5).Bold()
-			ui.Text(c, name+tx(" 想在工作区里运行任务")).FontSize(13).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
+			ui.Text(c, name+tx(" 想在项目里运行任务")).FontSize(13).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
 		})
 		if titled {
 			ui.Text(c, ask.req.Title).FontSize(14).FontWeight(600).Selectable()
@@ -271,12 +271,12 @@ func (s *Shell) askCard(c *ui.Context, pal *palette, ask *taskAsk, key any, titl
 			ui.Text(c, ask.req.Detail).FontSize(13).TextColor(t.TextMuted).Selectable().MaxLines(6).Ellipsis("…")
 		}
 		list, named := s.askWorkspaces(ask.req)
-		note := tx("会在你选的工作区里新建一个任务，用那个工作区的模型和权限运行；越界的操作照常问你，结果交回") + name + "。"
+		note := tx("会在你选的项目里新建一个任务，用那个项目的模型和权限运行；越界的操作照常问你，结果交回") + name + "。"
 		switch {
 		case len(list) == 0:
 			note = tx("你还没有自己的文件夹。先在侧栏添加一个，再回来选择；也可以拒绝。")
 		case named == "":
-			note += tx("请求里没写在哪个工作区，看清要改的是哪个再选。")
+			note += tx("请求里没写在哪个项目，看清要改的是哪个再选。")
 		}
 		ui.Text(c, note).FontSize(12).TextColor(pal.subtle)
 		ui.Row(c).Gap(8).Wrap().Padding(4, 0, 0).AlignItems(ui.Center).Children(func() {

@@ -33,15 +33,24 @@ func TestOrgNativeRefusalNamesInstalledExecutors(t *testing.T) {
 		}
 	}
 	msg = a.orgNativeRefusal()
-	if !strings.HasSuffix(msg, "请换用 Index 或 Codex。") || strings.Contains(msg, "dsh") || strings.Contains(msg, "本机）") {
+	if !strings.HasSuffix(msg, "请换用 内置执行者 或 Codex。") || strings.Contains(msg, "dsh") || strings.Contains(msg, "本机）") {
 		t.Fatalf("Index and managed Codex: %q", msg)
+	}
+}
+
+func TestBuiltinExecutorAgentTitle(t *testing.T) {
+	if got := agentTitle(indexAgent); got != "内置执行者" {
+		t.Fatalf("agentTitle(index) = %q", got)
+	}
+	if got := agentTitle("index"); got != "内置执行者" {
+		t.Fatalf("agentTitle(index) = %q", got)
 	}
 }
 
 func TestExecutorTitle(t *testing.T) {
 	for _, c := range []struct{ kind, title, mode, want string }{
-		{"index", "", "", "Index"},
-		{"dsh", "dsh", "managed", "旧版 Index"},
+		{"index", "", "", "内置执行者"},
+		{"dsh", "dsh", "managed", "旧版 内置执行者"},
 		{"codex", "Codex", "managed", "Codex"},
 		{"codex-native", "Codex（本机）", "native", "Codex · 本机"},
 		{"pi", "", "managed", "pi"},

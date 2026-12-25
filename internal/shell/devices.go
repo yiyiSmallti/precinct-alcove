@@ -1402,7 +1402,7 @@ func (s *Shell) remoteCreateWorkspace(name, dir string, focus bool) {
 				return
 			}
 			if err != nil && !s.remote.newWSOpen {
-				s.notice = tx("无法添加工作区：") + describe(err)
+				s.notice = tx("无法添加项目：") + describe(err)
 				return
 			}
 
@@ -1584,7 +1584,7 @@ func (s *Shell) remoteBanner(c *ui.Context, pal *palette) {
 		})
 		if s.remote.newWSOpen {
 			ui.Row(c).Padding(8, 16).Gap(8).AlignItems(ui.Center).Background(pal.code).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-				ui.Text(c, tx("在远程设备新建工作区：")).FontSize(12.5).FontWeight(600)
+				ui.Text(c, tx("在远程设备新建项目：")).FontSize(12.5).FontWeight(600)
 				textField(c, pal, &s.remote.newWSDir, btnS, true).Placeholder(tx("远程设备目录路径（如 /Users/me/project）")).Grow(1)
 				textField(c, pal, &s.remote.newWSName, btnS, true).Placeholder(tx("名称（可选）")).Width(140)
 				if smallButton(c, btnSecondary, tx("创建")).Clicked() {

@@ -68,8 +68,8 @@ func describeContributions(x *pkg.Contributions) string {
 // the user agrees in.
 var hookReach = map[string]string{
 	"terminal.send":           "读取、改写或拒绝任务接口发往普通终端的文字",
-	"workspace.create.before": "改名或拒绝新建工作区",
-	"workspace.create.after":  "得知新建工作区的位置",
+	"workspace.create.before": "改名或拒绝新建项目",
+	"workspace.create.after":  "得知新建项目的位置",
 	"agent.launch.before":     "改写命令行、添加环境变量或拒绝启动终端 Agent",
 	"agent.prompt.before":     "读取、改写或拒绝自动发给 Agent 的消息",
 	"agent.tool.before":       "读取、改写或拒绝终端 Agent 的工具调用",
@@ -121,7 +121,7 @@ func (s *Shell) extensionReview(c *ui.Context, p *host.Plan) {
 // profiles only adds data to the window, which every workspace shows.
 func reviewScope(a *pkg.Alcove) string {
 	if len(a.Profiles) == 0 && a.Contributes != nil {
-		return tx("界面扩展对所有工作区生效")
+		return tx("界面扩展对所有项目生效")
 	}
 	if len(a.Profiles) == 0 {
 		return tx("未声明")

@@ -69,6 +69,9 @@ type Config struct {
 	// Browser is the window's browser (browser capability); nil: none.
 	Browser sidecar.Browser
 	Inbox   func(plugin string, item json.RawMessage) error
+	// InboxSent is called after a message from another device was handed to
+	// the assistant plugin, so the desktop window's conversation shows it.
+	InboxSent func(plugin, id, text string, ts time.Time, files []sidecar.InboxFile)
 	// ScratchDir is the default folder of tasks outside a project, whose
 	// workspace Alcove adds when it is missing (the window lists its tasks
 	// as 最近会话); "" adds none.
@@ -366,16 +369,19 @@ type Appearance struct {
 // on one line, so parallel changes to features touch their own files, not
 // these lines.
 type App struct {
-	CLI          *cliusage.Store
-	Power        awake.Keeper
-	spaceUse     checkoutUse
-	computer     computerAccess
-	loginEnv     loginEnv
-	ChatLinks    externalChats
-	SkillLinks   http.RoundTripper // reads share links in tests; nil is the guarded network
-	Vault        *vault.Store
-	alerts       taskAlerts
-	sent         sentOnce
+	CLI        *cliusage.Store
+	Power      awake.Keeper
+	spaceUse   checkoutUse
+	computer   computerAccess
+	loginEnv   loginEnv
+	ChatLinks  externalChats
+	SkillLinks http.RoundTripper // reads share links in tests; nil is the guarded network
+	Vault      *vault.Store
+	alerts     taskAlerts
+	sent       sentOnce
+	// roomsSent remembers the group messages phones sent, so one sent
+	// again after a cut connection goes in once (remote.room.send).
+	roomsSent    roomSent
 	deviceRelays sync.Map // channel -> context.CancelFunc
 	Layout       paths.Layout
 	Identity     *identity.Identity
@@ -482,6 +488,8 @@ type App struct {
 	// delivery is the coding tasks' commit/publish service (codedelivery.go).
 	delivery *codeDelivery
 	inbox    inboxFiles
+	// assistant is Index's assistant conversation mirrored for other devices.
+	assistant assistantInbox
 	// preview is what plugins registered with the window (preview.go).
 	preview previewState
 	// panel is the task_source plugins' pushed tasks (paneltasks.go).
@@ -648,10 +656,18 @@ func New(cfg Config) (*App, error) {
 			},
 		},
 		Services: sidecar.Services{
-			Workspaces:        workspace.Source{Store: a.Workspaces},
-			CreateWorkspace:   a.assistantWorkspace,
-			UI:                &runtimeAutoInstallSink{a: a, inner: cfg.SidecarUI},
-			Inbox:             cfg.Inbox,
+			Workspaces:      workspace.Source{Store: a.Workspaces},
+			CreateWorkspace: a.assistantWorkspace,
+			UI:              &runtimeAutoInstallSink{a: a, inner: cfg.SidecarUI},
+			Inbox: func(plugin string, raw json.RawMessage) error {
+				if a.cfg.Inbox != nil {
+					if err := a.cfg.Inbox(plugin, raw); err != nil {
+						return err
+					}
+				}
+				a.assistantPosted(plugin, raw)
+				return nil
+			},
 			EnsureRuntime:     a.ensureForPlugin,
 			PromptRuntime:     a.promptPluginRuntime,
 			CancelRuntime:     a.cancelPluginRuntime,
@@ -800,6 +816,12 @@ func (a *App) Close() {
 	a.pluginChan.close()
 	if a.cancel != nil {
 		a.cancel()
+	}
+	told := make(chan struct{})
+	go func() { a.bots.telling.Wait(); close(told) }()
+	select {
+	case <-told:
+	case <-time.After(botsCloseWait):
 	}
 	if a.botsDone != nil {
 		// A round under way still writes the cards: the data folder is left
@@ -1250,7 +1272,7 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 	if w.Isolation != nil {
 		sid, _ := ctx.Value(isolatedSessionKey{}).(string)
 		if sid == "" || sid != w.Isolation.Session || rc.kind != alrt.KindIndex || wti != nil || ownerKey(w) != "" {
-			return nil, errors.New("隔离工作区只允许原任务使用内置 Index")
+			return nil, errors.New("隔离工作区只允许原任务使用内置执行者")
 		}
 		rc.isolation, err = a.taskIsolation(w)
 		if err != nil {
@@ -1266,12 +1288,12 @@ func (a *App) openOnce(ctx context.Context, w *workspace.Workspace, kind string,
 	switch rc.kind {
 	case alrt.KindIndex:
 		provReadOnly = true // refuses write/edit/bash under ALCOVE_READ_ONLY
-		provTitle = "Index"
+		provTitle = executorTitle(alrt.KindIndex, "", "")
 		if a.cfg.IndexBin == "" {
-			return nil, errors.New("内置 Index 运行时未配置，请更新或重新安装 Alcove")
+			return nil, errors.New("内置执行者运行时未配置，请更新或重新安装 Alcove")
 		}
 		if _, err := os.Stat(a.cfg.IndexBin); err != nil {
-			return nil, &alrt.LaunchError{Hint: "内置 Index 运行时未就绪，请检查文件权限或重新安装 Alcove", Cause: err}
+			return nil, &alrt.LaunchError{Hint: "内置执行者运行时未就绪，请检查文件权限或重新安装 Alcove", Cause: err}
 		}
 		rc.command = a.cfg.Node
 		rc.args = []string{a.cfg.IndexBin, "--home", a.Layout.IndexHome()}
@@ -1752,7 +1774,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	}
 	if chatGPTCredential != "" && alrt.NormalizeKind(rc.kind) != alrt.KindIndex {
 		soulCleanup()
-		return nil, errors.New("ChatGPT 登录仅支持内置 Index，请切换执行者")
+		return nil, errors.New("ChatGPT 登录仅支持内置执行者，请切换执行者")
 	}
 	var zcodeCredential string
 	if cr.ZCode {
@@ -1762,7 +1784,7 @@ func (a *App) launchWith(ctx context.Context, rc runtimeCmd, prof, cwd string, e
 	}
 	if zcodeCredential != "" && alrt.NormalizeKind(rc.kind) != alrt.KindIndex {
 		soulCleanup()
-		return nil, errors.New("ZCode 登录仅支持内置 Index，请切换执行者")
+		return nil, errors.New("ZCode 登录仅支持内置执行者，请切换执行者")
 	}
 	if rc.pick != nil && rc.pick.Effort != "" {
 		s.SetEffortFor(cr.ID, model, rc.pick.Effort) // this launch's copy
@@ -2244,7 +2266,7 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, gene
 	switch kind {
 	case alrt.KindIndex:
 		if a.cfg.IndexBin == "" || a.cfg.Node == "" {
-			return handle, &jsonrpc.Error{Code: -32021, Message: "内置 Index 运行时未配置"}
+			return handle, &jsonrpc.Error{Code: -32021, Message: "内置执行者运行时未配置"}
 		}
 		handle.Home = filepath.Join(cwd, ".alcove-index")
 		rc.command = a.cfg.Node
@@ -2252,7 +2274,7 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, gene
 	case "dsh":
 		provider, ok := a.Runtimes.Provider(kind)
 		if !ok {
-			return handle, &jsonrpc.Error{Code: -32021, Message: "Index 未安装或尚未就绪"}
+			return handle, &jsonrpc.Error{Code: -32021, Message: "内置执行者未安装或尚未就绪"}
 		}
 		rc.command, rc.args = provider.Command, slices.Clone(provider.Args)
 		env = append(slices.Clone(provider.Env), env...)
@@ -2312,6 +2334,11 @@ func (a *App) ensureForPlugin(ctx context.Context, plugin, prof, cwd, kind, gene
 			}
 		}
 		rc.projectEnv, rc.projectTuning = projectEnv, tuning
+	}
+	if plugin == dailyBrain && filepath.Clean(cwd) == filepath.Join(a.Layout.Root, "bot") {
+		// The daily assistant's main session is Index herself; bot brains in
+		// their own folders keep their own personas.
+		ctx = withStewardSoul(ctx)
 	}
 	p, err := a.launchWith(ctx, rc, prof, cwd, env, route, owner, owner == "", "", "", false)
 	if err != nil {

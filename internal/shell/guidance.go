@@ -259,7 +259,7 @@ func (s *Shell) appendGuidanceCommands(add func(command)) {
 			alias: "wizard welcome guide",
 			icon:  icSparkle,
 			title: tx("新手引导"),
-			sub:   tx("执行者、模型、主题、通知和项目"),
+			sub:   tx("模型、主题和通知"),
 			run:   s.openOnboarding,
 		})
 		add(command{

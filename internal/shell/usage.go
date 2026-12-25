@@ -45,7 +45,7 @@ func (s *Shell) usageSettings(c *ui.Context, pal *palette) {
 	}
 	rep := s.usage.report
 	if rep.Total.Total == 0 {
-		emptyState(c, tx("还没有用量记录"), tx("任务跑过、模型回复之后，这里按天记下用掉的 token，按工作区排行。"), nil)
+		emptyState(c, tx("还没有用量记录"), tx("任务跑过、模型回复之后，这里按天记下用掉的 token，按项目排行。"), nil)
 		return
 	}
 	s.usageHead(c, pal, rep)
@@ -55,7 +55,7 @@ func (s *Shell) usageSettings(c *ui.Context, pal *palette) {
 		})
 	}
 	if len(rep.Workspaces) > 0 {
-		settingsGroup(c, pal, tx("按工作区排行"), func() {
+		settingsGroup(c, pal, tx("按项目排行"), func() {
 			usageRanking(c, pal, rep)
 		})
 	}

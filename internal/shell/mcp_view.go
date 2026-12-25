@@ -343,7 +343,7 @@ func (s *Shell) mcpDetail(c *ui.Context, pal *palette) {
 					for _, kv := range v.Headers {
 						s.mcpVarLine(c, pal, kv)
 					}
-					infoRow(c, pal, tx("启用的工作区"), func() {
+					infoRow(c, pal, tx("启用的项目"), func() {
 						on := v.Enabled
 						ui.Text(c, s.curWorkspaceName()).FontSize(13).SingleLine().Ellipsis("…").Grow(1).Basis(0).MinWidth(0)
 						toggle(c, &on).Label(fmt.Sprintf(tx("在%s里启用 %s"), s.curWorkspaceName(), v.Name))
@@ -421,7 +421,7 @@ func (s *Shell) curWorkspaceName() string {
 	if w := s.find(s.curWS); w != nil {
 		return s.wsName(*w)
 	}
-	return tx("当前工作区")
+	return tx("当前项目")
 }
 
 // mcpMoreMenu is 更多: 删除, asking once more before the server goes.

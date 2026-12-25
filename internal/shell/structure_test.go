@@ -132,10 +132,10 @@ func TestStructureApprovalSitsAboveTheInput(t *testing.T) {
 	v.current = "chat-appr"
 	s.mu.Unlock()
 	tt.Frame()
-	if !tt.HasText("要在工作区外运行命令") || !tt.HasText("命令要写工作区外的桌面") {
+	if !tt.HasText("要在项目外运行命令") || !tt.HasText("命令要写工作区外的桌面") {
 		t.Fatalf("the confirmation is not on the page it belongs to; texts: %v", tt.Texts())
 	}
-	card, ok := tt.Find("要在工作区外运行命令")
+	card, ok := tt.Find("要在项目外运行命令")
 	box, okBox := tt.Find("消息")
 	if !ok || !okBox {
 		t.Fatalf("no card or no box; texts: %v", tt.Texts())
@@ -157,7 +157,7 @@ func TestStructureApprovalSitsAboveTheInput(t *testing.T) {
 	}
 	until(t, tt, s, func() bool { return len(v.approvals) == 0 })
 	tt.Frame()
-	if tt.HasText("要在工作区外运行命令") {
+	if tt.HasText("要在项目外运行命令") {
 		t.Fatalf("the answered confirmation still shows; texts: %v", tt.Texts())
 	}
 	if n := countText(tt, "等你确认"); n != 0 {
@@ -331,7 +331,7 @@ func TestStructureQueueSitsAboveTheInput(t *testing.T) {
 	v2.tasks["chat-ro"].session.Context = limit2 / 2
 	s2.mu.Unlock()
 	tt2.Frame()
-	if !tt2.HasText("需要更新旧版 Index 才能继续") {
+	if !tt2.HasText("需要更新旧版 内置执行者 才能继续") {
 		t.Fatalf("the task is not read-only; texts: %v", tt2.Texts())
 	}
 	box2, okBox2 := tt2.Find("消息")

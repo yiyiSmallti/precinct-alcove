@@ -99,7 +99,7 @@ struct ContactsTab: View {
         if model.projects.isEmpty, q.isEmpty, !model.readOnly {
             if !all.isEmpty { RowDivider() }
             Button { creating = true } label: {
-                ContactRow(title: "新建项目", subtitle: "把电脑上的文件夹设为项目") {
+                ContactRow(title: "新建项目", subtitle: "选电脑上的文件夹作为项目") {
                     Image(systemName: "folder.badge.plus")
                         .font(.system(size: 18))
                         .foregroundStyle(Pc.accent)
@@ -330,7 +330,7 @@ struct AgentPage: View {
     var kind: String
 
     var body: some View {
-        let agent = model.contact(for: kind)
+        let agent = model.executorContact(for: kind)
         ContactPage(title: agent.title, detail: detail,
                     conversations: model.conversations(by: kind), showWhere: true,
                     // One window per agent: new conversations start from
@@ -352,7 +352,7 @@ struct AgentPage: View {
 
     private var detail: String {
         switch kind {
-        case Permission.indexKind: return String(localized: "你的助手，在电脑上替你做事")
+        case Permission.indexKind: return String(localized: "电脑内置的执行者")
         case "shell": return String(localized: "电脑终端里的 Shell")
         default:
             let c = model.contact(for: kind)

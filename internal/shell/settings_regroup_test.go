@@ -153,11 +153,11 @@ func TestSettingsZCodeLogin(t *testing.T) {
 }
 
 // delayedTransport is a stub HTTP transport: ZCode's cli/init and cli/poll
-// answers, one per ask, each after a delay, whatever the URL asks for.
+// answers, one per ask, each when the gate lets it, whatever the URL asks for.
 type delayedTransport struct {
 	mu      sync.Mutex
 	bodies  []string
-	delay   time.Duration
+	gate    chan struct{} // each request takes one before it answers; closed lets all through
 	asks    int
 	done    int
 	gotPath []string
@@ -171,14 +171,26 @@ func (t *delayedTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	if len(t.bodies) > 0 {
 		body, t.bodies = t.bodies[0], t.bodies[1:]
 	}
-	delay := t.delay
 	t.mu.Unlock()
-	time.Sleep(delay)
-	t.mu.Lock()
-	t.done++
-	t.mu.Unlock()
+	defer func() {
+		t.mu.Lock()
+		t.done++
+		t.mu.Unlock()
+	}()
+	select {
+	case <-t.gate:
+	case <-req.Context().Done():
+		return nil, req.Context().Err()
+	}
 	return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}},
 		Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+
+// count reads one of the transport's counters, which its requests write.
+func (t *delayedTransport) count(n *int) int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return *n
 }
 
 // startZCode itself: the cli/init goes in the worker (a slow one freezes
@@ -203,7 +215,7 @@ func TestSettingsZCodeLoginStart(t *testing.T) {
 	// A canceled one leaves nothing in flight and fills nothing. The slow
 	// init's ask is in flight before the cancel, so what is exercised is a
 	// canceled wait, not a send that never started.
-	slow := &delayedTransport{delay: 300 * time.Millisecond, bodies: []string{
+	slow := &delayedTransport{gate: make(chan struct{}), bodies: []string{
 		`{"code":200,"msg":"","data":{"flow_id":"flow2","authorize_url":"https://auth.z.ai/authorize?client=zcode","poll_interval_sec":1}}`,
 	}}
 	startZCodeClient = &http.Client{Transport: slow}
@@ -214,7 +226,7 @@ func TestSettingsZCodeLoginStart(t *testing.T) {
 	if !tt.HasText("正在打开 ZCode 的登录页") {
 		t.Fatalf("the form says nothing of the opening; texts: %v", tt.Texts())
 	}
-	until(t, tt, s, func() bool { return slow.asks > 0 })
+	until(t, tt, s, func() bool { return slow.count(&slow.asks) > 0 })
 	s.mu.Lock()
 	s.cancelZCode()
 	cleared := s.form.zcode == nil
@@ -227,7 +239,8 @@ func TestSettingsZCodeLoginStart(t *testing.T) {
 		t.Fatalf("the form still says the sign-in is in flight; texts: %v", tt.Texts())
 	}
 	// The dead flow's worker posts and fills nothing.
-	until(t, tt, s, func() bool { return slow.done > 0 })
+	close(slow.gate)
+	until(t, tt, s, func() bool { return slow.count(&slow.done) > 0 })
 	s.mu.Lock()
 	key, label, n := s.form.key, s.form.label, len(s.creds)
 	s.mu.Unlock()
@@ -238,7 +251,7 @@ func TestSettingsZCodeLoginStart(t *testing.T) {
 	// cli/init, the ready poll, the account's organizations, its key's list,
 	// the key's secret, and the plan it serves.
 	tr := &delayedTransport{
-		delay: 100 * time.Millisecond,
+		gate: make(chan struct{}, 1),
 		bodies: []string{
 			`{"code":200,"msg":"","data":{"flow_id":"flow1","authorize_url":"https://auth.z.ai/authorize?client=zcode","poll_interval_sec":1}}`,
 			`{"code":200,"msg":"","data":{"status":"ready","token":"sess-1","bigmodel":{"access_token":"tok-bm"},"user":{"email":"zc@example.com"}}}`,
@@ -256,6 +269,7 @@ func TestSettingsZCodeLoginStart(t *testing.T) {
 	if !tt.HasText("正在打开 ZCode 的登录页") {
 		t.Fatalf("the form says nothing of the opening; texts: %v", tt.Texts())
 	}
+	tr.gate <- struct{}{} // cli/init only
 	until(t, tt, s, func() bool { return s.form.zcode != nil && s.form.zcode.flow != nil })
 	if browser == "" {
 		t.Fatal("no sign-in page opened")
@@ -264,6 +278,7 @@ func TestSettingsZCodeLoginStart(t *testing.T) {
 		t.Fatalf("the form says nothing of the sign-in; texts: %v", tt.Texts())
 	}
 	// The poll finishing connects the account on its own.
+	close(tr.gate)
 	until(t, tt, s, func() bool { return s.form.provider == "" })
 	if len(s.creds) != 1 || s.creds[0].Provider != credentials.ZaiCodingCN || s.creds[0].Label != "zc@example.com" {
 		t.Fatalf("creds: %+v", s.creds)

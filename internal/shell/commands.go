@@ -261,7 +261,7 @@ func (s *Shell) commands() []command {
 	if n := s.waitingSummary("").n; n > 0 {
 		waiting = txn("%d 件事", n)
 	}
-	add(command{key: "tasks", icon: icBoard, title: tx("看板 · 任务"), sub: tx("所有工作区的任务")})
+	add(command{key: "tasks", icon: icBoard, title: tx("看板 · 任务"), sub: tx("所有项目的任务")})
 	add(command{key: "waiting", icon: icInbox, title: tx("看板 · 待处理"), alias: tx("等你处理"), sub: waiting})
 	add(command{key: "automations", icon: icClock, title: tx("自动化"), run: s.openAutomationsPage})
 	add(command{key: "artifacts", icon: icArtifact, title: tx("成果"), sub: tx("查看 HTML、Markdown 和图表"), run: s.openArtifacts})
@@ -283,7 +283,7 @@ func (s *Shell) commands() []command {
 	if s.App != nil && !s.isRemote() {
 		add(command{key: "import-bot", icon: icPlus, title: tx("从外部 Agent 配置导入 bot…"), sub: tx("OpenClaw、Hermes、Claude Code、SOUL.md 等"), run: s.openBotImport})
 	}
-	add(command{key: "add-ws", icon: icFolder, title: tx("添加工作区…"), run: s.createWorkspace})
+	add(command{key: "add-ws", icon: icFolder, title: tx("添加项目…"), run: s.createWorkspace})
 	s.appendGuidanceCommands(add)
 	if v := s.pageView(); v != nil && s.page == pageWS+v.ws.ID {
 		s.deskCommands(v, add)
@@ -392,7 +392,7 @@ func (s *Shell) paletteView(c *ui.Context, pal *palette) {
 			// The dialog gives its first field the keyboard by itself. Taken
 			// with AutoFocus, the field is what the dialog notes as having had
 			// it before, and closing gives it back to nothing.
-			in := bareField(c, &s.palette.query, 15).Placeholder(tx("搜索任务、对话正文、工作区或命令…")).Label(tx("搜索指令")).Grow(1)
+			in := bareField(c, &s.palette.query, 15).Placeholder(tx("搜索任务、对话正文、项目或命令…")).Label(tx("搜索指令")).Grow(1)
 			list = matchCommands(append(s.commands(), s.lookupPalette()...), s.palette.query)
 			if scope, _ := paletteScope(s.palette.query); scope == "" {
 				list = s.searchCommands(list, s.palette.query)

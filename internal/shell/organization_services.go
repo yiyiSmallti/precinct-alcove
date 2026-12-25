@@ -89,7 +89,7 @@ func (s *Shell) organizationService(c *ui.Context, pal *palette, w workspace.Wor
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Text(c, s.wsName(w)).FontSize(13).Bold().SingleLine().Ellipsis("…")
-			ui.Text(c, tx("仅此工作区 · 当前使用 ")+current).FontSize(12).TextColor(c.Theme().TextMuted).SingleLine().Ellipsis("…")
+			ui.Text(c, tx("仅此项目 · 当前使用 ")+current).FontSize(12).TextColor(c.Theme().TextMuted).SingleLine().Ellipsis("…")
 		})
 		s.refreshCatalogButton(c, pal, w.ID, entry)
 	})

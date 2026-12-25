@@ -251,7 +251,7 @@ func (a *App) MailContacts(ws string) []mesh.MailContact {
 		}
 	}
 	for _, c := range a.localCards() {
-		if !board.Terminal(c.State) && c.Assignee != bots.IndexID && c.Home == a.Identity.ID {
+		if !isOrchestrationCard(c) && !board.Terminal(c.State) && c.Assignee != bots.IndexID && c.Home == a.Identity.ID {
 			out = append(out, mesh.MailContact{Address: mailbox.KindCard + ":" + c.ID, Title: c.Title, Agent: "card", Busy: c.State == board.Running})
 		}
 	}
@@ -564,6 +564,8 @@ func (a *App) mailTarget(at mailbox.Addr, terms func() TerminalStates) (sid, sta
 		switch {
 		case err != nil || isOrgBot(c.Assignee) || c.Home != a.Identity.ID:
 			return "", "", "这台设备上没有这张卡片"
+		case isOrchestrationCard(c):
+			return "", "", "编排卡片不是收件人"
 		case board.Terminal(c.State):
 			return "", "", "这张卡片已经结束"
 		case c.Assignee == bots.IndexID:

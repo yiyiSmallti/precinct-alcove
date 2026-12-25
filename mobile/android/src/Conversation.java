@@ -66,9 +66,12 @@ final class Conversation {
     waiting = a.column();
     a.fill(a.body, waiting);
     if (sid.isEmpty()) a.pc.newChat(history, wid);
+    String agent = a.pc.agent(wid, sid);
     a.input =
         a.editor(
-            sid.isEmpty() ? tr("给 %s 发消息…", a.pc.agentName(a.pc.agent(wid, sid))) : tr("继续说…"));
+            sid.isEmpty()
+                ? tr("给 %s 发消息…", a.pc.agentName(agent))
+                : tr("继续说…"));
     a.input.setText(a.mail.draft(a.draftKey()));
     a.input.setSelection(a.input.length());
     jump();

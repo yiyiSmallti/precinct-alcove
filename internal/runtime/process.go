@@ -369,7 +369,7 @@ func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
 	if spec.BotMemory.TaskHome != "" && !res.ServerInfo.IsolatedTask {
 		p.kill()
 		<-p.exited
-		return nil, errors.New("内置 Index 不支持任务隔离，请更新 Alcove")
+		return nil, errors.New("内置执行者不支持任务隔离，请更新 Alcove")
 	}
 	p.Started = time.Now()
 	p.touch()

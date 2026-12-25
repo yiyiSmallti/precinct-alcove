@@ -105,5 +105,8 @@ final class Opening {
     a.switchTab(to.asks() ? 2 : 0);
     for (JSONObject bot : rows(a.state, "bots"))
       if (!to.bot.isEmpty() && to.bot.equals(bot.optString("id"))) a.workspace.bot(bot);
+    // A notification about Index's own conversation opens it.
+    if (RuntimeNames.BUTLER_BOT.equals(to.bot) && RuntimeNames.butler(a.state))
+      a.workspace.butler(RuntimeNames.BUTLER_BOT);
   }
 }

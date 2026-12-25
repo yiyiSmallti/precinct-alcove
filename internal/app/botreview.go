@@ -362,13 +362,26 @@ func (a *App) reviewTurn(ctx context.Context, p *alrt.Process, instructions, tex
 		return ""
 	}
 	p.CatchUp(ctx)
-	a.sessions.mu.Lock()
-	defer a.sessions.mu.Unlock()
-	result, failed := lastAnswer(s.view)
-	if failed != "" || s.view.Running() {
-		return ""
+	// The runtime answers the wait and reports the session idle in two
+	// messages, in either order: an answer already here is not dropped for
+	// the second one being a moment late.
+	for deadline := time.Now().Add(2 * time.Second); ; {
+		a.sessions.mu.Lock()
+		result, failed := lastAnswer(s.view)
+		running := s.view.Running()
+		a.sessions.mu.Unlock()
+		if failed != "" || ctx.Err() != nil {
+			return ""
+		}
+		if !running {
+			return result
+		}
+		if time.Now().After(deadline) {
+			return ""
+		}
+		// sleep: the idle message updates the view; nothing signals it.
+		time.Sleep(10 * time.Millisecond)
 	}
-	return result
 }
 
 func parseReview(text, by string, q *alrt.QuestionRequest) alrt.ReviewResult {

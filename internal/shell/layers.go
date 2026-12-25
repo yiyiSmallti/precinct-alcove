@@ -109,7 +109,7 @@ func (s *Shell) layerFirstOpenHint(c *ui.Context, v *wsView) {
 	if !v.layer.checked || !v.layer.info.Eligible || v.layer.info.Initialized {
 		return
 	}
-	ui.Text(c, tx("第一次在这个工作区开任务会建立会话层，额外占用大约等于文件夹大小的空间，之后再开新任务不会翻倍。")).FontSize(12).TextColor(c.Theme().TextMuted)
+	ui.Text(c, tx("第一次在这个项目开任务会建立会话层，额外占用大约等于文件夹大小的空间，之后再开新任务不会翻倍。")).FontSize(12).TextColor(c.Theme().TextMuted)
 }
 
 // homeLayerBar sits at the foot of the workspace home's side panel,
@@ -135,7 +135,7 @@ func (s *Shell) homeLayerBar(c *ui.Context, pal *palette, v *wsView) {
 				v.layer.compactNote = ""
 			}
 		})
-		hint := tx("清理会停掉本工作区空闲的会话层，回收已删会话的空间。")
+		hint := tx("清理会停掉本项目空闲的会话层，回收已删会话的空间。")
 		if v.layer.info.Shared {
 			hint = tx("个人工作区共用存储；清理会停掉本工作区空闲的会话层，回收已删会话的空间。")
 		}
@@ -157,12 +157,12 @@ func (s *Shell) homeLayerCompactCard(c *ui.Context, pal *palette, v *wsView) {
 	case v.layer.confirm:
 		wellLook(pal, ui.Row(c)).Key("compact-confirm:"+v.ws.ID).Gap(12).Padding(12, 12).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
-				title := tx("清理这个工作区的会话层？")
+				title := tx("清理这个项目的会话层？")
 				if v.layer.spaceLoaded {
 					title = tx("清理会话层？（当前占用 ") + formatBytes(v.layer.space) + "）"
 				}
 				ui.Text(c, title).FontSize(13).FontWeight(600).FontFeatures("tnum")
-				ui.Text(c, tx("会先停掉本工作区空闲的会话层并回收已删会话的空间，下次发消息时自动挂回；有任务在跑时请等这一轮结束。")).FontSize(12.5).TextColor(t.TextMuted)
+				ui.Text(c, tx("会先停掉本项目空闲的会话层并回收已删会话的空间，下次发消息时自动挂回；有任务在跑时请等这一轮结束。")).FontSize(12.5).TextColor(t.TextMuted)
 			})
 			if button(c, btnSecondary, tx("取消")).Clicked() {
 				v.layer.confirm = false
@@ -175,7 +175,7 @@ func (s *Shell) homeLayerCompactCard(c *ui.Context, pal *palette, v *wsView) {
 	case v.layer.compacting:
 		wellLook(pal, ui.Row(c)).Key("compact-busy:"+v.ws.ID).Gap(8).Padding(8, 12).AlignItems(ui.Center).Children(func() {
 			ui.Spinner(c).Size(13, 13)
-			ui.Text(c, tx("正在清理会话层，已停掉本工作区空闲的会话层，可能需要一两分钟…")).FontSize(12.5).TextColor(t.TextMuted)
+			ui.Text(c, tx("正在清理会话层，已停掉本项目空闲的会话层，可能需要一两分钟…")).FontSize(12.5).TextColor(t.TextMuted)
 		})
 	case v.layer.compactErr != "" && !s.sideShown(v):
 		errorNote(c, v.layer.compactErr)
@@ -329,7 +329,7 @@ var layerKinds = map[string]string{
 	"content": "两边改了同一处",
 	"binary":  "二进制文件两边都改了",
 	"delete":  "一边删了、一边改了",
-	"undo":    "撤销时工作区已经又改过",
+	"undo":    "撤销时项目已经又改过",
 }
 
 func conflictKind(k string) string {
@@ -392,7 +392,7 @@ func (s *Shell) layerSlips(c *ui.Context, pal *palette, v *wsView, tk *taskView)
 			ui.Text(c, line).FontSize(12.5).TextColor(pal.waiting)
 		}
 		if st.Fallback != "" {
-			ui.Text(c, tx(st.Fallback)+tx("；这个任务直接在工作区文件夹里执行，同一工作区的任务按顺序执行。")).FontSize(12.5).TextColor(t.TextMuted)
+			ui.Text(c, tx(st.Fallback)+tx("；这个任务直接在项目文件夹里执行，同一项目的任务按顺序执行。")).FontSize(12.5).TextColor(t.TextMuted)
 		} else if tk.starting && v.layer.checked && v.layer.info.Eligible && !v.layer.info.Initialized {
 			ui.Text(c, tx("首次开会话层会导入整个文件夹，约多占等于文件夹大小的空间，稍等片刻…")).FontSize(12.5).TextColor(t.TextMuted)
 		}
@@ -421,7 +421,7 @@ func (s *Shell) layerSlips(c *ui.Context, pal *palette, v *wsView, tk *taskView)
 		ui.Text(c, tx("改动在本会话里，等 ")+holder+tx(" 交还写入权后合回")).FontSize(12.5).TextColor(t.TextMuted)
 		s.layerTurnLine(c, v, tk, l)
 	case layers.StateError:
-		errorNote(c, tx("合回工作区失败：")+l.Err)
+		errorNote(c, tx("合回项目失败：")+l.Err)
 		s.layerTurnLine(c, v, tk, l)
 	case layers.StateConflict:
 		s.conflictCard(c, pal, v, tk, l)
@@ -434,12 +434,12 @@ func (s *Shell) conflictCard(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 	slip(c, pal, "layer-conflict:"+tk.meta.ID).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			slipMark(c, markColor(c, pal, markFail).Alpha(0.16), func() { ui.Text(c, "!").FontSize(14).Bold() })
-			ui.Text(c, txn("合回工作区时有 %d 个文件冲突", len(l.Conflicts))).FontSize(13.5).Bold().Grow(1)
+			ui.Text(c, txn("合回项目时有 %d 个文件冲突", len(l.Conflicts))).FontSize(13.5).Bold().Grow(1)
 			if smallButton(c, btnGhost, tx("查看 diff")).Clicked() {
 				s.openLayerDiff(v.ws.ID, tk.meta.ID, taskTitle(tk))
 			}
 		})
-		ui.Text(c, tx("工作区的版本留在原处；每个文件选一种做法，选完就接着合回。")).FontSize(12.5).TextColor(t.TextMuted)
+		ui.Text(c, tx("项目的版本留在原处；每个文件选一种做法，选完就接着合回。")).FontSize(12.5).TextColor(t.TextMuted)
 		for i, x := range l.Conflicts {
 			ui.Column(c).Key(fmt.Sprint("cf", i)).Gap(4).Padding(8, 0, 0).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -449,7 +449,7 @@ func (s *Shell) conflictCard(c *ui.Context, pal *palette, v *wsView, tk *taskVie
 				busy := tk.resolving[x.Path]
 				ui.Row(c).Gap(8).Children(func() {
 					for _, ch := range []struct{ choice, label string }{
-						{layers.KeepWorkspace, tx("留工作区的")},
+						{layers.KeepWorkspace, tx("留项目的")},
 						{layers.UseSession, tx("用会话的")},
 						{layers.KeepBoth, tx("两份都留")},
 					} {

@@ -80,7 +80,7 @@ struct InboxTab: View {
         let panel = model.panelWaiting
         let terms = model.terminalsWaiting
         if approvals.isEmpty, questions.isEmpty, panel.isEmpty, terms.isEmpty {
-            EmptyState(symbol: "checkmark.circle", title: "没有等你的事", text: "审批、Index 交来的问题和等你按键的终端会出现在这里。") {}
+            EmptyState(symbol: "checkmark.circle", title: "没有等你的事", text: "审批、内置执行者交来的问题和等你按键的终端会出现在这里。") {}
                 .padding(.top, 60)
                 .frame(maxWidth: .infinity)
         }
@@ -130,7 +130,7 @@ struct InboxTab: View {
         let panel = activePanel
         let runtimes = model.runtimes
         if convs.isEmpty, panel.isEmpty, runtimes.isEmpty {
-            EmptyState(symbol: "moon.zzz", title: "没有在跑的任务", text: "在对话里交给 Index 或别的 Agent 的事，跑起来时会出现在这里。") {}
+            EmptyState(symbol: "moon.zzz", title: "没有在跑的任务", text: "在对话里交给内置执行者或别的 Agent 的事，跑起来时会出现在这里。") {}
                 .padding(.top, 60)
                 .frame(maxWidth: .infinity)
         }

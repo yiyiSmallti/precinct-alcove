@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -44,23 +45,54 @@ func agentInSidebar(t *testing.T) (*Shell, *ui.Tester) {
 	return s, tt
 }
 
-// TestLocalAgentOpensAsAChat: a click on a coding CLI is a box to write in,
-// with no folder to choose; the first message starts it in the default
-// folder, and the next click comes back to that conversation.
+// TestLocalAgentOpensAsAChat: a coding CLI is not in the Bot list; its old
+// conversation is in the sidebar's tasks and opens, its 新对话 button opens a
+// box to write in with no folder to choose, and the first message starts it
+// in the default folder.
 func TestLocalAgentOpensAsAChat(t *testing.T) {
 	s, tt := agentInSidebar(t)
-	if err := tt.Click("Antigravity CLI"); err != nil {
-		t.Fatalf("click local agent in sidebar: %v", err)
+	if tt.HasText("Antigravity CLI") {
+		t.Fatalf("local agent is listed in the sidebar; texts: %v", tt.Texts())
 	}
-	until(t, tt, s, func() bool { return !s.bots.loading })
+	s.mu.Lock()
+	scratch := s.scratchID
+	s.mu.Unlock()
+	now := time.Now().UTC()
+	if err := s.App.Tasks.Put(scratch, tasks.Task{
+		ID: "chat-old-agy", Title: "之前的 Antigravity 对话", Runtime: tasks.RuntimeTerminal,
+		Terminal:  &tasks.Terminal{Program: "agy", Exited: true},
+		CreatedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.reload()
+	until(t, tt, s, func() bool {
+		v := s.views[scratch]
+		return s.scratchID == scratch && v != nil && v.tasks["chat-old-agy"] != nil && !s.bots.loading
+	})
+	s.mu.Lock()
+	s.page = PageAutomations
+	s.mu.Unlock()
+	tt.Frame()
+	if err := tt.Click("之前的 Antigravity 对话"); err != nil {
+		t.Fatalf("old local agent session is not in the sidebar tasks: %v; texts: %v", err, tt.Texts())
+	}
+	until(t, tt, s, func() bool {
+		v := s.views[scratch]
+		return s.page == pageWS+scratch && v != nil && v.current == "chat-old-agy"
+	})
+	tt.Frame()
+	if err := tt.Click("新对话"); err != nil {
+		t.Fatalf("no way from the old conversation to a new one: %v; texts: %v", err, tt.Texts())
+	}
 	tt.Frame()
 	if tt.HasText("选择目录启动") || tt.HasText("选择文件夹…") {
 		t.Fatalf("the agent asks for a folder first; texts: %v", tt.Texts())
 	}
-	shot(t, tt, "local-agent-chat")
-	if err := tt.Click("消息"); err != nil {
-		t.Fatalf("no box to write in: %v; texts: %v", err, tt.Texts())
+	if _, ok := tt.Find("消息"); !ok || !tt.HasText("本机 CLI") {
+		t.Fatalf("新对话 shows no box to write in; texts: %v", tt.Texts())
 	}
+	shot(t, tt, "local-agent-chat")
 	tt.Type("看看这个目录")
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
@@ -80,6 +112,9 @@ func TestLocalAgentOpensAsAChat(t *testing.T) {
 	if page != pageWS+scratch || tk == nil || tk.meta.Terminal == nil || tk.meta.Terminal.Program != "agy" {
 		t.Fatalf("the message started no agy session in the default folder: page %q, task %#v", page, tk)
 	}
+	if tk.meta.ID == "chat-old-agy" {
+		t.Fatal("新对话 reused the old terminal session instead of starting a new one")
+	}
 	if tk.meta.Terminal.View == viewTerminal {
 		t.Fatal("the session does not open as a conversation")
 	}
@@ -89,11 +124,11 @@ func TestLocalAgentOpensAsAChat(t *testing.T) {
 
 	s.mu.Lock()
 	ct, ok := s.localAgentOf(v, tk)
-	inFront := s.localAgentInFront(ct)
+	inFront := ok && s.localAgentInFront(ct)
 	s.page = PageTasks
 	s.mu.Unlock()
-	if !ok || !inFront {
-		t.Fatal("the agent's row is not lit while its conversation is in front")
+	if !inFront {
+		t.Fatal("the old conversation no longer resolves to its local agent while in front")
 	}
 	tt.Frame()
 	s.mu.Lock()
@@ -101,7 +136,7 @@ func TestLocalAgentOpensAsAChat(t *testing.T) {
 	page, cur := s.page, v.current
 	s.mu.Unlock()
 	if page != pageWS+scratch || cur != tk.meta.ID {
-		t.Fatalf("a second click opened %q, %q, not the conversation under way", page, cur)
+		t.Fatalf("reopening the agent opened %q, %q, not the conversation under way", page, cur)
 	}
 	tt.Frame()
 	if err := tt.Click("新对话"); err != nil {

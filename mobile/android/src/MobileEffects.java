@@ -1,5 +1,8 @@
 package cloud.precinct.alcovego;
 
+import static cloud.precinct.alcovego.Remote.obj;
+import static cloud.precinct.alcovego.Strings.tr;
+
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.*;
@@ -7,6 +10,7 @@ import android.graphics.drawable.*;
 import android.os.PowerManager;
 import android.view.*;
 import android.widget.*;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 // Native counterparts to the Libraries.dev surfaces. Keep all effects behind
@@ -137,6 +141,48 @@ final class MobileEffects {
     face.setLayoutParams(new LinearLayout.LayoutParams(a.dp(size), a.dp(size)));
     face.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
     return face;
+  }
+
+  // A group's picture: up to three of its members' faces on one round
+  // ground, as the desktop's sidebar draws it. A member is drawn as its bot
+  // is (portrait), the assistant by her own picture.
+  static View roomPortrait(MainActivity a, JSONObject room, int size) {
+    FrameLayout face = new FrameLayout(a);
+    face.setBackground(a.shape(a.well, size / 2));
+    JSONArray members = room.optJSONArray("members");
+    int n = members == null ? 0 : Math.min(3, members.length());
+    if (n == 0) {
+      face.addView(a.pc.center(tr("群"), size * 2 / 5, a.MUTED, true), -1, -1);
+    } else if (n == 1) {
+      face.addView(memberFace(a, members.optJSONObject(0), size), -1, -1);
+    } else {
+      int side = size * (n == 2 ? 54 : 50) / 100;
+      for (int i = 0; i < n; i++) {
+        int x = size / 2, y = size / 2;
+        if (n == 2) x = size / 2 + (i == 0 ? -1 : 1) * size * 23 / 100;
+        else if (i < 2) {
+          x = size / 2 + (i == 0 ? -1 : 1) * size * 23 / 100;
+          y = size * 28 / 100;
+        } else y = size * 72 / 100;
+        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(a.dp(side), a.dp(side));
+        p.leftMargin = a.dp(x) - a.dp(side) / 2;
+        p.topMargin = a.dp(y) - a.dp(side) / 2;
+        face.addView(memberFace(a, members.optJSONObject(i), side), p);
+      }
+    }
+    face.setClipToOutline(true);
+    face.setLayoutParams(new LinearLayout.LayoutParams(a.dp(size), a.dp(size)));
+    face.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+    return face;
+  }
+
+  // One member's face: the assistant's, a local coding CLI's logo, a stone by
+  // the avatar the desktop named, or a portrait of its own.
+  static View memberFace(MainActivity a, JSONObject m, int size) {
+    String id = m.optString("id"), avatar = m.optString("avatar", "");
+    if (id.equals("index") || avatar.equals("index")) return a.pc.indexAvatar(size);
+    if (avatar.startsWith("agent:")) return a.pc.avatar(avatar.substring(6), size);
+    return portrait(a, obj("id", id, "name", m.optString("name"), "avatar", avatar), size);
   }
 
   // The message list is rebuilt on selection. Animate only the new

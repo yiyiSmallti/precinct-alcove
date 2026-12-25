@@ -499,7 +499,7 @@ final class Settings {
     LinearLayout v = a.column(), hero = a.column();
     hero.setGravity(android.view.Gravity.CENTER);
     a.gap(hero, 8);
-    hero.addView(a.pc.avatar("index", 64));
+    hero.addView(a.pc.indexAvatar(64));
     a.gap(hero, 10);
     hero.addView(a.pc.center("AlcoveGO", 22, a.INK, true));
     a.gap(hero, 4);

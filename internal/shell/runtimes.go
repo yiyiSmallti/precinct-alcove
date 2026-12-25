@@ -34,7 +34,7 @@ func (s *Shell) runtimeList() []alrt.ProviderInfo {
 	if s.App != nil {
 		return s.App.AvailableRuntimes()
 	}
-	return []alrt.ProviderInfo{{Kind: alrt.KindIndex, Title: "Index", Builtin: true, Ready: true}}
+	return []alrt.ProviderInfo{{Kind: alrt.KindIndex, Title: tx("内置执行者"), Builtin: true, Ready: true}}
 }
 
 func (s *Shell) readyRuntimes() []alrt.ProviderInfo {
@@ -89,9 +89,9 @@ func (s *Shell) nativeModel(v *wsView, tk *taskView) bool {
 }
 
 // runtimeGoneTitle names a configured runtime that cannot run now, and why.
-// The older executor is 旧版 Index, as its tasks' card has it
-// (legacyEnvName): 「Index（未安装）」 would be read as Index herself being
-// gone while she is there.
+// The older executor is 旧版 内置执行者, as its tasks' card has it
+// (legacyEnvName): 「内置执行者（未安装）」 alone would not say which of
+// the two executors is gone.
 func (s *Shell) runtimeGoneTitle(kind string) string {
 	name := s.runtimeTitle(kind)
 	if kind == "dsh" {
@@ -102,6 +102,12 @@ func (s *Shell) runtimeGoneTitle(kind string) string {
 
 func (s *Shell) runtimeTitle(kind string) string {
 	kind = alrt.NormalizeKind(kind)
+	if kind == alrt.KindIndex || kind == "dsh" {
+		// The built-in executor has one name of its own, never the
+		// assistant's: the user may have renamed her, and the older dsh
+		// plugin is the same executor.
+		return tx("内置执行者")
+	}
 	for _, r := range s.runtimeList() {
 		if r.Kind == kind && r.Title != "" {
 			if r.Mode == "native" {
@@ -114,12 +120,6 @@ func (s *Shell) runtimeTitle(kind string) string {
 		}
 	}
 	switch kind {
-	case alrt.KindIndex:
-		return "Index"
-	case "dsh":
-		// The built-in executor is Index, as she is everywhere else: one
-		// name for her, whoever reads the page.
-		return "Index"
 	case "pi":
 		return "Pi"
 	case "codex":
@@ -161,8 +161,8 @@ func (s *Shell) defaultRuntimeOptions(cur string, followLabel string) ([]rtOptio
 	foundCur := normCur == ""
 	for _, r := range s.readyRuntimes() {
 		lbl := r.Title
-		if followLabel == "" && r.Kind == alrt.KindIndex {
-			lbl += tx("（内置）")
+		if r.Kind == alrt.KindIndex || r.Kind == "dsh" {
+			lbl = s.runtimeTitle(r.Kind)
 		}
 		if r.Kind == normCur {
 			foundCur = true

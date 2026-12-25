@@ -146,6 +146,59 @@ func TestBotRoomAddress(t *testing.T) {
 	}
 }
 
+func TestRoomIndexRecipients(t *testing.T) {
+	r := Room{Members: []Member{{IndexID, "小助手"}, {"a", "Ben"}}}
+	ids := func(list []Member) (out string) {
+		for _, m := range list {
+			out += m.ID + ","
+		}
+		return out
+	}
+	if got, err := r.Recipients("大家好"); err != nil || ids(got) != IndexID+"," {
+		t.Fatal("Index does not answer by default", got, err)
+	}
+	if got, err := r.Recipients("@Ben 看看"); err != nil || ids(got) != "a," {
+		t.Fatal("named member did not answer", got, err)
+	}
+	if got, err := r.Recipients("@小助手 看看"); err != nil || ids(got) != IndexID+"," {
+		t.Fatal("Index by name", got, err)
+	}
+	if got, err := r.Recipients("@所有人 看看"); err != nil || ids(got) != IndexID+",a," {
+		t.Fatal("@所有人", got, err)
+	}
+	r.All = true
+	if got, err := r.Recipients("大家好"); err != nil || ids(got) != IndexID+",a," {
+		t.Fatal("everyone replies", got, err)
+	}
+	r.All = false
+	r.Members = r.Members[1:]
+	if got, err := r.Recipients("大家好"); err != nil || ids(got) != "a," {
+		t.Fatal("without Index the first member answers", got, err)
+	}
+}
+
+// 所有人 and everyone both reach everyone, whatever language the window is
+// in; English runs on into punctuation without a space.
+func TestRoomEveryoneBothLanguages(t *testing.T) {
+	r := Room{Members: []Member{{IndexID, "小助手"}, {"a", "Ben"}}}
+	ids := func(list []Member) (out string) {
+		for _, m := range list {
+			out += m.ID + ","
+		}
+		return out
+	}
+	for _, text := range []string{"@所有人 看看", "@everyone please look", "hello @everyone, thanks", "做完了 @everyone"} {
+		if got, err := r.Recipients(text); err != nil || ids(got) != IndexID+",a," {
+			t.Fatalf("%s got %v %v", text, got, err)
+		}
+	}
+	// A member whose name merely starts with everyone is still that member.
+	r.Members = append(r.Members, Member{"b", "everyoney"})
+	if got, err := r.Recipients("@everyoney 你好"); err != nil || ids(got) != "b," {
+		t.Fatalf("longer name should win: %v %v", got, err)
+	}
+}
+
 func TestBotMergePreviewAndUndo(t *testing.T) {
 	s := Store{Dir: t.TempDir(), Device: "test"}
 	b, err := s.CreateFrom("scribe", DirectoryBot{Name: "记录员", Soul: "记事", Notes: []string{"周一开会", "开会时间九点", "周二复盘"}})

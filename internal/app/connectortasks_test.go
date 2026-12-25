@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -38,15 +39,51 @@ func TestChatToolsAreTheBotsOwn(t *testing.T) {
 		allowed         []string
 		tools, brainSet string
 	}{
-		{"Index", "darwin", indexTools, "ask_user_question read glob grep write edit bash web_search web_fetch", ""},
-		{"Index on Windows", "windows", indexTools, "ask_user_question read glob grep write edit web_search web_fetch", "bash"},
+		{"Index", "darwin", indexTools, "ask_user_question read glob grep web_search web_fetch", ""},
+		{"Index on Windows", "windows", indexTools, "ask_user_question read glob grep web_search web_fetch", ""},
 		{"the coding bot", "darwin", []string{"web_search", "web_fetch", "memory_*", "card_*", "code_task"}, "ask_user_question read glob grep web_search web_fetch", "memory_* card_* code_task"},
 		{"patterns and real names", "darwin", []string{"web_*", "read", "edit"}, "ask_user_question read glob grep edit web_search web_fetch", ""},
+		{"a bot with hands", "darwin", []string{"write", "edit", "bash"}, "ask_user_question read glob grep write edit bash", ""},
+		{"a bot with hands on Windows", "windows", []string{"write", "edit", "bash"}, "ask_user_question read glob grep write edit", "bash"},
 		{"no whitelist", "darwin", nil, "ask_user_question read glob grep", ""},
 	} {
 		tools, rest := chatTools(tc.allowed, tc.goos)
 		if strings.Join(tools, " ") != tc.tools || strings.Join(rest, " ") != tc.brainSet {
 			t.Errorf("%s: %v, brain %v", tc.name, tools, rest)
+		}
+	}
+}
+
+// Index's external chat reads and searches, and hands anything that changes
+// files or runs commands to her brain with bot_task.
+func TestIndexChatLeavesHandsToTheBrain(t *testing.T) {
+	a := chatApp(t)
+	b, err := a.chatBot(bots.IndexID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"write", "edit", "bash"} {
+		if slices.Contains(b.tools, bad) {
+			t.Errorf("Index still has %s: %v", bad, b.tools)
+		}
+	}
+	for _, want := range []string{"ask_user_question", "read", "glob", "grep", "web_search", "web_fetch"} {
+		if !slices.Contains(b.tools, want) {
+			t.Errorf("Index lost %s: %v", want, b.tools)
+		}
+	}
+	if got := ChatCommands(); got != (runtime.GOOS == "darwin") {
+		t.Fatalf("ChatCommands = %v on %s", got, runtime.GOOS)
+	}
+	prompt := b.prompt(true, true)
+	for _, want := range []string{chatTaskTool, "不能改文件或运行命令"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("Index's prompt lacks %q:\n%s", want, prompt)
+		}
+	}
+	for _, bad := range []string{"改文件、运行命令和上网"} {
+		if strings.Contains(prompt, bad) {
+			t.Errorf("Index's prompt still claims %q:\n%s", bad, prompt)
 		}
 	}
 }

@@ -44,18 +44,18 @@ func OrgBlockedReason(why string) string { return strings.TrimPrefix(why, orgBlo
 // start in an organization workspace while another place holds its write
 // permission.
 func readOnlyRefusal(title string) string {
-	return "执行者「" + title + "」做不到只读。组织工作区现在只读（写入权在别处），请换一个能只读的执行者，比如 Index。"
+	return "执行者「" + title + "」做不到只读。组织工作区现在只读（写入权在别处），请换一个能只读的执行者，比如内置执行者。"
 }
 
 // executorTitle is the name the member knows an executor by, as the
-// runtime picker has it: the legacy kind is 旧版 Index, a native mode says
-// 本机.
+// runtime picker has it: the legacy kind is 旧版 内置执行者, a native mode
+// says 本机.
 func executorTitle(kind, title, mode string) string {
 	switch alrt.NormalizeKind(kind) {
 	case alrt.KindIndex:
-		return "Index"
+		return "内置执行者"
 	case "dsh":
-		return "旧版 Index"
+		return "旧版 内置执行者"
 	}
 	if title == "" {
 		title = kind

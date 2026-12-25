@@ -13,7 +13,9 @@ import (
 // askBox is a question before something is removed, closed or allowed.
 type askBox struct {
 	title, body, ok string
-	run             func()
+	// cancel names the way out in the question's own words ("" for 取消).
+	cancel string
+	run    func()
 	// consent is a question that allows something and removes nothing, so its
 	// answer is not drawn as a danger.
 	consent bool
@@ -60,7 +62,11 @@ func (s *Shell) askDialog(c *ui.Context, pal *palette) {
 			}
 		})
 		ui.Row(c).Shrink(0).Padding(12, 20).Gap(8).Justify(ui.End).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
-			if button(c, btnSecondary, tx("取消")).AutoFocus().Clicked() {
+			giveUp := tx("取消")
+			if q.cancel != "" {
+				giveUp = q.cancel
+			}
+			if button(c, btnSecondary, giveUp).AutoFocus().Clicked() {
 				open = false
 			}
 			kind := btnDanger
@@ -114,7 +120,7 @@ func (s *Shell) askRemoveWorkspace(v *wsView) {
 		return
 	}
 	s.ask = &askBox{
-		title: tx("移除这个工作区？"),
+		title: tx("移除这个项目？"),
 		body:  "「" + clipRunes(v.ws.Name, 60) + "」" + tx("的任务记录会一起删除，原来的文件夹保留。移除后的几秒内还可以撤销。"),
 		ok:    tx("移除"),
 		quiet: func(o *app.ConfirmOptions) { o.AskRemoveWorkspace = false },

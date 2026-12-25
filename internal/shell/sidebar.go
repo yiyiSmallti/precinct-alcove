@@ -239,8 +239,8 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette, sum waitSum) {
 				s.deviceSwitcher(c, pal)
 				ui.Box(c).Width(1).Height(18).Background(pal.hairline).Shrink(0)
 				n := len(s.workspaces)
-				folders := ui.Row(c).Height(36).Padding(0, 8).Gap(4).Shrink(0).Radius(radM).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(tx("工作区管理")).
-					Tooltip(txn("这台设备上有 %d 个工作区文件夹，点开查看或添加", n))
+				folders := ui.Row(c).Height(36).Padding(0, 8).Gap(4).Shrink(0).Radius(radM).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(tx("项目管理")).
+					Tooltip(txn("这台设备上有 %d 个项目文件夹，点开查看或添加", n))
 				if folders.Hovered() {
 					folders.Background(pal.hover)
 				}
@@ -990,7 +990,11 @@ func (s *Shell) indexRow(c *ui.Context, pal *palette, rail bool) {
 	r := rosterRow(c, pal, rosterEntry{key: "index-card", name: s.agentName(), line: line, at: at, tip: tip, rail: rail,
 		face: func() { s.indexPicture(c, rosterFace) }, on: page != "" && s.page == page, busy: work.running > 0})
 	if r.Clicked() {
-		s.openIndex()
+		if s.assistantPlugin() != "" {
+			s.openIndex()
+		} else {
+			s.page, s.prefs.tab = PageSettings, tabAgents
+		}
 	}
 }
 
@@ -1201,6 +1205,7 @@ func (s *Shell) botHeading(c *ui.Context, pal *palette) {
 	_, canMake := s.maker()
 	canImport := s.App != nil && s.PickBotFile != nil
 	canImportExternal := s.App != nil && !s.isRemote()
+	canGroup := s.App != nil && s.App.Bots != nil && !s.isRemote()
 	pendingImports := len(s.bots.imports)
 	ui.Row(c).Height(32).Padding(0, 0, 0, 8).Gap(4).AlignItems(ui.Center).Children(func() {
 		heading(c, "Bot", 16).SingleLine().Grow(1)
@@ -1237,11 +1242,17 @@ func (s *Shell) botHeading(c *ui.Context, pal *palette) {
 		if canImport {
 			ways++
 		}
+		if canGroup {
+			ways++
+		}
 		switch {
 		case ways > 1:
 			smallIconButton(c, pal, icPlus, tx("添加 Bot")).PopoverMenuButton(func(m *ui.Menu) {
 				if canMake && m.Item(tx("新 Bot")).Chosen() {
 					s.newBot()
+				}
+				if canGroup && m.Item(tx("新建群聊")).Chosen() {
+					s.openNewRoom()
 				}
 				if canImportExternal && m.Item(tx("从外部 Agent 配置导入…")).Chosen() {
 					s.openBotImport()
@@ -1266,21 +1277,57 @@ func (s *Shell) botHeading(c *ui.Context, pal *palette) {
 	})
 }
 
+// indexInRoster reports whether the sidebar lists Index: only while her
+// assistant plugin is here, or her runtime is listed but still getting
+// ready, never a row that opens a page nothing can be sent to.
+func (s *Shell) indexInRoster() bool {
+	return s.assistantPlugin() != "" || s.indexRuntime() == indexComing
+}
+
 // botRoster is the bots, one row each: Index on top, then the others, those
 // at work or waiting on the user first, then by when they last spoke. On the
-// rail each is its picture alone.
+// rail each is its picture alone. With no bot to list it says so and offers
+// 新 Bot rather than standing empty.
 func (s *Shell) botRoster(c *ui.Context, pal *palette, rail bool) {
+	entries := s.rosterEntries()
+	showIndex := s.indexInRoster()
 	ui.Scroll(c).Key("bots").Grow(1).Basis(0).MinHeight(0).Children(func() {
 		col := ui.Column(c).Padding(0, 8, 8).Gap(2)
 		if rail {
 			col.Padding(0, 0, 8).AlignItems(ui.Center)
 		}
 		col.Children(func() {
-			s.indexRow(c, pal, rail)
-			for _, ct := range s.sidebarBots() {
-				s.botRow(c, pal, ct, rail)
+			if showIndex {
+				s.indexRow(c, pal, rail)
+			}
+			for _, it := range entries {
+				if it.room != nil {
+					s.roomRow(c, pal, *it.room, rail)
+				} else {
+					s.botRow(c, pal, *it.contact, rail)
+				}
+			}
+			if !showIndex && len(entries) == 0 {
+				s.emptyBotRoster(c, pal, rail)
 			}
 		})
+	})
+}
+
+// emptyBotRoster is what the sidebar's bots say when there is none: one
+// short line and the way to make one.
+func (s *Shell) emptyBotRoster(c *ui.Context, pal *palette, rail bool) {
+	if rail {
+		if iconButton(c.Key("bots-empty-new"), pal, icPlus, tx("新 Bot"), false).Size(headBtn, headBtn).Tooltip(tx("还没有 Bot")).Clicked() {
+			s.newBot()
+		}
+		return
+	}
+	ui.Column(c).Key("bots-empty").Padding(16, 8).Gap(8).Children(func() {
+		ui.Text(c, tx("还没有 Bot")).FontSize(12.5).TextColor(pal.subtle)
+		if smallButton(c, btnSecondary, tx("新 Bot")).Clicked() {
+			s.newBot()
+		}
 	})
 }
 
@@ -1380,10 +1427,11 @@ type indexLoad struct {
 	fail *failure
 }
 
-// indexWork counts Index's own work: a bot's card or another executor's
-// task at work is not Index at work. A run that failed (a key the service
-// refused) stops being hers to name once a later turn of hers completed:
-// the model answered since, so what failed is that task's alone.
+// indexWork counts Index's own work on the built-in executor: a bot's
+// card, another executor's task or the user's own conversation on the
+// built-in executor is not Index at work. A run that failed (a key the
+// service refused) stops being hers to name once a later turn of hers
+// completed: the model answered since, so what failed is that task's alone.
 func (s *Shell) indexWork() indexLoad {
 	var w indexLoad
 	var through time.Time // when her latest turn that completed ended
@@ -1394,7 +1442,7 @@ func (s *Shell) indexWork() indexLoad {
 	var fails []failed
 	for _, v := range s.views {
 		for _, tk := range v.tasks {
-			if !onIndex(tk) {
+			if !onIndex(tk) || !s.indexOwnTask(v, tk) {
 				continue
 			}
 			st, has := s.statusOf(v, tk)

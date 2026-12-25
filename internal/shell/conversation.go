@@ -18,7 +18,6 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
-	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/runtime/events"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
@@ -57,14 +56,10 @@ func topBar(c *ui.Context, pal *palette, fn func()) ui.Element {
 	return r
 }
 
-// executorName is who carries a task out, as its slips name them: Index
-// by the name the user gave her, any other executor by its title.
+// executorName is who carries a task out, as its slips name them: the
+// executor's own title, never the assistant's name.
 func (s *Shell) executorName(tk *taskView) string {
-	kind := tk.meta.RuntimeKind()
-	if kind == "dsh" || alrt.NormalizeKind(kind) == alrt.KindIndex {
-		return s.agentName()
-	}
-	return s.runtimeTitle(kind)
+	return s.runtimeTitle(tk.meta.RuntimeKind())
 }
 
 // jsonString is one string field of a JSON object, or "".

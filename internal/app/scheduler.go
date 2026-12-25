@@ -18,6 +18,7 @@ import (
 const (
 	promptKind = "alcove.prompt"
 	cardKind   = "alcove.card"
+	directKind = "alcove.auto"
 )
 
 type schedulerState struct {
@@ -344,6 +345,14 @@ func (a *App) dispatchLocked(db *sched.Scheduler, immediate string) (*queueSlot,
 				if !a.Sidecars.HasBotsBrain() || a.cardBlocked(t) != "" {
 					continue
 				}
+			case directKind:
+				if a.autoClosed() {
+					continue
+				}
+				if !a.directJobValid(t) {
+					a.cancelDirectJob(db, t.ID)
+					continue
+				}
 			case promptKind:
 				entry = promptOf(t)
 				if q.holders[entry.queueSession] != nil || q.busyFolder(t.Folder) {
@@ -367,6 +376,10 @@ func (a *App) dispatchLocked(db *sched.Scheduler, immediate string) (*queueSlot,
 		}
 		if job.Kind == cardKind {
 			q.running.Go(func() { a.dispatchCard(db, job) })
+			continue
+		}
+		if job.Kind == directKind {
+			a.spawnDirect(db, job)
 			continue
 		}
 		slot := &queueSlot{owner: entry.queueSession, id: job.ID, lease: job.Active().Lease, users: 1, folder: job.Folder}

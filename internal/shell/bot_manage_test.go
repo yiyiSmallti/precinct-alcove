@@ -73,7 +73,7 @@ func TestBotManageDialog(t *testing.T) {
 	}
 	click("返回")
 	click("Bot 管理 · 导入目录")
-	click("Bot 管理 · 群聊")
-	until(t, tt, s, func() bool { return !s.bots.dialog.busy })
-	click("新建群聊")
+	if tt.HasText("Bot 管理 · 群聊") {
+		t.Fatal("group chats are still a tab of Bot management")
+	}
 }

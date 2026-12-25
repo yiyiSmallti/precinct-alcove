@@ -80,6 +80,7 @@ func (a *App) DropInbox(plugin string, gen int) {
 	defer f.mu.Unlock()
 	os.Remove(a.inboxPath(plugin))
 	os.Remove(a.legacyInboxPath(plugin))
+	a.dropAssistant(plugin)
 	delete(f.saved, plugin)
 	if f.dropped == nil {
 		f.dropped = map[string]int{}

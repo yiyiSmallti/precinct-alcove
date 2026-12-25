@@ -272,10 +272,10 @@ func (s *Shell) botMood(ct app.Contact) faceMood {
 	var latest *app.BoardItem
 	items := s.boardItems()
 	for i, it := range items {
-		if it.ReadOnly || it.Assignee != ct.ID || (it.Home != "" && ct.Home != it.Home) {
+		if it.ReadOnly || isOrchCard(it) || it.Assignee != ct.ID || (it.Home != "" && ct.Home != it.Home) {
 			continue
 		}
-		switch k, _ := itemMark(it); k {
+		switch k, _ := s.itemMark(it); k {
 		case markWait:
 			return faceWait
 		case markRun:

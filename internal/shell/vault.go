@@ -128,7 +128,7 @@ func (s *Shell) vaultComposer(c *ui.Context, pal *palette, f *vaultForm, stop fu
 			ui.Icon(c, icShield).Size(16, 16).TextColor(c.Theme().Accent)
 			title := tx("保险库")
 			if f.ask != nil {
-				title = tx("Index 需要凭证 · ") + f.ask.review.Entry.Name
+				title = tx("内置执行者需要凭证 · ") + f.ask.review.Entry.Name
 				if f.ask.review.UnlockOnly {
 					title = tx("解锁保险库 · ") + f.ask.review.Entry.Name
 				}
@@ -170,7 +170,7 @@ func (s *Shell) vaultComposer(c *ui.Context, pal *palette, f *vaultForm, stop fu
 					action := tx("解锁")
 					if f.create {
 						action = tx("创建保险库")
-						note(tx("凭证加密保存在本机，仅供当前工作区使用。请记住主密码，丢失后无法找回。"))
+						note(tx("凭证加密保存在本机，仅供当前项目使用。请记住主密码，丢失后无法找回。"))
 					} else {
 						note(tx("输入本机保险库的主密码。闲置 15 分钟后自动锁定。"))
 					}
@@ -232,7 +232,7 @@ func (s *Shell) vaultComposer(c *ui.Context, pal *palette, f *vaultForm, stop fu
 						}
 					})
 				default:
-					note(tx("仅限当前工作区 · 闲置 15 分钟后自动锁定。插入名称后，发送消息让 Index 申请调用。"))
+					note(tx("仅限当前项目 · 闲置 15 分钟后自动锁定。插入名称后，发送消息让内置执行者申请调用。"))
 					for _, e := range f.rows {
 						ui.Column(c).Key(e.Name).Gap(4).Padding(12).Radius(radL).Border(1, pal.hairline).Children(func() {
 							ui.Text(c, e.Name).FontSize(14).FontWeight(600)
@@ -320,7 +320,7 @@ func (f *vaultForm) collect(c *ui.Context, store *vault.Store, note func(string)
 	if e.URL != "" {
 		note(tx("请核对接口 · GET ") + e.URL)
 	}
-	note(tx("保存后，Index 只收到凭证名称。每次使用都需要你确认。"))
+	note(tx("保存后，内置执行者只收到凭证名称。每次使用都需要你确认。"))
 	for _, row := range f.rows {
 		if row.Name != e.Name {
 			continue
@@ -329,7 +329,7 @@ func (f *vaultForm) collect(c *ui.Context, store *vault.Store, note func(string)
 			errorNote(c, tx("已有同名凭证，类型或地址不同。请取消后使用其他名称。"))
 			return false, !button(c, btnSecondary, tx("取消")).Clicked()
 		}
-		note(tx("本工作区已有匹配的凭证，无需重新输入。"))
+		note(tx("本项目已有匹配的凭证，无需重新输入。"))
 		if button(c, btnPrimary, tx("使用已有凭证")).Clicked() {
 			return true, false
 		}
@@ -457,7 +457,7 @@ func (s *Shell) vaultCard(c *ui.Context, pal *palette, v *wsView, t *taskView) {
 			ui.Text(c, tx("以下内容将进入对话，请先检查是否含敏感信息。")).FontSize(12).TextColor(c.Theme().TextMuted)
 			ui.Scroll(c).MaxHeight(144).Children(func() { ui.Text(c, r.Preview).FontSize(13).Selectable() })
 		} else {
-			ui.Text(c, tx("Alcove 将携带凭证请求此地址。返回的正文由你决定是否分享给 Index。")).FontSize(12).TextColor(c.Theme().TextMuted)
+			ui.Text(c, tx("Alcove 将携带凭证请求此地址。返回的正文由你决定是否分享给内置执行者。")).FontSize(12).TextColor(c.Theme().TextMuted)
 		}
 		ui.Row(c).Gap(8).Children(func() {
 			if button(c, btnSecondary, deny).Clicked() {

@@ -12,7 +12,7 @@
 //     after the other (the second against the first's main); a directory
 //     replaced by a file (or a file by a directory) never merges; a merge
 //     writes through a symbolic link out of the folder.
-//  3. A conflict overwrites the folder's version, or one of 留工作区的 /
+//  3. A conflict overwrites the folder's version, or one of 留项目的 /
 //     用会话的 / 两份都留 leaves the wrong content (no 名字.会话修改-… copy),
 //     or writes the folder without write permission.
 //  4. A user's edit during a turn is overwritten, or not brought into the
@@ -498,7 +498,7 @@ func TestSessionLayers(t *testing.T) {
 	r.step("2 并行：同一行、同时结束，先合回的留在文件夹，后一个出冲突卡；两次合并的 main 先后两个版本", err, detail)
 
 	// ================= 3. 冲突 =================
-	// 留工作区的, on the conflict above.
+	// 留项目的, on the conflict above.
 	if loser != "" {
 		cs := session(ws, loser).Conflicts
 		err = nil
@@ -518,9 +518,9 @@ func TestSessionLayers(t *testing.T) {
 		if err == nil && read(filepath.Join(session(ws, loser).Mount, "line.txt")) != "同一行 "+winner+" 的\n" {
 			err = fmt.Errorf("the layer did not take the folder's version")
 		}
-		r.step("3 冲突：同一行，选「留工作区的」后文件夹不变，会话层跟上，合回继续", err, fmt.Sprintf("冲突 %v", cs))
+		r.step("3 冲突：同一行，选「留项目的」后文件夹不变，会话层跟上，合回继续", err, fmt.Sprintf("冲突 %v", cs))
 	} else {
-		r.skip("3 冲突：同一行，选「留工作区的」", "上一步没有出冲突")
+		r.skip("3 冲突：同一行，选「留项目的」", "上一步没有出冲突")
 	}
 
 	// A docx (binary) both sides changed: 用会话的.
@@ -688,10 +688,10 @@ func TestSessionLayers(t *testing.T) {
 	if err == nil {
 		err = a.ResolveLayerConflict(ctx, ws.ID, "u1", "/撤销乙.txt", layers.KeepWorkspace)
 		if st := session(ws, "u1"); err == nil && (st.State != layers.StateMerged || inFolder(ws, "撤销乙.txt") != "乙 第一行\n乙 用户后改\n乙 末行\n") {
-			err = fmt.Errorf("after 留工作区的: state %s 撤销乙=%q", st.State, inFolder(ws, "撤销乙.txt"))
+			err = fmt.Errorf("after 留项目的: state %s 撤销乙=%q", st.State, inFolder(ws, "撤销乙.txt"))
 		}
 	}
-	r.step("11 撤销这一轮：工作区后来又改过的文件出冲突卡，工作区的版本留在原处；选「留工作区的」后合回完成", err, fmt.Sprintf("冲突 %v", cs))
+	r.step("11 撤销这一轮：工作区后来又改过的文件出冲突卡，工作区的版本留在原处；选「留项目的」后合回完成", err, fmt.Sprintf("冲突 %v", cs))
 	if err == nil {
 		if uerr := a.UndoLayerTurn(ctx, ws.ID, "u1"); !errors.Is(uerr, layers.ErrNothingToUndo) {
 			err = fmt.Errorf("a third undo answered %v, want nothing to undo", uerr)
@@ -762,7 +762,7 @@ func TestSessionLayers(t *testing.T) {
 	r.step("4 带入：任务有自己的权限档位（确认每一步，执行者按「"+permission.Labels[permission.Norm(tier)]+"」跑），排在运行中这一轮后面的消息不带入；下一轮才带入", err, "")
 
 	// A turn whose merge back met conflict cards, settled 用会话的 on one
-	// file and 留工作区的 on another: undoing it gives the first back what the
+	// file and 留项目的 on another: undoing it gives the first back what the
 	// folder held before 用会话的 (the user's version), leaves the second as
 	// the folder kept it, and takes the turn's other change back.
 	for name, body := range map[string]string{"撤销戊.txt": "戊 原文\n", "撤销庚.txt": "庚 原文\n", "撤销己.txt": "己 原文\n"} {
@@ -798,7 +798,7 @@ func TestSessionLayers(t *testing.T) {
 	if st := session(ws, "u3"); err == nil && (inFolder(ws, "撤销戊.txt") != "戊 用户改\n" || inFolder(ws, "撤销庚.txt") != "庚 用户改\n" || inFolder(ws, "撤销己.txt") != "己 原文\n" || st.State != layers.StateMerged) {
 		err = fmt.Errorf("after undo %s state %s conflicts %v", settledDetail, st.State, st.Conflicts)
 	}
-	r.step("11 撤销这一轮：合回时出过冲突卡的一轮也能撤销：「用会话的」那份换回当时工作区的版本，「留工作区的」不动，这一轮别的改动撤回", err, settledDetail)
+	r.step("11 撤销这一轮：合回时出过冲突卡的一轮也能撤销：「用会话的」那份换回当时工作区的版本，「留项目的」不动，这一轮别的改动撤回", err, settledDetail)
 
 	// A turn not merged back yet whose conflict card wrote 用会话的 into the
 	// folder for two of its three files: undoing it puts the folder's own
@@ -852,9 +852,9 @@ func TestSessionLayers(t *testing.T) {
 		err = a.ResolveLayerConflict(ctx, ws.ID, "u4", "/撤销癸.txt", layers.KeepWorkspace)
 	}
 	if st := session(ws, "u4"); err == nil && (st.State != layers.StateMerged || inFolder(ws, "撤销癸.txt") != "癸 用户再改\n" || inFolder(ws, "撤销辛.txt") != "辛 用户改\n") {
-		err = fmt.Errorf("after 留工作区的: state %s 癸=%q 辛=%q", st.State, inFolder(ws, "撤销癸.txt"), inFolder(ws, "撤销辛.txt"))
+		err = fmt.Errorf("after 留项目的: state %s 癸=%q 辛=%q", st.State, inFolder(ws, "撤销癸.txt"), inFolder(ws, "撤销辛.txt"))
 	}
-	r.step("11 撤销这一轮：还没合回、冲突卡上已「用会话的」写进工作区的一轮，撤销后工作区换回自己的版本；之后又改过的出冲突卡，选「留工作区的」后合回完成", err, fmt.Sprintf("冲突 %v", cs4))
+	r.step("11 撤销这一轮：还没合回、冲突卡上已「用会话的」写进工作区的一轮，撤销后工作区换回自己的版本；之后又改过的出冲突卡，选「留项目的」后合回完成", err, fmt.Sprintf("冲突 %v", cs4))
 
 	// A directory replaced by a file of the same name, and a file by a
 	// directory: the merge back's preflight must not take them for changes

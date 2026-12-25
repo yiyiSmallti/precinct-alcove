@@ -102,7 +102,7 @@ func (s *Shell) issueDetailPane(c *ui.Context, pal *palette, d *issues.Issue) {
 					s.startIssueTask(*d, nil, "", "")
 				}
 				if len(s.workspaces) > 1 {
-					s.issueWorkspacePicker(c, pal, "detail-ws", tx("在指定的工作区开任务"), "", func(id string) { s.startIssueTask(*d, nil, "", id) })
+					s.issueWorkspacePicker(c, pal, "detail-ws", tx("在指定的项目开任务"), "", func(id string) { s.startIssueTask(*d, nil, "", id) })
 				}
 			})
 

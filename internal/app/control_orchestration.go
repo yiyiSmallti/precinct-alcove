@@ -580,7 +580,7 @@ func workerStart(ctx context.Context, q *controlCall) (any, error) {
 		return nil, refuse("invalid_argument", "", "%s", why)
 	}
 	if q.str("permission") != "" && agent != indexAgent {
-		return nil, refuse("invalid_argument", "", "--permission 只用于 Index 执行者")
+		return nil, refuse("invalid_argument", "", "--permission 只用于内置执行者")
 	}
 	if (q.str("task") == "") == (q.str("spec") == "") {
 		return nil, refuse("invalid_argument", "", "--task 和 --spec 写一个，也只能写一个")

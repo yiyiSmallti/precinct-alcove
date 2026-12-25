@@ -467,9 +467,9 @@ func (s *Shell) portsPanelBody(c *ui.Context, pal *palette, v *wsView) {
 			external = append(external, p)
 		}
 	}
-	s.portSection(c, pal, v, "active", tx("当前工作区"), active, true)
+	s.portSection(c, pal, v, "active", tx("当前项目"), active, true)
 	if len(other) > 0 {
-		s.portSection(c, pal, v, "other", tx("其他工作区"), other, false)
+		s.portSection(c, pal, v, "other", tx("其他项目"), other, false)
 	}
 	if len(external) > 0 {
 		s.portSection(c, pal, v, "external", tx("外部与容器"), external, false)
@@ -504,7 +504,7 @@ func (s *Shell) portSection(c *ui.Context, pal *palette, v *wsView, group, title
 	}
 	if len(list) == 0 {
 		if active && !s.ports.scanning && s.ports.unavailable == "" {
-			ui.Text(c, tx("当前工作区还没有监听的端口")).FontSize(11.5).TextColor(pal.subtle).Padding(0, 8)
+			ui.Text(c, tx("当前项目还没有监听的端口")).FontSize(11.5).TextColor(pal.subtle).Padding(0, 8)
 		}
 		return
 	}
@@ -655,7 +655,7 @@ func portOwnerLabel(p ports.Port) string {
 		if name := portOwnerDetail(p); name != "" {
 			return name
 		}
-		return tx("工作区")
+		return tx("项目")
 	default:
 		return tx("外部进程")
 	}
@@ -703,7 +703,7 @@ func portProtocolLabel(protocol ports.Protocol) string {
 func portKindLabel(kind ports.Kind) string {
 	switch kind {
 	case ports.KindWorkspace:
-		return tx("工作区")
+		return tx("项目")
 	case ports.KindContainer:
 		return tx("容器或转发")
 	}

@@ -28,7 +28,10 @@ const (
 	orchNoteKind = "alcove.orch.note"
 	orchGateKind = "alcove.orch.gate"
 	orchKeepKind = "alcove.orch.keep"
-	workerKind   = "alcove.worker"
+	// orchCardsKind marks a run made after orchestration moved its board
+	// rows to real cards. A run without it keeps the old rows until it ends.
+	orchCardsKind = "alcove.orch.cards"
+	workerKind    = "alcove.worker"
 )
 
 // A task's status, as the CLI says it.
@@ -102,8 +105,9 @@ type workerEnd struct {
 }
 
 type orchState struct {
-	mu  sync.Mutex // one command that reads and then writes at a time
-	box Mailbox
+	mu    sync.Mutex // one command that reads and then writes at a time
+	box   Mailbox
+	cards sync.Mutex // serializes the one-way sync into the board store
 
 	watch   sync.Mutex // guards the fields below
 	workers map[string]*workerWatch
@@ -111,6 +115,7 @@ type orchState struct {
 	waiters map[string]int  // addresses a check --wait listens on
 	sending map[string]bool // sessions a wake-up is on its way to
 	rows    []PanelTask     // the board's, as of the last step
+	legacy  map[string]bool // runs made before card markers, shown as old rows
 }
 
 // cmdError is a refusal the CLI shows with its code and what to do next.
@@ -177,7 +182,8 @@ type orchView struct {
 	bound      map[string]string // address -> run
 	leader     map[string]string // run -> address
 	kept       map[string]bool
-	keepAll    bool // the user has finished workers stay open
+	carded     map[string]bool // runs made with real board cards
+	keepAll    bool            // the user has finished workers stay open
 }
 
 func read[T any](t sched.Task) (v T) {
@@ -200,12 +206,17 @@ func (a *App) orchestrated() (*orchView, error) {
 	if err != nil {
 		return nil, err
 	}
-	v := &orchView{db: db, byTask: map[string]*orchTaskState{}, bound: map[string]string{}, leader: map[string]string{}, kept: map[string]bool{}}
+	v := &orchView{db: db, byTask: map[string]*orchTaskState{}, bound: map[string]string{}, leader: map[string]string{}, kept: map[string]bool{}, carded: map[string]bool{}}
 	for _, t := range db.List(orchRunKind) {
 		v.runs = append(v.runs, orchRunState{read[orchRun](t), t})
 	}
 	if len(v.runs) == 0 {
 		return v, nil
+	}
+	for _, t := range db.List(orchCardsKind) {
+		if t.State == sched.Queued && t.Payload == "true" {
+			v.carded[t.Session] = true
+		}
 	}
 	v.keepAll = a.orchLimits().KeepWorkers
 	for _, t := range db.List(orchBindKind) {
@@ -430,6 +441,9 @@ func (a *App) createRun(v *orchView, c orchCaller, request, objective string) (o
 	}
 	r := orchRun{ID: requestID("run_", request), Objective: objective, Workspace: c.Workspace}
 	if _, err := record(v.db, orchRunKind, r.ID, r.ID, r); err != nil {
+		return r, err
+	}
+	if _, err := record(v.db, orchCardsKind, "orchcards_"+r.ID, r.ID, true); err != nil {
 		return r, err
 	}
 	return r, a.bindRun(v, c, request, r.ID)

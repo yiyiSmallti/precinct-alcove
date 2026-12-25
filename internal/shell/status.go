@@ -55,6 +55,9 @@ const (
 	wordDone       = "已完成"
 	wordReadOnly   = "只读"
 	wordQueued     = "排队中"
+	// wordHandWait is a bot's card that waits for the cards it handed on to
+	// other members of its group: under way, nothing for the user to do.
+	wordHandWait = "等群里的活"
 	// wordWaitRuntime is a task whose prompt waits for its runtime to restart
 	// on a new spec, when the tasks running on it are done.
 	wordWaitRuntime = "等待运行时"

@@ -122,6 +122,12 @@ type BotService interface {
 	CreateCard(ctx context.Context, plugin, by string, card CardInput) (any, error)
 	// UpdateCard is the brain moving a card it holds.
 	UpdateCard(ctx context.Context, plugin string, u CardUpdate) (any, error)
+	// CheckCard is the checker accepting a card that waits for it. by is
+	// "index" or "bot:<id>".
+	CheckCard(ctx context.Context, plugin, id, by, verdict, note string) (any, error)
+	// AdoptCard registers work a brain runs itself on its own card: by is
+	// "index" or "bot:<id>", key deduplicates repeated calls.
+	AdoptCard(ctx context.Context, plugin string, req AdoptCardRequest) (any, error)
 	ListCards(ctx context.Context, assignee string) (any, error)
 	// Hands serves a card's hands (devices.candidates, sandbox.open,
 	// sandbox.exec, sandbox.read/write/list, sandbox.close,
@@ -162,16 +168,38 @@ type BotInfo struct {
 	// alcove_bots.member_bots_take_code_issues is on); empty otherwise.
 	OrgIssueRepos []string `json:"orgIssueRepos,omitempty"`
 	Assign        []string `json:"-"`
+	// Rooms are the project groups the bot is a member of and, in each,
+	// the members it may hand work to (cards.create with for, while it
+	// holds a card of that group). It changes nothing outside the group:
+	// Permissions.Assign stays as it was.
+	Rooms []RoomPeers `json:"rooms,omitempty"`
 	// Permissions carries what the brain needs of them (assign).
 	Permissions struct {
 		Assign []string `json:"assign"`
 	} `json:"permissions"`
 }
 
+// RoomPeers is one project group as a bot's brain sees it: the group's
+// goal and who in it the bot may hand work to. Peers are the members it
+// may give a card to (everyone but itself); Index among them takes no
+// card this way, so she is left out of Peers and said in HasIndex.
+type RoomPeers struct {
+	RoomID   string   `json:"roomId"`
+	Name     string   `json:"name"`
+	Goal     string   `json:"goal,omitempty"`
+	Paused   bool     `json:"paused,omitempty"`
+	Members  []string `json:"members"`
+	Peers    []string `json:"peers"`
+	HasIndex bool     `json:"hasIndex,omitempty"`
+}
+
 // CardInput is a card a brain makes.
 type CardInput struct {
 	Title       string     `json:"title"`
 	Body        string     `json:"body,omitempty"`
+	DoneMeans   string     `json:"doneMeans,omitempty"`
+	UserWords   string     `json:"userWords,omitempty"`
+	Needs       []string   `json:"needs,omitempty"`
 	Assignee    string     `json:"assignee"`
 	ParentID    string     `json:"parentId,omitempty"`
 	WorkspaceID string     `json:"workspaceId,omitempty"`
@@ -179,6 +207,45 @@ type CardInput struct {
 	// Project: the organisation's Index hands a code Issue on (ADR 0011
 	// C5); the card runs in the workspace that holds its repository.
 	Project *board.Project `json:"project,omitempty"`
+	// Room is the project group (room id) the card is given in.
+	Room string `json:"room,omitempty"`
+	// For is the card the brain holds (by = bot:<id>) that asks a member
+	// of its group for this one; the host reads the group from it and sets
+	// the brain as this card's checker. Blocks says For waits for this
+	// card before it goes on.
+	For    string `json:"for,omitempty"`
+	Blocks bool   `json:"blocks,omitempty"`
+}
+
+// RoomMilestoneRequest is a plugin's edit of a project group's key point
+// (rooms.milestone). By must be a bot in the group; Action is add, rename
+// or waiting (waiting/done milestones and confirming done are the owner's).
+type RoomMilestoneRequest struct {
+	RoomID      string `json:"roomId"`
+	MilestoneID string `json:"milestoneId,omitempty"`
+	By          string `json:"by"`
+	Action      string `json:"action"`
+	Title       string `json:"title,omitempty"`
+}
+
+// RoomService is the host side of a project group's room requests
+// (rooms.get, rooms.milestone); by must be a member of the group.
+type RoomService interface {
+	RoomGet(ctx context.Context, plugin, by, id string) (any, error)
+	RoomMilestone(ctx context.Context, plugin string, q RoomMilestoneRequest) (any, error)
+}
+
+// AdoptCardRequest is a card a brain adopts: work it runs on the card
+// itself, with key as its stable idempotency key.
+type AdoptCardRequest struct {
+	By          string `json:"by"`
+	Key         string `json:"key"`
+	Title       string `json:"title"`
+	Body        string `json:"body,omitempty"`
+	DoneMeans   string `json:"doneMeans,omitempty"`
+	UserWords   string `json:"userWords,omitempty"`
+	WorkspaceID string `json:"workspaceId,omitempty"`
+	Executor    string `json:"executor,omitempty"`
 }
 
 // CardUpdate is a brain's change of a card: the state its Ticket is in, an
@@ -551,9 +618,10 @@ var PanelTaskStates = map[string]string{
 
 // Deliverable is what a finished panel task produced.
 type Deliverable struct {
-	Kind    string `json:"kind"` // diff | files | pr | revision | text
-	Summary string `json:"summary"`
-	URL     string `json:"url,omitempty"` // http(s) only, opened in the system browser
+	Kind    string   `json:"kind"` // diff | files | pr | revision | text
+	Summary string   `json:"summary"`
+	URL     string   `json:"url,omitempty"` // http(s) only, opened in the system browser
+	Paths   []string `json:"paths,omitempty"`
 }
 
 // PanelAction is one button on a panel task.
@@ -709,7 +777,11 @@ var methodCaps = map[string]string{
 	"bots.post":                  "bots",
 	"cards.create":               "bots",
 	"cards.update":               "bots",
+	"cards.check":                "bots",
+	"cards.adopt":                "bots",
 	"cards.list":                 "bots",
+	"rooms.get":                  "bots",
+	"rooms.milestone":            "bots",
 	"devices.candidates":         "bots",
 	"sandbox.open":               "bots",
 	"sandbox.exec":               "bots",
@@ -1248,7 +1320,8 @@ func (a *api) Request(ctx context.Context, method string, raw json.RawMessage) (
 			return nil, unavailable(method)
 		}
 		return personalRequest(ctx, svc.Personal, p.name, method, raw)
-	case "bots.list", "bots.post", "bots.make", "cards.create", "cards.update", "cards.list",
+	case "bots.list", "bots.post", "bots.make", "cards.create", "cards.update", "cards.check", "cards.adopt", "cards.list",
+		"rooms.get", "rooms.milestone",
 		"devices.candidates", "sandbox.open", "sandbox.exec", "sandbox.read", "sandbox.write", "sandbox.list", "sandbox.close", "card.task.start":
 		if svc.Bots == nil {
 			return nil, unavailable(method)

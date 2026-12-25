@@ -178,7 +178,7 @@ func (s *Shell) cliChip(c *ui.Context, pal *palette, v *wsView, program string, 
 			selectOne(tx("终端沙箱"), &sandbox, []termsess.Choice{{Value: "on", Label: tx("开启")}})
 			d.Sandbox = sandbox == "on"
 		}
-		ui.Text(c, tx("仅用于此工作区新建的 CLI 会话")).FontSize(11).TextColor(c.Theme().TextMuted)
+		ui.Text(c, tx("仅用于此项目新建的 CLI 会话")).FontSize(11).TextColor(c.Theme().TextMuted)
 	})
 }
 

@@ -54,13 +54,15 @@ struct ConversationScreen: View {
         .environment(\.chatAgent, model.task(conversation.workspace, conversation.session).map { model.contact(for: model.agentKey(conversation.workspace, $0)) })
     }
 
-    /// Index, or the runtime / terminal program that runs this conversation.
+    /// The runtime / terminal program that runs this conversation: the
+    /// built-in executor by its own name, never Index's (hers is her
+    /// conversation, not a task of the executor's).
     private var agent: String {
         if model.isTerminal(conversation.workspace, conversation.session) {
             return model.terminalTitle(conversation.workspace, conversation.session)
         }
         let kind = model.task(conversation.workspace, conversation.session)?.runtimeKind ?? "dsh"
-        return kind == "dsh" ? model.agentName : model.runtimeTitle(kind)
+        return model.runtimeTitle(kind)
     }
 }
 
@@ -352,7 +354,13 @@ struct Composer: View {
     enum Mode {
         case new(Binding<NewTarget>)
         case follow(TaskTranscript)
+        /// 消息's own composer where the desktop has Index's conversation:
+        /// the message goes to her (remote.bot.send), and her page opens.
+        case butler
     }
+
+    /// Whether this composer writes to the butler.
+    var toButler: Bool { if case .butler = mode { return true }; return false }
 
     @Environment(AppModel.self) var model
     var mode: Mode
@@ -383,6 +391,7 @@ struct Composer: View {
             HStack(alignment: .bottom, spacing: 8) {
                 // A new conversation goes out with the desktop's defaults;
                 // where, who, the mode and the model wait behind one button.
+                // The butler's conversation takes none of them.
                 if case .new(let target) = mode, !model.readOnly { NewOptionsButton(target: target) }
                 if canWrite { VisualMenu(draft: $draft) }
                 field.padding(.vertical, 7)
@@ -455,7 +464,12 @@ struct Composer: View {
         return nil
     }
 
-    private var canWrite: Bool { (model.synced || canQueue) && !model.readOnly && blockReason == nil && destination != nil }
+    var canWrite: Bool {
+        // Her conversation has no mailbox: a message to the butler goes now
+        // or stays as a draft.
+        if toButler { return model.synced && model.online && !model.readOnly && model.hasButler }
+        return (model.synced || canQueue) && !model.readOnly && blockReason == nil && destination != nil
+    }
 
     private var isNew: Bool { if case .new = mode { return true } else { return false } }
 
@@ -504,11 +518,18 @@ struct Composer: View {
 
     private var placeholder: String {
         if model.readOnly { return String(localized: "这部手机只有只读权限") }
+        if toButler {
+            if !model.online { return String(localized: "连上电脑后才能发送") }
+            return model.composerTarget.placeholder
+        }
         if !model.online { return canQueue && destination != nil ? String(localized: "离线，发送后等待重连") : String(localized: "连上电脑后才能发送") }
         if let why = blockReason { return why }
         if case .new(let target) = mode {
             let kind = target.wrappedValue.kind
-            return String(localized: "给 \(model.runsOnIndex(kind) ? model.agentName : model.runtimeTitle(kind)) 发消息…")
+            // A new conversation runs on an executor: the built-in one is
+            // named as that, never as the butler (hers is her conversation).
+            let who = model.runsOnIndex(kind) ? String(localized: "内置执行者") : model.runtimeTitle(kind)
+            return String(localized: "给 \(who) 发消息…")
         }
         if case .follow(let t) = mode, model.isTerminal(t.workspaceID, t.sessionID) {
             return String(localized: "发给 \(model.terminalTitle(t.workspaceID, t.sessionID))…")
@@ -560,7 +581,7 @@ struct WhoChip: View {
             Picker("由谁来做", selection: $target.kind) {
                 Text("电脑默认").tag("")
                 ForEach(model.providers) { p in
-                    Text(p.readOnly == true ? String(localized: "\(p.title)（只读）") : p.title).tag(p.kind)
+                    Text(p.readOnly == true ? String(localized: "\(p.displayTitle)（只读）") : p.displayTitle).tag(p.kind)
                 }
             }
         } label: {

@@ -504,6 +504,11 @@ func (s *Shell) openInboxLocked(plugin string) {
 		}
 		return
 	}
+	if strings.HasPrefix(plugin, pageRoom) {
+		s.page = plugin
+		s.loadContacts()
+		return
+	}
 	if _, ok := s.installed(plugin); ok {
 		if plugin == s.assistantPlugin() {
 			s.chat(plugin).toLatest = true
@@ -562,7 +567,30 @@ func (s *Shell) sendInbox(plugin string, c *chat, text string) {
 		c.toLatest = true
 	}
 	s.saveChat(plugin, c)
+	if s.App != nil && plugin == s.assistantPlugin() {
+		s.App.RecordInboxInput(plugin, o.id, o.text, o.ts, o.files)
+	}
 	s.deliver(plugin, o)
+}
+
+// InboxSent shows a message another device sent to the assistant in the
+// window's conversation view, as if it had been typed here.
+func (s *Shell) InboxSent(plugin, id, text string, ts time.Time, files []sidecar.InboxFile) {
+	if s.App == nil {
+		return
+	}
+	s.post(func() {
+		c := s.chat(plugin)
+		for _, e := range c.entries {
+			if e.out != nil && e.out.id == id {
+				return
+			}
+		}
+		o := &outgoing{id: id, text: text, files: files, ts: ts, state: outDelivered}
+		c.entries = append(c.entries, &chatEntry{out: o})
+		c.waiting = time.Now()
+		s.saveChat(plugin, c)
+	})
 }
 
 // deliver (under mu) sends o and records the outcome. The plugin treats a
@@ -583,6 +611,9 @@ func (s *Shell) deliver(plugin string, o *outgoing) {
 			o.state = outDelivered
 			for _, f := range o.files {
 				s.releaseImage(f.Path)
+			}
+			if s.App != nil && plugin == s.assistantPlugin() {
+				s.App.MarkInboxInputDelivered(plugin, o.id)
 			}
 			s.saveChat(plugin, ch)
 			ch.waiting = time.Now()
@@ -1044,10 +1075,10 @@ var capNames = map[string]string{
 	"inbox":               "在对话里给你发消息",
 	"background":          "在你不用它的时候也在后台跑",
 	"runtime_launch_hook": "在执行者启动前准备好环境变量",
-	"workspace_hook":      "知道你新建、打开和删掉了哪些工作区",
+	"workspace_hook":      "知道你新建、打开和删掉了哪些项目",
 	"provider_endpoint":   "接入一个模型服务",
-	"workspace_session":   "在它自己管的工作区里跑任务",
-	"workspace_task":      "请你挑一个工作区跑它的任务，每次都问你",
+	"workspace_session":   "在它自己管的项目里跑任务",
+	"workspace_task":      "请你挑一个项目跑它的任务，每次都问你",
 	"task_source":         "往任务面板里加卡片，也读你在面板上的改动",
 	"session_export":      "读它管的组织工作区里的对话，传到组织的会话仓库（本机先去掉敏感信息）",
 	"code_delivery":       "用你本机的 git 凭据把组织的提交推到 Issue 的分支，并读交付状态",

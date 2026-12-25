@@ -198,7 +198,7 @@ func (s *Shell) runExtension(r host.Installed, id, event string) {
 			continue
 		}
 		if !s.extensionAvailable(cmd) {
-			s.notice = tx("请先选择工作区")
+			s.notice = tx("请先选择项目")
 			return
 		}
 		s.extensionLog(r.Name + " · " + event + " " + cmd.ID)

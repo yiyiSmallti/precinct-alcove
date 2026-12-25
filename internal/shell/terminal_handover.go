@@ -133,7 +133,7 @@ func (s *Shell) convertToTask(v *wsView, tk *taskView) {
 	if tk.meta.Worktree == nil && s.App.UsesLayers(v.ws.ID) {
 		// The task would run in a session layer, not in the folder the
 		// terminal worked in.
-		ts.err = tx("这个工作区的任务在会话层里跑，终端会话还不能转成任务")
+		ts.err = tx("这个项目的任务在会话层里跑，终端会话还不能转成任务")
 		return
 	}
 	if k == nil {

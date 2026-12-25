@@ -69,7 +69,7 @@ func TestBoardFlowNewTask(t *testing.T) {
 	tt.Key(ui.Cmd, ui.Key2)
 	tt.Frame()
 	boardClick(t, tt, "新建")
-	boardClick(t, tt, "交给 Index")
+	boardClick(t, tt, "交给 内置执行者")
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if v.draftRuntime != "" || !strings.HasPrefix(v.draft, draft+"\n\n") || !strings.Contains(v.draft, "核对安装包签名") || len(v.tasks) != 1 || v.current != "" {
@@ -84,7 +84,7 @@ func TestBoardFlowSearchAndClear(t *testing.T) {
 	s.addTask(v, tasks.Task{ID: "chat-137", Title: "整理季度会议纪要", Runtime: "index"})
 	s.addTask(v, tasks.Task{ID: "chat-138", Title: "整理另外一场会议", Runtime: "index"})
 	s.page = PageTasks
-	s.setBoardFilters(boardFilters{States: []string{"new"}, Bots: []string{"Index"}})
+	s.setBoardFilters(boardFilters{States: []string{"new"}, Bots: []string{"内置执行者"}})
 	s.mu.Unlock()
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyF)
@@ -108,7 +108,7 @@ func TestBoardFlowSearchAndClear(t *testing.T) {
 	if page != PageTasks {
 		t.Fatal("multiple results opened a task")
 	}
-	tt.Type(" CHAT-137 index")
+	tt.Type(" CHAT-137 内置执行者")
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()

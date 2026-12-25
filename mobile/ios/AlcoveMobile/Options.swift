@@ -127,7 +127,7 @@ struct ConversationInfoSheet: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(task?.title.isEmpty == false ? task!.title : String(localized: "新会话"))
                                 .font(.headline).foregroundStyle(Pc.ink).lineLimit(2)
-                            Text("\(task.map { model.agentTitle(c.workspace, $0) } ?? model.agentName) · \(model.place(c.workspace))")
+                            Text("\(task.map { model.agentTitle(c.workspace, $0) } ?? model.runtimeTitle(Permission.indexKind)) · \(model.place(c.workspace))")
                                 .font(.subheadline).foregroundStyle(Pc.ink3).lineLimit(1)
                             if let dir = model.workspace(c.workspace)?.dir {
                                 Text(dir).font(.pcMonoSmall).foregroundStyle(Pc.ink3).lineLimit(1).truncationMode(.middle)

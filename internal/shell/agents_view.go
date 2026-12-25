@@ -297,14 +297,15 @@ func (s *Shell) agentSettings(c *ui.Context, pal *palette) {
 	s.statusHookSettings(c, pal)
 }
 
-// indexRuntimeRow is Index in the list of executors, first and marked 内置:
-// the one 新任务默认用 offers above is in the list it is picked from.
+// indexRuntimeRow is the built-in executor in the list of executors, first
+// and marked 内置: the one 新任务默认用 offers above is in the list it is
+// picked from.
 func (s *Shell) indexRuntimeRow(c *ui.Context, pal *palette) {
 	ui.Row(c).Key("agent:index").Padding(12, 0).Gap(12).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
-		s.indexPicture(c, 32)
+		builtinExecutorMark(c, 32)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, s.agentName()).FontSize(13.5).FontWeight(600)
+				ui.Text(c, s.runtimeTitle(alrt.KindIndex)).FontSize(13.5).FontWeight(600)
 				tag(c, pal, tx("内置"))
 			})
 			status(c, pal, markDone, tx("随 Alcove 安装和更新"))

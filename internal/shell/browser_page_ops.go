@@ -63,7 +63,7 @@ func browserEffects(ctx context.Context, page *mygo.Page, before string, value a
 }
 
 // errUnseenPage: a page no pane has shown yet has no size to draw at.
-var errUnseenPage = errors.New("这个标签页还没有在窗口里显示过，暂时不能截图。请用 tab_switch 切到它；工作区不在屏幕上时请让用户打开，或改用 snapshot")
+var errUnseenPage = errors.New("这个标签页还没有在窗口里显示过，暂时不能截图。请用 tab_switch 切到它；项目不在屏幕上时请让用户打开，或改用 snapshot")
 
 type pageMetrics struct {
 	X, Y          float64

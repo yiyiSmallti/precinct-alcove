@@ -9,6 +9,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
+
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 )
 
 type chatEditor struct {
@@ -82,6 +84,9 @@ func (s *Shell) mentionChoices(v *wsView, t *taskView, q string) []mention {
 		}
 	}
 	for _, ct := range s.bots.contacts {
+		if ct.Source == bots.SourceLocalAgent {
+			continue
+		}
 		add(mention{"Bot", ct.Name, ct.Home + "/" + ct.ID})
 	}
 	if v != nil {

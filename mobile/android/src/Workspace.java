@@ -19,6 +19,20 @@ final class Workspace {
   int group;
   String openBot;
   LinearLayout botBody;
+  // The last line of Index's conversation as the computer told it, for
+  // her row in 消息; null before that.
+  JSONObject butlerLast;
+  // The computer butlerLast was asked of, null before: another computer's
+  // Index has a conversation of her own.
+  String butlerAsked;
+  // The group chat page open, its message list, and the messages not sent yet.
+  String openRoom;
+  LinearLayout roomHead, roomBody, roomMentions;
+  ScrollView roomScroll;
+  EditText roomInput;
+  // What the page read last, and whether it sat at its newest message.
+  private JSONObject roomRead;
+  private boolean roomAtBottom = true;
 
   Workspace(MainActivity a) {
     this.a = a;
@@ -39,45 +53,76 @@ final class Workspace {
     return current.isEmpty() && !spaces.isEmpty() ? spaces.get(0).optString("id") : current;
   }
 
+  // 消息's own composer. To Index's conversation where the computer has it
+  // (RuntimeNames.composer): a message goes to her by bot.send, and her
+  // page opens; nothing of a task's is shown. Else it starts a task on the
+  // built-in executor, with the task's options.
   void quick() {
+    RuntimeNames.ComposerTarget target = RuntimeNames.composer(a.state, a.pc.indexName());
     String id = defaultWorkspace();
-    if (id.isEmpty()) return;
-    EditText field = a.editor(tr("给 Index 发消息…"));
+    if (!target.butler && id.isEmpty()) return;
+    EditText field = a.editor(target.hint());
     editing = field;
-    String key = Outbox.key(a.computer(), id, "");
+    String key = Outbox.key(a.computer(), target.butler ? "bot:" + RuntimeNames.BUTLER_BOT : id, "");
     field.setText(a.mail.draft(key));
     a.pc.watch(field, s -> a.mail.draft(key, s));
     a.pc.composer(
         field,
-        () -> {
-          runtime = "index";
-          permission = null;
-          a.chat(id, "", tr("新建会话"));
-          c.chatOptions();
-        },
+        target.showsTaskOptions()
+            ? () -> {
+              runtime = "index";
+              permission = null;
+              a.chat(id, "", tr("新建会话"));
+              c.chatOptions();
+            }
+            : null,
         () -> {
           String text = field.getText().toString().trim();
-          a.send(
-              id,
-              "",
-              "index",
-              null,
-              text,
-              Collections.emptyList(),
-              sid -> {
-                field.setText("");
-                if (sid != null) a.chat(id, sid, text);
-                else if (a.session == null) a.home(true);
-              });
+          if (target.butler) sendToButler(field, text);
+          else
+            a.send(
+                id,
+                "",
+                "index",
+                null,
+                text,
+                Collections.emptyList(),
+                sid -> {
+                  field.setText("");
+                  if (sid != null) a.chat(id, sid, text);
+                  else if (a.session == null) a.home(true);
+                });
         },
         null);
+  }
+
+  // A message to Index: bot.send to her conversation. What was written
+  // stays until the computer took it; then her page opens.
+  void sendToButler(EditText field, String text) {
+    if (!a.full() || !RuntimeNames.butler(a.state)) return;
+    if (a.remote == null) {
+      a.toast(tr("电脑离线，连上后再试"));
+      return;
+    }
+    a.write(
+        "bot.send",
+        obj("botId", RuntimeNames.BUTLER_BOT, "id", UUID.randomUUID().toString(), "text", text,
+            "ts", Instant.now().toString()),
+        r -> {
+          field.setText("");
+          a.mail.draft(Outbox.key(a.computer(), "bot:" + RuntimeNames.BUTLER_BOT, ""), "");
+          butler(RuntimeNames.BUTLER_BOT);
+        });
   }
 
   void reset() {
     searching = false;
     editing = null;
-    runtime = permission = openBot = null;
-    botBody = null;
+    runtime = permission = openBot = openRoom = null;
+    botBody = roomHead = roomBody = roomMentions = null;
+    roomInput = null;
+    roomScroll = null;
+    roomRead = null;
     group = 0;
   }
 
@@ -260,6 +305,27 @@ final class Workspace {
       return;
     }
     a.gap(a.body, 10);
+    // Index's own conversation, when the computer offers it: her row opens
+    // it and writes to her. The built-in executor has a row of its own.
+    if (RuntimeNames.butler(a.state)) {
+      if (butlerAsked != null && !butlerAsked.equals(a.computer())) {
+        butlerAsked = null;
+        butlerLast = null;
+      }
+      loadButlerLast();
+      LinearLayout row =
+          a.pc.listRow(
+              a.body,
+              a.pc.indexAvatar(50),
+              a.pc.indexName(),
+              butlerLast == null ? tr("随时吩咐，在电脑上替你做事") : RuntimeNames.lineOf(butlerLast),
+              butlerLast == null ? "" : a.pc.time(butlerLast.optString("ts")),
+              "",
+              false,
+              () -> butler(RuntimeNames.BUTLER_BOT));
+      row.setTag("agent-butler");
+      a.pc.rule(a.body, 62);
+    }
     Map<String, String> agents = new LinkedHashMap<>();
     agents.put("index", "index");
     for (JSONObject r : rows(a.state, "availableRuntimes")) {
@@ -279,6 +345,9 @@ final class Workspace {
           if (needs(t.optString("id"))) wait++;
         }
       JSONObject latest = chats.isEmpty() ? null : chats.get(0);
+      // The built-in executor as an executor: its neutral mark and name,
+      // Index's only where the computer offers her conversation (above).
+      boolean executor = "index".equals(key);
       String name = a.pc.agentName(key);
       LinearLayout row =
           a.pc.listRow(
@@ -286,7 +355,7 @@ final class Workspace {
               a.pc.avatar(key, 50),
               name,
               latest == null
-                  ? tr("开始新会话")
+                  ? (executor ? tr("在电脑上替你做事") : tr("开始新会话"))
                   : a.name(latest.optString("w")) + " · " + latest.optString("title"),
               latest == null ? "" : a.pc.time(latest.optString("ts")),
               wait > 0 ? wait + " " + tr("待处理") : "",
@@ -327,8 +396,17 @@ final class Workspace {
               return true;
             });
     }
-    List<JSONObject> bots = rows(a.state, "bots");
-    if (!bots.isEmpty()) a.pc.section(a.body, tr("助手  ") + bots.size());
+    // The computer's bots; the butler's own conversation is her row above.
+    List<JSONObject> bots = new ArrayList<>();
+    for (JSONObject bot : rows(a.state, "bots"))
+      if (!RuntimeNames.hideLocalAgentBot(bot, a.state.optJSONArray("availableRuntimes")))
+        bots.add(bot);
+    // Group chats sit in the same list as the bots, as on the desktop; a
+    // desktop from before them lists none.
+    List<JSONObject> rooms =
+        a.offers(Capabilities.ROOM_LIST) ? Rooms.list(a.state) : Collections.emptyList();
+    if (!bots.isEmpty() || !rooms.isEmpty())
+      a.pc.section(a.body, tr("助手  ") + (bots.size() + rooms.size()));
     for (JSONObject bot : bots) {
       String name = bot.optString("name");
       a.pc.listRow(
@@ -340,6 +418,19 @@ final class Workspace {
           "",
           bot.optInt("busy") > 0,
           () -> bot(bot));
+      a.pc.rule(a.body, 58);
+    }
+    for (JSONObject room : rooms) {
+      String id = room.optString("id");
+      a.pc.listRow(
+          a.body,
+          MobileEffects.roomPortrait(a, room, 46),
+          room.optString("name"),
+          Rooms.preview(room),
+          room.has("last") ? a.pc.time(room.optJSONObject("last").optString("at")) : "",
+          Rooms.badge(room),
+          room.optBoolean("replying"),
+          () -> room(room));
       a.pc.rule(a.body, 58);
     }
   }
@@ -524,7 +615,7 @@ final class Workspace {
       else if (n == 0) {
         a.gap(a.body, 65);
         a.fill(a.body, a.pc.center(tr("没有等你的事"), 19, a.INK, true));
-        a.label(a.body, tr("审批、Index 交来的问题和等你按键的终端会出现在这里。"));
+        a.label(a.body, tr("审批、内置执行者交来的问题和等你按键的终端会出现在这里。"));
       }
       a.requests(a.body);
     }
@@ -609,17 +700,29 @@ final class Workspace {
   }
 
   void bot(JSONObject bot) {
-    String id = bot.optString("id");
+    open(bot.optString("id"), bot.optString("name"));
+  }
+
+  // Index's own conversation (the butler): read and written as a bot's,
+  // under the botId the desktop answers it, and shown as hers.
+  void butler(String id) {
+    open(id, a.pc.indexName());
+  }
+
+  void open(String id, String name) {
+    boolean butler = RuntimeNames.BUTLER_BOT.equals(id);
     openBot = id;
     LinearLayout v = a.column();
-    if (a.full() && a.offers(Capabilities.BOTS)) {
+    if (!butler && a.full() && a.offers(Capabilities.BOTS)) {
       a.fill(v, a.button(tr("助手设置"), a.well, a.BLUE, () -> new OpsSheet(a).bot(id)));
       a.gap(v, 8);
     }
     botBody = a.column();
     a.fill(v, botBody);
+    if (butler && !RuntimeNames.butler(a.state))
+      a.label(v, tr("这台电脑还没有 Index 的对话"));
     if (a.full()) {
-      EditText input = a.editor(tr("发送消息"));
+      EditText input = a.editor(butler ? tr("给 %s 发消息…", name) : tr("发送消息"));
       String key = Outbox.key(a.computer(), "bot", id);
       input.setText(a.mail.draft(key));
       a.pc.watch(input, s -> a.mail.draft(key, s));
@@ -660,7 +763,7 @@ final class Workspace {
       update.run();
       a.pc.enterSends(input, send);
     }
-    Dialog dialog = c.sheet(bot.optString("name"), v);
+    Dialog dialog = c.sheet(name, v);
     dialog.setOnDismissListener(
         d -> {
           c.dialogs.remove(dialog);
@@ -671,6 +774,8 @@ final class Workspace {
   }
 
   void history(String id) {
+    boolean butler = RuntimeNames.BUTLER_BOT.equals(id);
+    if (butler && !RuntimeNames.butler(a.state)) return;
     a.query(
         "bot.history",
         obj("botId", id),
@@ -681,13 +786,12 @@ final class Workspace {
             JSONObject card = m.optJSONObject("card");
             LinearLayout box = a.card(botBody);
             a.label(box, m.optString("from").equals("me") ? tr("你") : tr("助手"));
-            a.fill(
-                box,
-                a.text(
-                    m.optString("text", card == null ? "" : card.optString("title")),
-                    16,
-                    a.INK,
-                    false));
+            String text =
+                m.optString("from").equals("me")
+                    ? RuntimeNames.shown(m)
+                    : m.optString("text", card == null ? "" : card.optString("title"));
+            if (text.isEmpty()) text = tr("（卡片消息）");
+            a.fill(box, a.text(text, 16, a.INK, false));
             if (card != null) {
               a.label(box, card.optString("body"));
               if (a.full())
@@ -708,11 +812,319 @@ final class Workspace {
                               x -> history(id)));
             }
           }
+          // Her approvals and questions wait in her own sessions, which
+          // the computer names; they are answered from 待办 as anywhere else.
+          if (butler) {
+            List<String> mine = RuntimeNames.butlerSessions(a.state);
+            for (String k : new String[] {"pendingApprovals", "pendingQuestions"})
+              for (JSONObject p : rows(a.state, k)) {
+                JSONObject req = p.optJSONObject("request");
+                if (req == null || !mine.contains(req.optString("sessionId"))) continue;
+                LinearLayout box = a.card(botBody);
+                a.label(box, tr("等你处理"));
+                a.fill(
+                    box,
+                    a.button(
+                        tr("去待办"),
+                        a.well,
+                        a.BLUE,
+                        () -> {
+                          c.close();
+                          a.switchTab(2);
+                        }));
+              }
+          }
         });
   }
 
+  // Reads the last of Index's conversation for her row, once per page,
+  // while it is on screen.
+  void loadButlerLast() {
+    if (butlerAsked != null || a.remote == null) return;
+    String of = a.computer();
+    butlerAsked = of;
+    a.query(
+        "bot.history",
+        obj("botId", RuntimeNames.BUTLER_BOT),
+        r -> {
+          List<JSONObject> msgs = rows(r, "messages");
+          if (!of.equals(a.computer())) return;
+          butlerLast = msgs.isEmpty() ? null : msgs.get(msgs.size() - 1);
+          if (a.session == null && a.tab == 0) a.home(false);
+        },
+        why -> {});
+  }
+
   void event(JSONObject push) {
-    if (openBot != null && openBot.equals(push.optString("botId"))) history(openBot);
+    String bot = push.optString("botId");
+    if (openBot != null && openBot.equals(bot)) history(openBot);
+    // Her row keeps up with her conversation.
+    if (RuntimeNames.BUTLER_BOT.equals(bot) && push.optJSONObject("botMessage") != null) {
+      butlerLast = push.optJSONObject("botMessage");
+      if (a.session == null && a.tab == 0 && openBot == null) a.home(false);
+    }
+  }
+
+  // What the computer said changed (remote.stateChanged): a group's messages,
+  // pause or reply may have moved, so the open page reads them again.
+  void changed(boolean own) {
+    if (openRoom == null) return;
+    roomHeader();
+    roomHistory(openRoom, own);
+  }
+
+  // A group chat's page. Its head (the goal, the counts, what the group
+  // waits for with 继续 and 看过了，继续) is fixed under the bar, in view the
+  // moment the page opens; only the messages scroll, under their own
+  // ScrollView, to the bottom when the page was at the bottom or the phone's
+  // own message just went in. The composer's @ offers the members.
+  void room(JSONObject room) {
+    String id = room.optString("id");
+    openRoom = id;
+    roomRead = null;
+    roomAtBottom = true;
+    LinearLayout v = a.column();
+    roomHead = a.column();
+    a.fill(v, roomHead);
+    roomScroll = new ScrollView(a);
+    roomScroll.setVerticalScrollBarEnabled(false);
+    roomBody = a.column();
+    a.pad(roomBody, 18, 6);
+    roomScroll.addView(roomBody, -1, -2);
+    a.grow(v, roomScroll);
+    // Follow the newest message only while the page is at its bottom.
+    LinearLayout list = roomBody;
+    roomScroll.setOnScrollChangeListener(
+        (sc, x, y, ox, oy) -> {
+          View last = list.getChildAt(list.getChildCount() - 1);
+          roomAtBottom = last == null || y + sc.getHeight() >= last.getBottom() - a.dp(24);
+        });
+    if (a.full()) {
+      roomMentions = a.column();
+      a.pad(roomMentions, 18, 0);
+      a.fill(v, roomMentions);
+      roomInput = a.editor(tr("给群成员发消息…"));
+      String key = Outbox.key(a.computer(), "room", id);
+      roomInput.setText(a.mail.draft(key));
+      a.pc.watch(
+          roomInput,
+          s -> {
+            a.mail.draft(key, s);
+            mentions();
+          });
+      LinearLayout row = a.row();
+      MobileEffects.composer(a, row, roomInput);
+      a.grow(row, roomInput);
+      a.fill(v, row);
+      Runnable send =
+          () -> {
+            String s = roomInput.getText().toString().trim();
+            String problem = Rooms.problem(s);
+            if (problem != null) {
+              if (!s.isEmpty()) a.toast(problem);
+              return;
+            }
+            sendRoom(id, s, UUID.randomUUID().toString());
+          };
+      ImageView submit = a.pc.control(R.drawable.ic_send, tr("发送"), a.onAccent, send);
+      a.pad(submit, 13, 13);
+      row.addView(submit);
+      Runnable update =
+          () -> {
+            boolean enabled = !roomInput.getText().toString().trim().isEmpty();
+            submit.setEnabled(enabled);
+            submit.setColorFilter(enabled ? a.onAccent : a.subtle);
+            submit.setBackground(MobileEffects.submit(a, enabled, false));
+          };
+      a.pc.watch(roomInput, s -> update.run());
+      update.run();
+      a.pc.enterSends(roomInput, send);
+    }
+    Dialog dialog = c.page(room.optString("name"), v);
+    dialog.setOnDismissListener(
+        d -> {
+          c.dialogs.remove(dialog);
+          openRoom = null;
+          roomHead = roomBody = roomMentions = null;
+          roomInput = null;
+          roomScroll = null;
+          roomRead = null;
+        });
+    roomHeader();
+    roomHistory(id, false); // a page opens at its newest, so it follows there
+  }
+
+  // Sends with a given id: a first send makes one, a retry keeps the one it
+  // failed with, so the desktop takes it once. The words leave the composer
+  // when they went in or moved to a retrying bubble; only the desktop's own
+  // refusal keeps them in the composer, to be fixed.
+  void sendRoom(String id, String text, String mid) {
+    String draft = roomInput == null ? "" : roomInput.getText().toString().trim();
+    a.write(
+        "room.send",
+        obj("roomId", id, "id", mid, "text", text, "ts", Instant.now().toString()),
+        r -> {
+          Rooms.forget(id, mid);
+          if (roomInput != null && draft.equals(text)) roomInput.setText("");
+          changed(true);
+        },
+        e -> {
+          boolean[] place = Rooms.afterFailure(e);
+          if (place[1]) Rooms.hold(id, mid, text);
+          if (roomInput != null && draft.equals(text) && !place[0]) roomInput.setText("");
+          a.toast(a.error(e));
+          redrawRoom();
+        });
+  }
+
+  // The top of the page, fixed: the goal (two lines at most), the counts,
+  // and what the group waits for.
+  void roomHeader() {
+    if (openRoom == null || roomHead == null) return;
+    JSONObject room = Rooms.find(a.state, openRoom);
+    if (room == null) return;
+    LinearLayout box = a.column();
+    a.pad(box, 18, 8);
+    String goal = room.optString("goal");
+    if (!goal.isEmpty()) {
+      TextView g = a.pc.center(goal, 13, a.subtle, false);
+      g.setMaxLines(2);
+      g.setEllipsize(android.text.TextUtils.TruncateAt.END);
+      a.fill(box, g);
+    }
+    String counts = Rooms.counts(room);
+    if (!counts.isEmpty()) a.fill(box, a.pc.center(counts, 12, a.subtle, false));
+    boolean waiting = !room.optString("waitingPoint").isEmpty();
+    if (waiting || room.optBoolean("paused")) {
+      a.gap(box, 8);
+      LinearLayout banner = a.card(box);
+      a.fill(
+          banner,
+          a.text(
+              waiting ? tr("关键节点「%s」等你看过", room.optString("waitingPoint")) : tr("群已暂停"),
+              16,
+              a.INK,
+              true));
+      String reason = room.optString("pauseReason");
+      if (!reason.isEmpty()) a.label(banner, reason);
+      if (a.full()) {
+        if (waiting)
+          a.fill(
+              banner,
+              a.button(
+                  tr("看过了，继续"),
+                  a.BLUE,
+                  a.onAccent,
+                  () ->
+                      a.write(
+                          "room.confirmPoint",
+                          obj("roomId", openRoom, "milestoneId", room.optString("waitingPointId")),
+                          r -> changed(false))));
+        if (room.optBoolean("paused"))
+          a.fill(banner, a.button(tr("继续"), a.well, a.BLUE, () -> setPaused(false)));
+      }
+    }
+    if (room.optBoolean("replying")) {
+      LinearLayout line = a.row();
+      a.gap(box, 6);
+      a.grow(line, a.pc.line(tr("成员正在回复"), 14, a.INK, false));
+      if (a.full())
+        line.addView(
+            a.button(
+                tr("停止"),
+                a.well,
+                a.RED,
+                () -> a.write("room.stop", obj("roomId", openRoom), r -> changed(false))));
+      a.fill(box, line);
+    }
+    // Only the head is rebuilt; the messages stay as they are.
+    roomHead.removeAllViews();
+    a.fill(roomHead, box);
+  }
+
+  void setPaused(boolean paused) {
+    a.write("room.setPaused", obj("roomId", openRoom, "paused", paused), r -> changed(false));
+  }
+
+  // Reads the messages again and redraws the page: the bubbles not sent yet
+  // above the messages they follow, and the page scrolled to its newest
+  // when it was at the bottom or own says the phone's own just went in.
+  void roomHistory(String id, boolean own) {
+    a.query(
+        "room.history",
+        obj("roomId", id, "limit", Rooms.PAGE),
+        r -> {
+          if (!id.equals(openRoom)) return;
+          drawRoom(r, own);
+        });
+  }
+
+  // Redraws from what the page already read (a bubble's change), keeping
+  // the scroll place unless the phone's own message just went in.
+  void redrawRoom() {
+    if (openRoom != null) drawRoom(roomRead == null ? obj() : roomRead, false);
+  }
+
+  private void drawRoom(JSONObject r, boolean own) {
+    if (openRoom == null || roomBody == null) return;
+    if (r.has("posts")) roomRead = r;
+    boolean follow = Rooms.follow(roomAtBottom, own);
+    roomBody.removeAllViews();
+    for (JSONObject p : rows(r, "posts")) {
+      boolean mine = "我".equals(p.optString("sender"));
+      LinearLayout box = a.card(roomBody);
+      if (!mine) a.label(box, p.optString("sender"));
+      a.fill(
+          box,
+          a.text(p.optString("text"), 16, p.optBoolean("failed") ? a.RED : mine ? a.onAccent : a.INK, false));
+      box.setBackground(a.pc.surface(mine ? a.BLUE : a.WHITE, 18));
+      if (mine) box.setGravity(Gravity.END);
+    }
+    String id = openRoom;
+    for (Rooms.Pending p : Rooms.pending(id)) {
+      LinearLayout box = a.card(roomBody);
+      a.fill(box, a.text(p.text, 16, a.INK, false));
+      box.setBackground(a.pc.surface(a.well, 18));
+      LinearLayout acts = a.row();
+      a.grow(
+          acts,
+          a.button(
+              tr("重试"),
+              a.well,
+              a.BLUE,
+              () -> sendRoom(id, p.text, p.id)));
+      a.grow(acts, a.button(tr("放弃"), a.well, a.subtle, () -> {
+        Rooms.forget(id, p.id);
+        redrawRoom();
+      }));
+      a.fill(box, acts);
+      box.setGravity(Gravity.END);
+    }
+    ScrollView sc = roomScroll; // the page may be closed by the time this runs
+    if (follow) sc.post(() -> sc.fullScroll(View.FOCUS_DOWN));
+  }
+
+  // The members an @ at the end of the draft may name, as chips to tap.
+  void mentions() {
+    if (roomMentions == null || roomInput == null) return;
+    roomMentions.removeAllViews();
+    String text = roomInput.getText().toString();
+    String word = Rooms.mentionWord(text);
+    if (word == null) return;
+    JSONObject room = openRoom == null ? null : Rooms.find(a.state, openRoom);
+    List<JSONObject> all = room == null ? Collections.emptyList() : rows(room, "members");
+    for (JSONObject m : Rooms.mentions(all, word)) {
+      TextView chip = a.text("@" + m.optString("name"), 14, a.INK, true);
+      a.pad(chip, 12, 7);
+      a.pc.pill(
+          chip,
+          () -> {
+            roomInput.setText(Rooms.insertMention(roomInput.getText().toString(), m));
+            roomInput.setSelection(roomInput.length());
+          });
+      roomMentions.addView(chip, -2, -2);
+      a.gap(roomMentions, 4);
+    }
   }
 
   // What the last turn did, in numbers.

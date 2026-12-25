@@ -176,6 +176,7 @@ func TestSidebarWidthAndDetail(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.reload()
+	withAssistant(s)
 	s.mu.Lock()
 	s.page = pageBotImport // not the board, which names the task too
 	s.mu.Unlock()
@@ -187,6 +188,8 @@ func TestSidebarWidthAndDetail(t *testing.T) {
 		t.Fatalf("default: %v", new)
 	}
 	changeInterface(s, func(o *app.InterfaceOptions) { o.SidebarWidth, o.TaskDetail = sidebarNarrow, true })
+	s.saves.pending.Wait()
+	withAssistant(s)
 	tt.Frame()
 	tt.Frame()
 	if got := deskRect(t, tt, s.agentName()); got.W != 224-17 {

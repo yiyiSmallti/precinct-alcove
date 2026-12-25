@@ -267,6 +267,7 @@ struct MailProblem: View {
 
 extension Composer {
     var destination: ChatAddress? {
+        if toButler { return nil }
         guard let host = model.active, host.isDemo || model.mail.ready || model.mail.loadFailed else { return nil }
         switch mode {
         case .new(let target):
@@ -277,10 +278,13 @@ extension Composer {
                                permission: choice.permission.isEmpty ? nil : choice.permission)
         case .follow(let t):
             return ChatAddress(desktop: host.id, publicKey: host.publicKey, workspace: t.workspaceID, session: t.sessionID)
+        case .butler:
+            return nil
         }
     }
 
     var supportsMail: Bool {
+        if toButler { return false }
         if case .follow(let t) = mode, model.isTerminal(t.workspaceID, t.sessionID) { return false }
         return model.active?.isDemo == false
     }
@@ -289,6 +293,7 @@ extension Composer {
     var canQueue: Bool { supportsMail && model.mail.ready }
 
     func submit() {
+        if toButler { submitToButler(); return }
         guard let address = destination, !sending else { return }
         let submitted = draft
         let message = ChatDraft(submitted.trimmingCharacters(in: .whitespacesAndNewlines), files: attachments)
@@ -337,6 +342,23 @@ extension Composer {
                     model.mail.drain(model)
                 } else { model.report(error) }
             }
+        }
+    }
+
+    /// A message to the butler: remote.bot.send to her conversation, and her
+    /// page opens over this one. What was written stays until it went.
+    private func submitToButler() {
+        guard canWrite, !sending else { return }
+        let submitted = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !submitted.isEmpty else { return }
+        sending = true
+        Task {
+            defer { sending = false }
+            guard await model.sendToBot(butlerBotID, text: submitted) else { return }
+            if draft.trimmingCharacters(in: .whitespacesAndNewlines) == submitted { draft = "" }
+            attachments = []
+            focused.wrappedValue = false
+            sent("", butlerBotID)
         }
     }
 }

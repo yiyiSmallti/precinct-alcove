@@ -279,7 +279,7 @@ func (a *App) whyNot(dv deviceView, b bots.Bot, c board.Card, needs HandNeeds) [
 		// Index is never advertised to peers in placementFacts.
 		if ex == alrt.KindIndex {
 			if !dv.self || !a.executorReady(dv.id, b.ID, ex) {
-				why = append(why, "Index 只能在已授权的 Bot 所在的本机运行")
+				why = append(why, "内置执行者只能在已授权的 Bot 所在的本机运行")
 			}
 			continue
 		}

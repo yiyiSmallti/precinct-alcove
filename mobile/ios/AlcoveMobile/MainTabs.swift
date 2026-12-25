@@ -23,8 +23,10 @@ final class Navigator {
         tab = .inbox
     }
 
-    /// Where 消息's own composer sends: Index, in the default folder, unless
-    /// changed behind its options button.
+    /// Where 消息's own composer sends a new task: the built-in executor in
+    /// the default folder, unless changed behind its options button. Only
+    /// where the desktop has no butler to write to (ComposerTarget): with
+    /// her, the composer goes to her conversation and this is not used.
     var target = NewTarget()
     /// The question being answered, over whichever tab asked it.
     var answering: PendingQuestion?
@@ -307,11 +309,11 @@ extension AppModel {
         return nil
     }
 
-    /// Who runs a conversation: Index, a runtime, or a terminal program.
+    /// Who runs a conversation: the built-in executor (runtime kind "index"
+    /// or legacy "dsh"), another runtime, or a terminal program.
     func agentTitle(_ ws: String, _ t: TaskMeta) -> String {
         if isTerminal(ws, t.id) { return terminalTitle(ws, t.id) }
-        let kind = t.runtimeKind
-        return kind == "dsh" || kind == Permission.indexKind ? agentName : runtimeTitle(kind)
+        return runtimeTitle(t.runtimeKind)
     }
 }
 
@@ -329,6 +331,8 @@ struct RouteDestination: View {
         case .project(let id): ProjectPage(workspace: id, path: $path)
         case .agent(let kind): AgentPage(kind: kind)
         case .bot(let id): BotChatPage(botID: id)
+        case .butler: BotChatPage(botID: butlerBotID)
+        case .room(let id): RoomChatPage(roomID: id)
         case .newChat(let kind, let ws): NewChatPage(kind: kind, workspace: ws)
         case .review(let c): ReviewPage(workspace: c.workspace, task: c.session)
         }
@@ -404,7 +408,7 @@ struct ChatAvatar: View {
             } else {
                 WorkspaceAvatar(name: model.place(workspace), size: 46)
             }
-            AgentAvatar(agent: model.contact(for: model.agentKey(workspace, task)), size: 20)
+            AgentAvatar(agent: model.executorContact(workspace, task), size: 20)
                 .clipShape(Circle())
             .overlay(Circle().stroke(Pc.paper, lineWidth: 2))
             .offset(x: 4, y: 4)

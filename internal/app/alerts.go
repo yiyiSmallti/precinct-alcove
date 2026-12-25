@@ -218,11 +218,11 @@ func (a *App) alertEvent(id string, e alrt.Event) {
 		}
 		switch {
 		case followUp && index:
-			a.alertIn(ws, mesh.AlertFollowUp, sid, "Index：收到补充，接着处理。")
+			a.alertIn(ws, mesh.AlertFollowUp, sid, "内置执行者：收到补充，接着处理。")
 		case followUp:
 			a.alertIn(ws, mesh.AlertFollowUp, sid, "任务收到补充")
 		case index:
-			a.alertIn(ws, mesh.AlertStarted, sid, "Index：已收到任务，我开始处理了。")
+			a.alertIn(ws, mesh.AlertStarted, sid, "内置执行者：已收到任务，我开始处理了。")
 		default:
 			a.alertIn(ws, mesh.AlertStarted, sid, "已收到新任务")
 		}
@@ -231,7 +231,7 @@ func (a *App) alertEvent(id string, e alrt.Event) {
 	switch ev.Data.Reason.Kind {
 	case "completed":
 		if index {
-			a.alertIn(ws, mesh.AlertDone, sid, "Index：这轮处理完了。")
+			a.alertIn(ws, mesh.AlertDone, sid, "内置执行者：这轮处理完了。")
 		} else {
 			a.alertIn(ws, mesh.AlertDone, sid, "本轮处理已结束")
 		}

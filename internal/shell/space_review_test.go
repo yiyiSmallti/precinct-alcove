@@ -52,7 +52,7 @@ func TestSpaceWorkspaceRemovalReview(t *testing.T) {
 	if !tt.HasText("含被忽略的本地文件") || !tt.HasText("保留副本和分支") {
 		t.Fatal(tt.Texts())
 	}
-	boardClick(t, tt, "关闭工作区管理")
+	boardClick(t, tt, "关闭项目管理")
 	s.mu.Lock()
 	if s.pendingUndo != nil || s.find(w.ID) == nil {
 		s.mu.Unlock()
@@ -61,7 +61,7 @@ func TestSpaceWorkspaceRemovalReview(t *testing.T) {
 	s.removeWorkspaceUndoable(s.view(w.ID))
 	s.mu.Unlock()
 	until(t, tt, s, func() bool { return s.space.sheet != nil && !s.space.sheet.busy })
-	boardClick(t, tt, "确认移除工作区")
+	boardClick(t, tt, "确认移除项目")
 	s.mu.Lock()
 	s.commitUndo()
 	s.mu.Unlock()

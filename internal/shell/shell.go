@@ -130,8 +130,9 @@ type Shell struct {
 	StatusPorts func() []string
 	waitingState
 	activityState
-	taskPicks     taskPicks  // tasks chosen together (task_picks.go)
-	inboxPicks    inboxPicks // approvals chosen together on 待处理 (inbox_picks.go)
+	taskPicks     taskPicks   // tasks chosen together (task_picks.go)
+	inboxPicks    inboxPicks  // approvals chosen together on 待处理 (inbox_picks.go)
+	cardCheck     cardCheckUI // card check return form (cardchecks.go)
 	notifications notificationsUI
 	browserTabsState
 	emulators      map[*emulatorPane]*deskWindow // capturing, by the window that draws them (nil: main)
@@ -170,6 +171,7 @@ type Shell struct {
 	projSecrets   projectSecretsUI
 	artifacts     artifactsUI
 	artifactQueue taskArchiveQueue
+	cardResults   cardResultsUI
 	danger        dangerConfirm // the dangerous button that asked once and waits
 	agents        agentsState
 	history       aiHistory
@@ -1105,7 +1107,7 @@ func (s *Shell) addWorkspaceFolder(open bool) {
 		}
 		s.post(func() {
 			if err != nil {
-				s.notice = tx("无法添加工作区：") + describe(err)
+				s.notice = tx("无法添加项目：") + describe(err)
 				return
 			}
 			s.notice = ""
@@ -1179,7 +1181,7 @@ func (s *Shell) removeWorkspaceUndoable(v *wsView) {
 	if !s.isRemote() {
 		for _, t := range v.tasks {
 			if t.copyCancel != nil {
-				s.notice = tx("正在创建独立副本，请先停止任务再移除工作区")
+				s.notice = tx("正在创建独立副本，请先停止任务再移除项目")
 				return
 			}
 		}
@@ -1230,12 +1232,12 @@ func (s *Shell) removeReviewedWorkspace(v *wsView, reviewed []app.SpaceRow) {
 			s.workspaces = append(s.workspaces[:at:at], append([]workspace.Workspace{v.ws}, s.workspaces[at:]...)...)
 		}
 	}
-	s.offerUndo(tx("已移除工作区「")+clipRunes(name, 30)+"」", restore, func() {
+	s.offerUndo(tx("已移除项目「")+clipRunes(name, 30)+"」", restore, func() {
 		delete(s.hiddenWS, id)
 		// Only on the device it was removed from: removeWorkspace acts on
 		// whichever device the window shows when it runs.
 		if s.isRemote() != remote || remote && s.remote.activeClient != rc {
-			s.notice = tx("已切换设备，工作区「") + clipRunes(name, 30) + tx("」没有移除。")
+			s.notice = tx("已切换设备，项目「") + clipRunes(name, 30) + tx("」没有移除。")
 			return
 		}
 		if s.ext.removing == nil {
@@ -1299,7 +1301,7 @@ func (s *Shell) removeWorkspace(id string, reviewed []app.SpaceRow, failed func(
 			err := rc.Call(ctx, mesh.MethodWorkspaceRemove, mesh.WorkspaceIDRequest{ID: id}, nil)
 			s.post(func() {
 				if err != nil {
-					s.notice = tx("无法移除远程工作区：") + describe(err)
+					s.notice = tx("无法移除远程项目：") + describe(err)
 					failed()
 					return
 				}
@@ -1328,7 +1330,7 @@ func (s *Shell) removeWorkspace(id string, reviewed []app.SpaceRow, failed func(
 		}
 		s.post(func() {
 			if err != nil {
-				s.notice = tx("无法移除工作区：") + describe(err)
+				s.notice = tx("无法移除项目：") + describe(err)
 				return
 			}
 			s.withLocalState(func() {
@@ -1867,7 +1869,7 @@ func describe(err error) string {
 	}
 	switch {
 	case errors.Is(err, workspace.ErrTaken):
-		return tx("这个文件夹已经是工作区了")
+		return tx("这个文件夹已经是项目了")
 	case errors.Is(err, workspace.ErrInData):
 		return tx("不能用 Alcove 数据目录里的文件夹")
 	case errors.Is(err, workspace.ErrNotDir):

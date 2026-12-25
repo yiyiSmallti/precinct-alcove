@@ -25,6 +25,10 @@ type Message struct {
 	// Status of the owner's messages: "queued" while the bot's home is
 	// offline (排队), "sent" once its home has it.
 	Status string `json:"status,omitempty"`
+	// Files are the names of the files attached to one of the owner's
+	// messages, for a device that cannot open them (the phone); empty for
+	// a message without attachments.
+	Files []string `json:"files,omitempty"`
 }
 
 // Conversation is what this device keeps of one bot's conversation.

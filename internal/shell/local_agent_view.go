@@ -10,11 +10,12 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 )
 
-// A coding CLI on this computer (SourceLocalAgent) is talked to like any bot:
-// its row opens the latest conversation held with it, or an empty one to
-// write in. What it is asked there it does in the default folder
-// (App.ScratchDir), with no folder to choose first; 新任务 is where it is
-// given another one.
+// A coding CLI on this computer (SourceLocalAgent) is an executor, not a bot
+// contact in the sidebar: its conversations are the terminal sessions in the
+// default folder (App.ScratchDir), found with the tasks. 新对话 on one opens
+// an empty conversation here; what it is asked there it does in the default
+// folder, with no folder to choose first; 新任务 is where it is given another
+// one.
 
 // localAgentView is a local agent's new conversation: who it is, and a box
 // whose first message starts it.

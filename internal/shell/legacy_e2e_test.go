@@ -169,7 +169,7 @@ func legacyRuntimeUIEndToEnd(t *testing.T, resume bool) {
 		}
 	}
 	shot("legacy-uninstalled")
-	if !tt.HasText(snap.Entries[0].Text) || !tt.HasText("需要更新旧版 Index 才能继续") {
+	if !tt.HasText(snap.Entries[0].Text) || !tt.HasText("需要更新旧版 内置执行者 才能继续") {
 		t.Fatalf("missing transcript/read-only UI: %v", tt.Texts())
 	}
 	blocked()
@@ -239,7 +239,7 @@ func legacyRuntimeUIEndToEnd(t *testing.T, resume bool) {
 	s.newTask(ws.ID)
 	s.mu.Unlock()
 	shot("default-dsh-missing")
-	if !tt.HasText("旧版 Index（未安装）") || s.settings.DefaultRuntime != "dsh" {
+	if !tt.HasText("旧版 内置执行者（未安装）") || s.settings.DefaultRuntime != "dsh" {
 		t.Fatalf("missing default silently changed: %v", tt.Texts())
 	}
 	must(tt.Click("消息"))
@@ -253,7 +253,7 @@ func legacyRuntimeUIEndToEnd(t *testing.T, resume bool) {
 	s.page, s.prefs.tab = PageSettings, tabRuntimes
 	s.mu.Unlock()
 	shot("settings-default-dsh-missing")
-	if !tt.HasText("旧版 Index（未安装）") || s.settings.DefaultRuntime != "dsh" {
+	if !tt.HasText("旧版 内置执行者（未安装）") || s.settings.DefaultRuntime != "dsh" {
 		t.Fatal("settings selector dropped the missing configured default")
 	}
 	s.mu.Lock()

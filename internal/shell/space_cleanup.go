@@ -35,7 +35,7 @@ func (s *Shell) spaceBlock(row app.SpaceRow) string {
 	case row.Git.Dirty:
 		return tx("有未提交文件，请先处理")
 	case s.isRemote() || s.quitting.Load():
-		return tx("不在本机工作区")
+		return tx("不在本机项目")
 	case s.space.cleaning[row.Ref]:
 		return tx("清理中")
 	}

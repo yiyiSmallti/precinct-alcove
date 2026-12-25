@@ -28,6 +28,14 @@ public enum RemoteMethod {
     public static let botSend = "remote.bot.send"
     public static let botHistory = "remote.bot.history"
     public static let botAction = "remote.bot.action"
+    // Group chats (mesh.RoomSummary): a desktop before them answers -32601,
+    // and the phone shows no rooms and says nothing.
+    public static let roomList = "remote.room.list"
+    public static let roomHistory = "remote.room.history"
+    public static let roomSend = "remote.room.send"
+    public static let roomStop = "remote.room.stop"
+    public static let roomSetPaused = "remote.room.setPaused"
+    public static let roomConfirmPoint = "remote.room.confirmPoint"
     public static let screenList = "remote.screen.list"
     public static let screenStart = "remote.screen.start"
     public static let screenStop = "remote.screen.stop"
@@ -131,6 +139,22 @@ public enum Permission {
     public static let full = "full"
     /// The runtime kind of Index tasks (runtime.KindIndex).
     public static let indexKind = "index"
+
+    /// A runtime kind or bot id as the desktop keys executors: the built-in
+    /// executor is "index" ("" and legacy "dsh" included), "-native" is
+    /// dropped and claude-code is claude.
+    public static func executorKey(_ kind: String) -> String {
+        var k = kind.lowercased()
+        if k.hasSuffix("-native") { k.removeLast("-native".count) }
+        if k.isEmpty || k == "dsh" || k == indexKind { return indexKind }
+        return k == "claude-code" ? "claude" : k
+    }
+
+    /// Whether kind names the built-in executor, the runtime kind "index"
+    /// (and legacy "dsh"), not Index the butler contact.
+    public static func isBuiltinExecutor(_ kind: String) -> Bool {
+        executorKey(kind) == indexKind
+    }
 
     /// Strictest first.
     public static let tiers = [readOnly, plan, ask, acceptEdits, workspace, full]
@@ -356,6 +380,15 @@ public struct RuntimeProvider: Codable, Sendable, Identifiable, Equatable {
     public var ready: Bool
     public var readOnly: Bool?
     public var id: String { kind }
+
+    /// The built-in executor is named by kind, not by a title an older
+    /// desktop may still send ("Index").
+    public var isBuiltinExecutor: Bool { Permission.isBuiltinExecutor(kind) }
+
+    /// The name the phone shows for this runtime.
+    public var displayTitle: String {
+        isBuiltinExecutor ? String(localized: "内置执行者") : title
+    }
 }
 
 /// The agent's persona from SOUL.md (personal.Soul); the phone only shows
@@ -548,6 +581,14 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
     public var panelTasks: [PanelTask]
     /// The bots whose home is this desktop (mesh.BotSummary, ADR 0012).
     public var bots: [BotSummary]
+    /// The desktop has Index's own conversation (the daily assistant
+    /// plugin) and answers remote.bot.history/send/action for botId "index".
+    /// Older desktops omit it: the phone then shows only the built-in
+    /// executor and never points a message at a butler who is not there.
+    public var assistant = false
+    /// The sessions the assistant runs herself, so her approvals and
+    /// questions show in her conversation.
+    public var assistantSessions: [String] = []
     public var terminalSessions: [TerminalSessionInfo]?
     public var pushAvailable: Bool = false
     public var taskAlerts: [TaskAlert] = []
@@ -593,6 +634,7 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey {
         case device, role, scratchId, workspaces, tasks, pendingApprovals, pendingQuestions
         case runningRuntimes, availableRuntimes, soul, credentials, models, settings, panelTasks, bots, terminalSessions, pushAvailable, taskAlerts, sendOnce, capturedAt
+        case assistant, assistantSessions
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -612,6 +654,9 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
         try c.encode(settings.raw, forKey: .settings)
         try c.encode(panelTasks, forKey: .panelTasks)
         try c.encode(bots, forKey: .bots)
+        // As the desktop omits them: nothing of an older desktop's changes.
+        if assistant { try c.encode(assistant, forKey: .assistant) }
+        if !assistantSessions.isEmpty { try c.encode(assistantSessions, forKey: .assistantSessions) }
         try c.encodeIfPresent(terminalSessions, forKey: .terminalSessions)
         try c.encode(pushAvailable, forKey: .pushAvailable)
         try c.encode(taskAlerts, forKey: .taskAlerts)
@@ -639,6 +684,8 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
         settings = DesktopSettings(raw: (try? c.decodeIfPresent(JSONValue.self, forKey: .settings)) ?? .null)
         panelTasks = (try? c.decodeIfPresent([PanelTask].self, forKey: .panelTasks)) ?? []
         bots = (try? c.decodeIfPresent([BotSummary].self, forKey: .bots)) ?? []
+        assistant = (try? c.decodeIfPresent(Bool.self, forKey: .assistant)) ?? false
+        assistantSessions = (try? c.decodeIfPresent([String].self, forKey: .assistantSessions)) ?? []
         terminalSessions = try? c.decodeIfPresent([TerminalSessionInfo].self, forKey: .terminalSessions)
         pushAvailable = try c.decodeIfPresent(Bool.self, forKey: .pushAvailable) ?? false
         taskAlerts = try c.decodeIfPresent([TaskAlert].self, forKey: .taskAlerts) ?? []
@@ -871,6 +918,10 @@ public struct TaskDiff: Codable, Sendable, Equatable {
     public var uncommitted: Bool?
 }
 
+/// The botId the desktop answers Index's own conversation under
+/// (bots.IndexID), when RemoteSnapshot.assistant says it has one.
+public let butlerBotID = "index"
+
 /// A bot whose home is the desktop (mesh.BotSummary, ADR 0012).
 public struct BotSummary: Codable, Sendable, Equatable, Identifiable {
     public var id: String
@@ -885,6 +936,33 @@ public struct BotSummary: Codable, Sendable, Equatable, Identifiable {
     public var busy: Int?
     public var busyOn: [String]?
     public var assign: [String]?
+
+    /// A bot as the phone draws one from a group member's facts; the
+    /// countable fields stay empty.
+    public init(id: String, name: String, signature: String? = nil, avatar: String? = nil, source: String,
+                home: String, homeName: String? = nil, status: String, busy: Int? = nil, busyOn: [String]? = nil, assign: [String]? = nil) {
+        self.id = id
+        self.name = name
+        self.signature = signature
+        self.avatar = avatar
+        self.source = source
+        self.home = home
+        self.homeName = homeName
+        self.status = status
+        self.busy = busy
+        self.busyOn = busyOn
+        self.assign = assign
+    }
+
+    /// A coding CLI installed on this computer is synced as a bot too; when
+    /// the desktop already offers it as an executor for new conversations the
+    /// contact list leaves that bot out (one CLI, one entry; its sessions
+    /// stay in the task lists). Without that executor it stays as the entry.
+    public func hiddenInContactList(providers: [RuntimeProvider]) -> Bool {
+        guard source == "local-agent" else { return false }
+        let key = Permission.executorKey(id)
+        return providers.contains { $0.ready && Permission.executorKey($0.kind) == key }
+    }
 }
 
 public struct BotMessageCard: Codable, Sendable, Equatable {
@@ -910,6 +988,9 @@ public struct BotMessage: Codable, Sendable, Equatable, Identifiable {
     public var text: String?
     public var ts: Date?
     public var status: String?
+    /// The names of the files sent with one of the owner's messages, for a
+    /// phone that cannot open them; nil without attachments.
+    public var files: [String]?
 
     public var card: BotMessageCard?
 
@@ -923,16 +1004,34 @@ public struct BotMessage: Codable, Sendable, Equatable, Identifiable {
         text = try c.decodeIfPresent(String.self, forKey: .text)
         ts = try c.decodeIfPresent(Date.self, forKey: .ts)
         status = try c.decodeIfPresent(String.self, forKey: .status)
+        files = try? c.decodeIfPresent([String].self, forKey: .files)
         card = try? c.decode(BotMessageCard.self, forKey: .card)
     }
 
-    public init(id: String, from: String, kind: String? = "message", text: String? = nil, ts: Date? = Date(), status: String? = nil) {
+    public init(id: String, from: String, kind: String? = "message", text: String? = nil, ts: Date? = Date(), status: String? = nil, files: [String]? = nil) {
         self.id = id
         self.from = from
         self.kind = kind
         self.text = text
         self.ts = ts
         self.status = status
+        self.files = files
+    }
+
+    /// What a bubble shows when the text is empty or short: a message sent
+    /// with files but no text names them ("图片：a.png"), and one with text
+    /// has them appended.
+    public var shownText: String {
+        let t = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let names = (files ?? []).filter { !$0.isEmpty }
+        guard !names.isEmpty else { return t }
+        if names.count == 1, let ext = names[0].split(separator: ".").last.map(String.init)?.lowercased(),
+           ["png", "jpg", "jpeg", "gif", "webp", "heic"].contains(ext) {
+            let line = String(localized: "图片：\(names[0])")
+            return t.isEmpty ? line : "\(t) · \(line)"
+        }
+        let line = names.map { String(localized: "文件：\($0)") }.joined(separator: "、")
+        return t.isEmpty ? line : "\(t) · \(line)"
     }
 }
 
@@ -948,8 +1047,172 @@ public struct BotMessagePush: Sendable, Equatable {
     public var message: BotMessage
 }
 
+/// Who is in a group chat (mesh.RoomMember). Avatar is what the desktop
+/// draws the member by: "index", a stone face, "agent:<kind>" for a local
+/// coding CLI, or nil (the phone draws its own face).
+public struct RoomMember: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var name: String
+    public var avatar: String?
+    /// Mentioned as @name; "所有人" reaches everyone when the room says so.
+    public var mention: String { "@" + name }
+
+    public init(id: String, name: String, avatar: String? = nil) {
+        self.id = id
+        self.name = name
+        self.avatar = avatar
+    }
+}
+
+/// One message of a group chat (mesh.RoomPost). Sender is "我" for the
+/// owner or a member's name.
+public struct RoomPost: Codable, Sendable, Equatable, Identifiable {
+    public var sender: String
+    public var text: String
+    public var at: Date?
+    public var failed: Bool?
+    /// Posts carry no id from the desktop; the page keys rows by position
+    /// in time and text.
+    public var id: String { "\(at?.timeIntervalSince1970 ?? 0)-\(sender)-\(text.hashValue)" }
+    public var isMine: Bool { sender == "我" }
+
+    public init(sender: String, text: String, at: Date? = nil, failed: Bool? = nil) {
+        self.sender = sender
+        self.text = text
+        self.at = at
+        self.failed = failed
+    }
+}
+
+/// A group chat as the list and the page header show it (mesh.RoomSummary).
+/// Every field but id and name is optional: an older desktop leaves the
+/// empty ones out.
+public struct RoomSummary: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var name: String
+    public var members: [RoomMember]?
+    /// The goal the group works toward ("目标").
+    public var goal: String?
+    public var last: RoomPost?
+    public var replying: Bool?
+    public var paused: Bool?
+    public var pauseReason: String?
+    /// The key point that waits for the owner to look at it, and its id:
+    /// confirmed as the one the phone showed, so a page that is out of date
+    /// confirms nothing.
+    public var waitingPoint: String?
+    public var waitingPointId: String?
+    public var activeCards: Int?
+    public var queuedCards: Int?
+    public var doneCards: Int?
+    public var totalCards: Int?
+
+    public var isPaused: Bool { paused == true }
+    public var isReplying: Bool { replying == true }
+    public var isWaiting: Bool { !(waitingPoint ?? "").isEmpty }
+
+    public init(id: String, name: String, members: [RoomMember]? = nil, goal: String? = nil, last: RoomPost? = nil,
+                replying: Bool? = nil, paused: Bool? = nil, pauseReason: String? = nil, waitingPoint: String? = nil,
+                waitingPointId: String? = nil,
+                activeCards: Int? = nil, queuedCards: Int? = nil, doneCards: Int? = nil, totalCards: Int? = nil) {
+        self.id = id
+        self.name = name
+        self.members = members
+        self.goal = goal
+        self.last = last
+        self.replying = replying
+        self.paused = paused
+        self.pauseReason = pauseReason
+        self.waitingPoint = waitingPoint
+        self.waitingPointId = waitingPointId
+        self.activeCards = activeCards
+        self.queuedCards = queuedCards
+        self.doneCards = doneCards
+        self.totalCards = totalCards
+    }
+
+    /// The members as the page shows them; never nil.
+    public var roster: [RoomMember] { members ?? [] }
+
+    /// One line for the list: who said what last, or that a member is
+    /// replying, or that the group has not spoken yet.
+    public func preview(_ empty: String) -> String {
+        if isReplying { return String(localized: "成员正在回复") }
+        guard let last else { return empty }
+        let text = last.text.split(separator: "\n").first.map(String.init) ?? ""
+        return "\(last.sender)：\(text)"
+    }
+}
+
+/// remote.room.list's answer; rooms is never nil.
+public struct RoomListResponse: Codable, Sendable, Equatable {
+    public var rooms: [RoomSummary]
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        rooms = (try? c.decodeIfPresent([RoomSummary].self, forKey: .rooms)) ?? []
+    }
+    public init(rooms: [RoomSummary]) { self.rooms = rooms }
+}
+
+/// remote.room.history's answer: the newest posts, oldest first, the room
+/// as it was read, and how many older ones the desktop still keeps.
+public struct RoomHistoryResponse: Codable, Sendable, Equatable {
+    public var roomId: String
+    public var room: RoomSummary
+    public var posts: [RoomPost]
+    public var before: Int?
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        roomId = try c.decode(String.self, forKey: .roomId)
+        room = (try? c.decode(RoomSummary.self, forKey: .room)) ?? RoomSummary(id: "", name: "")
+        posts = (try? c.decodeIfPresent([RoomPost].self, forKey: .posts)) ?? []
+        before = try? c.decodeIfPresent(Int.self, forKey: .before)
+    }
+}
+
 private struct BotEventEnvelope: Decodable {
     var botId: String?
     var home: String?
     var botMessage: BotMessage?
+}
+
+/// Where 消息's own composer sends, decided once for every page that
+/// draws it: to Index's own conversation when the desktop has it (she is
+/// named as the desktop's SOUL.md names her), else a new task on the
+/// built-in executor. A message never goes to a butler the desktop does
+/// not have.
+public enum ComposerTarget: Equatable, Sendable {
+    /// Index's conversation: remote.bot.send to butlerBotID.
+    case butler(String)
+    /// A new task on the built-in executor in the default folder.
+    case task(String)
+
+    /// The placeholder of the composer.
+    public var placeholder: String {
+        switch self {
+        case .butler(let name): return String(localized: "给 \(name) 发消息…")
+        case .task(let name): return String(localized: "给 \(name) 发消息…")
+        }
+    }
+
+    /// Whether this sends to Index's conversation.
+    public var isButler: Bool {
+        if case .butler = self { return true }
+        return false
+    }
+
+    /// The options button beside the composer: only a task takes where it
+    /// runs, by whom, its mode and model; the butler's conversation takes
+    /// none, so none is shown.
+    public var showsTaskOptions: Bool {
+        if case .task = self { return true }
+        return false
+    }
+
+    /// What the snapshot says. executorName is what the phone calls the
+    /// built-in executor ("内置执行者"); butlerName the desktop's name for
+    /// Index ("Index" unless renamed).
+    public static func of(assistant: Bool, butlerName: String, executorName: String) -> ComposerTarget {
+        assistant ? .butler(butlerName) : .task(executorName)
+    }
 }

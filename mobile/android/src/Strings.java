@@ -277,6 +277,7 @@ final class Strings {
     put("设备与账号", "Device & account");
     put("运行方式", "Run settings");
     put("选择执行者", "Select agent");
+    put("内置执行者", "Built-in");
     put("怎么做", "Options");
     put("在哪里 · ", "Project · ");
     put("选择项目", "Select project");
@@ -293,8 +294,8 @@ final class Strings {
     put("已切换权限", "Permission updated");
     put("完全放行？", "Allow full access?");
     put(
-        "执行者可以在工作区之外操作，不再逐步确认。",
-        "The agent can act outside the workspace without asking at each step.");
+        "执行者可以在项目之外操作，不再逐步确认。",
+        "The agent can act outside the project without asking at each step.");
     put("模型、思考强度和上下文", "Model, reasoning effort and context");
     put("这个会话", "This chat");
     put("终端画面", "Terminal screen");
@@ -687,7 +688,15 @@ final class Strings {
         "手机的语音识别服务需要联网，请检查网络",
         "The phone's speech service needs a network. Check your connection.");
     put("语音识别没有成功（%d）", "Speech recognition failed (%d)");
-    put("给 Index 发消息…", "Message Index…");
+    put("随时吩咐，在电脑上替你做事", "Ready to help on your computer");
+    put("在电脑上替你做事", "Working for you on the computer");
+    put("这台电脑还没有 Index 的对话", "This computer does not have Index’s conversation yet");
+    put("演示电脑的 Index 不处理消息", "The demo computer’s Index does not take messages");
+    put("（卡片消息）", "(card)");
+    put("你：%s", "You: %s");
+    put("图片：%s", "Image: %s");
+    put("文件：%s", "File: %s");
+    put("我是 Index。在演示电脑上，把要做的事告诉我就行。", "I’m Index. On the demo computer, just tell me what needs doing.");
     put("%d 个会话", "%d chats");
     put("待处理", "Pending");
     put("还没有项目", "No projects yet");
@@ -702,6 +711,23 @@ final class Strings {
     put("%s 的会话", "%s chats");
     put("全部会话", "All chats");
     put("助手  ", "Assistants  ");
+    put("成员正在回复", "Members are replying");
+    put("还没有消息", "No messages yet");
+    put("等你看过了", "Waiting for you");
+    put("回复中", "Replying");
+    put("给群成员发消息…", "Message the group…");
+    put("关键节点「%s」等你看过", "Key point \"%s\" waits for you to look");
+    put("群已暂停", "Group paused");
+    put("看过了，继续", "Seen, continue");
+    put("继续", "Continue");
+    put("%d 张进行中", "%d in progress");
+    put("%d 张完成", "%d done");
+    put("%d 张排队", "%d queued");
+    put("所有人", "Everyone");
+    put("群", "Group");
+    put("消息不能为空", "The message cannot be empty");
+    put("消息不能为空或超过 16 KiB", "The message cannot be empty or over 16 KiB");
+    put("放弃", "Drop");
     put("近 7 天", "Last 7 days");
     put("未运行", "Idle");
     put("会话  ", "Chats  ");
@@ -712,8 +738,8 @@ final class Strings {
     put("暂无通知", "No alerts");
     put("没有等你的事", "Nothing waiting for you");
     put(
-        "审批、Index 交来的问题和等你按键的终端会出现在这里。",
-        "Approvals, questions from Index, and terminals waiting for input appear here.");
+        "审批、内置执行者交来的问题和等你按键的终端会出现在这里。",
+        "Approvals, questions from the built-in executor, and terminals waiting for input appear here.");
     put("查看改动", "View changes");
     put("更早", "Earlier");
     put("今天", "Today");

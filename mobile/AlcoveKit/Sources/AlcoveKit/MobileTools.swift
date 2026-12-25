@@ -174,3 +174,106 @@ public extension RemoteSession {
         try await rpc.call("remote.usage", RPCConnection.Empty(), as: TokenUsage.self, timeout: 90)
     }
 }
+
+/// The @ picker of a group's composer: which members match the @ being
+/// typed, and the text after one is chosen. Pure, so the phone's tests
+/// cover it without a desktop.
+public enum RoomMention {
+    /// Everyone, as the desktop's own picker offers it.
+    public static let everyone = RoomMember(id: "", name: "所有人", avatar: nil)
+
+    /// The members to offer for an @ at the caret: the query is what follows
+    /// the @ up to the caret. nil when the caret is not in an @ mention.
+    public static func query(in text: String, caret: Int) -> (start: Int, word: String)? {
+        guard caret >= 0, caret <= text.count else { return nil }
+        let chars = Array(text)
+        var i = caret - 1
+        // Walk back over the name characters allowed in a mention.
+        while i >= 0, !isBoundary(chars[i]) { i -= 1 }
+        guard i >= 0, chars[i] == "@" else { return nil }
+        // An @ inside a word (an email, a @@) is not a mention.
+        if i > 0, !isBoundary(chars[i - 1]) { return nil }
+        let word = String(chars[(i + 1)..<caret])
+        guard !word.contains(" ") else { return nil }
+        return (i, word.lowercased())
+    }
+
+    /// The members whose name has word in it, by the desktop's rules: an
+    /// empty word offers everyone; 所有人 is offered when it matches too.
+    public static func matches(_ word: String, in members: [RoomMember]) -> [RoomMember] {
+        var out = members.filter { word.isEmpty || $0.name.lowercased().hasPrefix(word) || $0.name.lowercased().contains(word) }
+        if word.isEmpty || "所有人".hasPrefix(word) || "everyone".hasPrefix(word) { out.append(everyone) }
+        return out
+    }
+
+    /// text with the mention at (start, caret) replaced by @name and a
+    /// space, the caret after it.
+    public static func insert(_ text: String, start: Int, caret: Int, member: RoomMember) -> (text: String, caret: Int) {
+        let chars = Array(text)
+        let head = String(chars[..<start])
+        let tail = String(chars[caret...])
+        let mention = member.mention + " "
+        return (head + mention + tail, head.count + mention.count)
+    }
+
+    /// The @ the desktop refuses: a name that is no member's.
+    public static func unknownMentions(in text: String, members: [RoomMember]) -> [String] {
+        let chars = Array(text)
+        var found: [String] = []
+        var i = 0
+        while i < chars.count {
+            guard chars[i] == "@", i == 0 || isBoundary(chars[i - 1]) else { i += 1; continue }
+            var j = i + 1
+            while j < chars.count, !isBoundary(chars[j]) { j += 1 }
+            let name = String(chars[(i + 1)..<j])
+            if !name.isEmpty, name != "所有人", name != "everyone", !members.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+                found.append(name)
+            }
+            i = j
+        }
+        return found
+    }
+
+    /// A character that ends a name: whitespace, punctuation the desktop
+    /// treats as a boundary, or an @.
+    static func isBoundary(_ c: Character) -> Bool {
+        c.isWhitespace || c == "@" || c == "/" || c == "\\" || ".,:;!?()[]{}<>\"'“”".contains(c)
+    }
+}
+
+/// What a group's page decides about its header and composer, kept apart
+/// from the views so the phone's tests cover it.
+public enum RoomRules {
+    /// What the header shows the group waiting for, and which buttons clear
+    /// it: a key point reached (看过了，继续), the owner's pause (继续), or
+    /// both when the point's wait and a pause are both on.
+    public static func waiting(_ room: RoomSummary) -> (title: String, confirm: Bool, resume: Bool)? {
+        guard room.isWaiting || room.isPaused else { return nil }
+        if room.isWaiting {
+            return (String(localized: "关键节点「\(room.waitingPoint ?? "")」等你看过"), true, room.isPaused)
+        }
+        return (String(localized: "群已暂停"), false, true)
+    }
+
+    /// The id to confirm with: the one the desktop listed for the waiting
+    /// point. The desktop refuses one that is not waiting any more, so a
+    /// page that is out of date confirms nothing.
+    public static func pointToConfirm(in room: RoomSummary) -> String? {
+        room.isWaiting ? room.waitingPointId : nil
+    }
+
+    /// Where the words go after a send failed. The desktop turning them down
+    /// for good (a bad @, too long) leaves them in the composer to be fixed;
+    /// a failure on the way (no connection, no answer) moves them to a
+    /// bubble that retries with the same id, so the composer is free and the
+    /// message goes in once however many times it is tried.
+    public static func afterFailure(refused: Bool) -> (composerKeeps: Bool, bubbleHolds: Bool) {
+        (refused, !refused)
+    }
+
+    /// The members an @ may offer, as the desktop's own picker does: the
+    /// room's, and 所有人.
+    public static func mentionChoices(_ word: String, in room: RoomSummary) -> [RoomMember] {
+        RoomMention.matches(word, in: room.roster)
+    }
+}

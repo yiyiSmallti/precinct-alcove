@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 	"github.com/yiyiSmallti/precinct-alcove/internal/termsess"
 )
 
@@ -203,21 +204,21 @@ func (s *Shell) inboxTask(v *wsView, sid string) string {
 }
 
 // taskFace is the picture of whoever carries a task out: the user's own
-// agent when one runs it, Index's stone for her, else the executor's one
-// picture (agentFace).
+// agent when one runs it, the built-in executor's neutral mark, else the
+// executor's one picture (agentFace).
 func (s *Shell) taskFace(tk *taskView) func(c *ui.Context, size float32) {
 	if id := s.localAgent(tk); id != "" {
 		return func(c *ui.Context, size float32) { s.agentFace(c, id, size) }
 	}
 	if onIndex(tk) || tk == nil {
-		return func(c *ui.Context, size float32) { s.indexPicture(c, size) }
+		return func(c *ui.Context, size float32) { builtinExecutorMark(c, size) }
 	}
 	kind := tk.meta.RuntimeKind()
 	return func(c *ui.Context, size float32) { s.agentFace(c, kind, size) }
 }
 
 // taskWho is the name of whoever carries a task out, as its face is its
-// picture: the user's own agent, Index, or the executor.
+// picture: the user's own agent or the executor, never the assistant's name.
 func (s *Shell) taskWho(tk *taskView) string {
 	if tk.isTerminal() {
 		return termsess.Title(tk.meta.Terminal.Program) + tx(" · 终端")
@@ -226,12 +227,13 @@ func (s *Shell) taskWho(tk *taskView) string {
 		return termsess.Title(id) + tx(" · 本机")
 	}
 	if tk == nil || onIndex(tk) {
-		return s.agentName()
+		return s.runtimeTitle(alrt.KindIndex)
 	}
-	if title := s.runtimeTitle(tk.meta.RuntimeKind()); title != "" {
+	kind := tk.meta.RuntimeKind()
+	if title := s.runtimeTitle(kind); title != "" {
 		return title
 	}
-	return s.agentName()
+	return kind
 }
 
 // pluginFace is a plugin's picture beside what it asks.

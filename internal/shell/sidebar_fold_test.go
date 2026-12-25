@@ -120,12 +120,18 @@ func TestFoldedSidebarKeepsTheFaces(t *testing.T) {
 	s.loadContacts()
 	s.mu.Unlock()
 	until(t, tt, s, func() bool { return len(s.bots.contacts) > 1 && !s.bots.loading })
+	withAssistant(s)
 	tt.Frame()
 	place := deskRect(t, tt, "收起侧栏")
 	if err := tt.Click("收起侧栏"); err != nil {
 		t.Fatal(err)
 	}
+	// Folding saves the interface setting, whose reload rereads the plugins:
+	// wait for it, then put the assistant back for the rail.
+	s.saves.pending.Wait()
+	withAssistant(s)
 	tt.Move(900, 600)
+	tt.Frame()
 	tt.Frame()
 	onRail := func(r ui.Rect) bool { mid := r.X + r.W/2; return mid >= 43 && mid <= 45 }
 	for _, name := range []string{s.agentName(), "Loom", "Mason"} {
@@ -143,6 +149,7 @@ func TestFoldedSidebarKeepsTheFaces(t *testing.T) {
 	if err := tt.Click("Loom"); err != nil {
 		t.Fatal(err)
 	}
+	tt.Frame()
 	s.mu.Lock()
 	ct, ok := s.contact(s.page)
 	folded := s.settings.Interface.SidebarFolded

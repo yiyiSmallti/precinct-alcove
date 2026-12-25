@@ -23,6 +23,8 @@ public class Units {
     outbox();
     rules();
     log();
+    names();
+    rooms();
     keys();
     updates();
     words();
@@ -46,7 +48,10 @@ public class Units {
               throw new Remote.RpcException(-32601, "unknown");
             },
             true);
-    same(6, asked.size());
+    // Four roots for every phone, group chats for every phone too, and two
+    // more for one that may write.
+    same(7, asked.size());
+    same(false, old.supports(Capabilities.ROOM_LIST));
     for (String m :
         new String[] {
           Capabilities.FILES_WRITE,
@@ -312,6 +317,96 @@ public class Units {
     same(ConnectionLog.MAX, log.list(false).size());
   }
 
+  // What a group chat's row, header and @ picker say.
+  private static void rooms() throws Exception {
+    // A reply under way is the preview, whatever was said last; otherwise
+    // who said what, folded to one line.
+    same(
+        "成员正在回复",
+        Rooms.preview(obj("replying", true, "last", obj("sender", "写手", "text", "好"))));
+    same(
+        "审稿：第一行",
+        Rooms.preview(obj("last", obj("sender", "审稿", "text", "第一行\n第二行"))));
+    same("还没有消息", Rooms.preview(obj()));
+    // The badge: a waiting key point first, then a reply, then a pause.
+    same("等你看过了", Rooms.badge(obj("waitingPoint", "初稿", "replying", true, "paused", true)));
+    same("回复中", Rooms.badge(obj("replying", true)));
+    same("已暂停", Rooms.badge(obj("paused", true)));
+    same("", Rooms.badge(obj()));
+    // Counts, and nothing when the group has no cards.
+    same(
+        "2 张进行中 · 5 张完成 · 1 张排队",
+        Rooms.counts(obj("activeCards", 2, "doneCards", 5, "queuedCards", 1, "totalCards", 8)));
+    same("", Rooms.counts(obj()));
+    // The @ picker: the members matching what follows the @, 所有人 last.
+    List<JSONObject> members =
+        Arrays.asList(obj("id", "a", "name", "写手"), obj("id", "b", "name", "审稿"), obj("id", "c", "name", "Mason"));
+    same(4, Rooms.mentions(members, "").size());
+    same("写手", Rooms.mentions(members, "写").get(0).getString("name"));
+    same("Mason", Rooms.mentions(members, "ma").get(0).getString("name"));
+    same("所有人", Rooms.mentions(members, "所").get(0).getString("name"));
+    same(0, Rooms.mentions(members, "zzz").size());
+    // Only an @ at the end of the text, not one inside a word or followed
+    // by a space (a finished mention), is one being typed.
+    same("写", Rooms.mentionWord("请 @写"));
+    same(null, Rooms.mentionWord("请 @写手 看"));
+    same(null, Rooms.mentionWord("a@b.com"));
+    same("请 @写手 ", Rooms.insertMention("请 @写", members.get(0)));
+    same("请 @所有人 ", Rooms.insertMention("请 @所", Rooms.mentions(members, "所").get(0)));
+    // What the desktop refuses before posting.
+    same(null, Rooms.problem("你好"));
+    same("消息不能为空", Rooms.problem("  "));
+    same(
+        "消息不能为空或超过 16 KiB",
+        Rooms.problem(String.join("", Collections.nCopies(16384 / 3 + 1, "长"))));
+    // A refusal is final; a lost connection is not.
+    same(true, Rooms.refused(new Remote.RpcException(-32602, "没有这个群聊")));
+    same(false, Rooms.refused(new Remote.RpcException(-32601, "unknown")));
+    same(false, Rooms.refused(new java.io.IOException("gone")));
+    // After a failure: a refusal keeps the words in the composer and holds
+    // no bubble; a lost connection hands them to a bubble and frees the
+    // composer.
+    boolean[] refused = Rooms.afterFailure(new Remote.RpcException(-32602, "没有这个群聊"));
+    same(true, refused[0]);
+    same(false, refused[1]);
+    boolean[] lost = Rooms.afterFailure(new java.io.IOException("gone"));
+    same(false, lost[0]);
+    same(true, lost[1]);
+    // A message that failed on the way is held with the id it was given,
+    // and a retry sends that same id: it goes in once. 放弃 drops it.
+    Rooms.forget("r-a", "x");
+    Rooms.forget("r-b", "x");
+    same(0, Rooms.pending("r-a").size());
+    Rooms.hold("r-a", "id-1", "继续");
+    Rooms.hold("r-a", "id-2", "第二条");
+    // A retry that failed again is the same bubble, not a second one.
+    Rooms.hold("r-a", "id-1", "继续");
+    same(2, Rooms.pending("r-a").size());
+    same("id-1", Rooms.pending("r-a").get(0).id);
+    same("继续", Rooms.pending("r-a").get(0).text);
+    same(0, Rooms.pending("r-b").size()); // another room's bubbles are its own
+    Rooms.forget("r-a", "id-1");
+    same(1, Rooms.pending("r-a").size());
+    same("id-2", Rooms.pending("r-a").get(0).id);
+    Rooms.forget("r-a", "id-2");
+    same(0, Rooms.pending("r-a").size());
+    // Follow the newest message only when the page was at the bottom, or
+    // the phone's own message just went in: reading older ones is not
+    // interrupted by a reply arriving.
+    same(true, Rooms.follow(true, false));
+    same(true, Rooms.follow(false, true));
+    same(true, Rooms.follow(true, true));
+    same(false, Rooms.follow(false, false));
+    // A new snapshot of the same computer carries its rooms along; one of
+    // another computer, or before any was read, carries none.
+    JSONObject was = obj("device", obj("deviceId", "pc"), "rooms", new JSONArray().put(obj("id", "r")));
+    same(1, Rooms.carryRooms(was, obj("device", obj("deviceId", "pc"))).length());
+    same(null, Rooms.carryRooms(was, obj("device", obj("deviceId", "other"))));
+    same(null, Rooms.carryRooms(obj("device", obj("deviceId", "pc")), obj("device", obj("deviceId", "pc"))));
+    same(null, Rooms.carryRooms(null, obj("device", obj("deviceId", "pc"))));
+    same(null, Rooms.carryRooms(was, null));
+  }
+
   private static void keys() {
     for (TerminalPrefs.CustomKey k : TerminalPrefs.presets()) {
       same(k.bytes, TerminalPrefs.decodeKeySpec(TerminalPrefs.display(k.bytes)));
@@ -376,6 +471,74 @@ public class Units {
     same(null, s.undismissed("0.2.0"));
     s.dismissedVersion = "0.2.0";
     same(null, s.undismissed("0.1.1"));
+  }
+
+  private static void names() {
+    same("内置执行者", RuntimeNames.runtimeName("index", "Index"));
+    same("内置执行者", RuntimeNames.runtimeName("dsh", "Index"));
+    same("内置执行者", RuntimeNames.runtimeName("", "Index"));
+    same("Claude Code", RuntimeNames.runtimeName("claude-code", "Claude Code"));
+    same("Codex", RuntimeNames.runtimeName("codex", "Codex"));
+    same(true, RuntimeNames.builtin("index") && RuntimeNames.builtin("dsh"));
+    same(false, RuntimeNames.builtin("codex"));
+    same("Index", RuntimeNames.indexName());
+    // 消息's composer writes to Index where the computer has her
+    // conversation (by the computer's name for her), with none of a task's
+    // options; without her it starts a task on the built-in executor, named
+    // as that, with the options. Nothing points at an Index who is not.
+    RuntimeNames.ComposerTarget her = RuntimeNames.composer(obj("assistant", true), "阿青");
+    same(true, her.butler);
+    same("给 阿青 发消息…", her.hint());
+    same(false, her.showsTaskOptions());
+    same("index", RuntimeNames.botId(her));
+    RuntimeNames.ComposerTarget task = RuntimeNames.composer(obj(), "阿青");
+    same(false, task.butler);
+    same("给 内置执行者 发消息…", task.hint());
+    same(true, task.showsTaskOptions());
+    same(null, RuntimeNames.botId(task));
+    same(RuntimeNames.composer(obj("assistant", false), "阿青"), task);
+    // A line with files but no text names them; with text, after it.
+    same("你：图片：截图.png", RuntimeNames.lineOf(obj("from", "me", "text", "", "files", new JSONArray().put("截图.png"))));
+    same("你：文件：a.pdf、文件：b.md", RuntimeNames.lineOf(obj("from", "me", "files", new JSONArray().put("a.pdf").put("b.md"))));
+    same("你：看看这个 · 文件：笔记.md", RuntimeNames.lineOf(obj("from", "me", "text", "看看这个", "files", new JSONArray().put("笔记.md"))));
+    same("图片：截图.png", RuntimeNames.lineOf(obj("from", "bot", "text", "", "files", new JSONArray().put("截图.png"))));
+    // Its bubble has 你 above it already.
+    same("图片：截图.png", RuntimeNames.shown(obj("from", "me", "files", new JSONArray().put("截图.png"))));
+    same("你好", RuntimeNames.shown(obj("from", "me", "text", "你好")));
+    same("你：你好", RuntimeNames.lineOf(obj("from", "me", "text", "你好")));
+    same("你好", RuntimeNames.lineOf(obj("from", "bot", "text", "你好")));
+    same("（卡片消息）", RuntimeNames.lineOf(obj("from", "bot")));
+    same("方案 · 选一个", RuntimeNames.lineOf(obj("from", "bot", "text", "选一个", "card", obj("title", "方案"))));
+    // Only a computer that says so in its snapshot has Index's own
+    // conversation; an older one, or one without the assistant, has none.
+    same(false, RuntimeNames.butler(null));
+    same(false, RuntimeNames.butler(obj()));
+    same(false, RuntimeNames.butler(obj("assistant", false)));
+    same(true, RuntimeNames.butler(obj("assistant", true)));
+    same(List.of("task-a", "task-b"), RuntimeNames.butlerSessions(obj("assistantSessions", new JSONArray().put("task-a").put("task-b"))));
+    same(List.of(), RuntimeNames.butlerSessions(obj("assistant", true)));
+    same(List.of(), RuntimeNames.butlerSessions(null));
+    same("index", RuntimeNames.BUTLER_BOT);
+    JSONArray runtimes =
+        new JSONArray()
+            .put(obj("kind", "claude-code", "title", "Claude Code", "ready", true))
+            .put(obj("kind", "codex", "title", "Codex", "ready", false));
+    same(
+        true,
+        RuntimeNames.hideLocalAgentBot(obj("id", "claude", "source", "local-agent"), runtimes));
+    same(
+        false,
+        RuntimeNames.hideLocalAgentBot(obj("id", "codex", "source", "local-agent"), runtimes));
+    same(
+        false,
+        RuntimeNames.hideLocalAgentBot(obj("id", "helper", "source", "self"), runtimes));
+    same(
+        false,
+        RuntimeNames.hideLocalAgentBot(
+            obj("id", "claude", "source", "local-agent"), new JSONArray()));
+    Strings.use(Strings.EN);
+    same("Built-in", Strings.tr("内置执行者"));
+    Strings.use(Strings.ZH);
   }
 
   private static void words() {

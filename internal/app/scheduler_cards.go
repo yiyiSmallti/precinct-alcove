@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,9 +30,41 @@ func cardJob(c board.Card) string {
 }
 
 func (a *App) deliverCard(_ context.Context, c board.Card) {
+	if isOrchestrationCard(c) {
+		return // orchestration cards mirror records; they are never handed to a bot
+	}
+	if a.directPending(c.ID) {
+		return // local automations run through their own scheduler job
+	}
 	defer a.useBot(c.Assignee)()
-	if !a.cardStillDue(c) {
+	now, err := a.boardFor(c.Assignee).Get(c.ID)
+	if err != nil || isOrchestrationCard(now) || now.Assignee != c.Assignee || board.Terminal(now.State) {
 		return
+	}
+	c = now
+	if len(c.Needs) > 0 {
+		pending, bad := a.needsState(c)
+		if len(bad) > 0 {
+			a.cardNeedsBlocked(c, bad)
+			return
+		}
+		if len(pending) > 0 {
+			a.cardNeedsWaiting(c, pending)
+			return
+		}
+		if strings.HasPrefix(c.Note, "等待依赖：") {
+			if store, _, ok := a.cardStore(c.ID); ok {
+				if out, err := store.Update(c.ID, func(x *board.Card) error {
+					if x.State == board.Queued && strings.HasPrefix(x.Note, "等待依赖：") {
+						x.Note = ""
+					}
+					return nil
+				}); err == nil {
+					c = out
+					a.boardChanged()
+				}
+			}
+		}
 	}
 	db, err := a.Scheduler()
 	if err != nil {
@@ -94,6 +127,21 @@ func (a *App) dispatchCard(db *sched.Scheduler, t sched.Task) {
 		return
 	}
 	lease := t.Active().Lease
+	if c.Room != "" {
+		if room, ok, rerr := a.roomByID(c.Room); rerr == nil && ok {
+			if c.RulesRev != room.RulesRev {
+				if now, uerr := a.homeCardUpdate(c.ID, func(x *board.Card) error {
+					if x.Room == room.ID {
+						x.RulesRev = room.RulesRev
+					}
+					return nil
+				}); uerr == nil {
+					c = now
+				}
+			}
+			c = roomCardForDispatch(c, room)
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	// Do not put worker authority on the persisted board or peer snapshots.
@@ -110,6 +158,7 @@ func (a *App) dispatchCard(db *sched.Scheduler, t sched.Task) {
 		current, _ := db.Get(t.ID)
 		if cardJob(*x) == t.ID && x.Assignee == c.Assignee && !board.Terminal(x.State) && current.Active().Lease == lease {
 			x.Delivered = true
+			markAnswersCarried(x, c)
 		} else {
 			stale = true
 		}
@@ -120,6 +169,19 @@ func (a *App) dispatchCard(db *sched.Scheduler, t sched.Task) {
 		a.scheduleError(err)
 	} else {
 		a.tellMissed(ctx, c, now)
+		if now.Room != "" {
+			a.recheckDeliveredCardRules(ctx, now.ID)
+		}
+	}
+}
+
+// markAnswersCarried marks what the assignment sent carried as delivered: an
+// answer given while it was on its way is still to be delivered.
+func markAnswersCarried(now *board.Card, sent board.Card) {
+	for i := range now.Answers {
+		if slices.ContainsFunc(sent.Answers, func(an board.Answer) bool { return an.ID == now.Answers[i].ID }) {
+			now.Answers[i].Delivered = true
+		}
 	}
 }
 
@@ -249,13 +311,16 @@ func (a *App) cardQueueLabels() map[string]string {
 		return labels
 	}
 	for _, e := range db.Queue() {
-		if e.Kind == cardKind {
+		switch e.Kind {
+		case cardKind:
 			if e.Reason == "" {
 				e.Reason = a.cardBlocked(e.Task)
 			}
 			if e.Reason == "" && !a.Sidecars.HasBotsBrain() {
 				e.Reason = "等待 Bot 连接"
 			}
+			labels[e.ID] = queueLabel(e)
+		case directKind:
 			labels[e.ID] = queueLabel(e)
 		}
 	}
@@ -323,8 +388,13 @@ func (a *App) scheduleUsage(rt string, e alrt.Event) {
 		}
 		key := fmt.Sprintf("reply/%s/%s/%d", rt, env.SessionID, env.Event.Seq)
 		next, err := db.Heartbeat(key, t.ID, t.Active().Lease, env.Event.Data.Usage.Total())
-		if err == nil && next.State == sched.Human {
-			go a.reflectCardFailure(next)
+		if err == nil {
+			if c, cerr := a.homeCardGet(t.Card); cerr == nil && c.Room != "" {
+				a.checkRoomTokenLimit(c.Room)
+			}
+			if next.State == sched.Human {
+				go a.reflectCardFailure(next)
+			}
 		}
 		return
 	}
@@ -334,6 +404,7 @@ func (a *App) scheduleUsage(rt string, e alrt.Event) {
 // every second and writes only on a change or when a lease is half gone.
 func (a *App) maintainSchedule(db *sched.Scheduler) {
 	now := a.now()
+	a.expireCardChecks(now)
 	for _, t := range db.RunningTasks("") {
 		d := t.Active()
 		live := false
@@ -368,6 +439,18 @@ func (a *App) maintainSchedule(db *sched.Scheduler) {
 					a.scheduleError(err)
 				}
 			}
+		case directKind:
+			c, err := a.homeCardGet(t.Card)
+			if err != nil || cardJob(c) != t.ID || board.Terminal(c.State) {
+				if err == nil {
+					a.settleDirectCard(db, t, d.Lease, c)
+				}
+				continue
+			}
+			live = a.directLive(t.ID, d.Lease)
+			if !live {
+				continue
+			}
 		default:
 			continue // another consumer's
 		}
@@ -380,8 +463,8 @@ func (a *App) maintainSchedule(db *sched.Scheduler) {
 				a.scheduleError(err)
 				continue
 			}
-			if t.Kind == promptKind {
-				continue // out of time: maintainPrompt stops it next
+			if t.Kind == promptKind || t.Kind == directKind {
+				continue // out of time: maintainPrompt stops it next; a direct run keeps its own lease
 			}
 		case !lapsing && t.Timeout == 0 && t.WallTime == 0:
 			continue
@@ -402,6 +485,9 @@ func (a *App) maintainSchedule(db *sched.Scheduler) {
 // resume their own cards, so those keep their lease. Then reconcile both
 // crash windows between the card store and the scheduling journal.
 func (a *App) restoreSchedule(db *sched.Scheduler) {
+	// What a crash between two writes of a hand left behind is settled
+	// first, so the cards below see the waits as they are (handoff.go).
+	a.reconcileHandoffs(context.Background())
 	for _, t := range db.RunningTasks(promptKind) {
 		lease := t.Active().Lease
 		a.queues.mu.Lock()
@@ -415,6 +501,37 @@ func (a *App) restoreSchedule(db *sched.Scheduler) {
 			failure = sched.Permanent
 		}
 		_, err := db.Interrupt("restart/"+lease, t.ID, lease, failure, "Alcove 重启，运行中断")
+		a.scheduleError(err)
+	}
+	for _, t := range db.RunningTasks(directKind) {
+		lease := t.Active().Lease
+		c, err := a.homeCardGet(t.Card)
+		if err != nil || cardJob(c) != t.ID {
+			_, err = db.Interrupt("restart/"+lease, t.ID, lease, sched.Permanent, "Alcove 重启，运行中断")
+			a.scheduleError(err)
+			continue
+		}
+		if board.Terminal(c.State) {
+			if c.State == board.Cancelled {
+				_, err = db.Cancel("stop/"+t.ID, t.ID)
+			} else {
+				_, err = db.Interrupt("restart/"+lease, t.ID, lease, sched.Permanent, "卡片已结束")
+			}
+			a.scheduleError(err)
+			continue
+		}
+		sent := len(t.Runs) > 0 && t.Runs[len(t.Runs)-1].Sent
+		if c.State == board.Queued && !sent {
+			// Claimed before the card showed running, and nothing left yet.
+			next, err := db.Interrupt("restart/"+lease, t.ID, lease, sched.Interrupted, "Alcove 重启，运行中断")
+			if err == nil && next.State == sched.Human {
+				a.finishAutomation(c, board.Failed, lastDirectResult(next), 0, board.Failed)
+			}
+			a.scheduleError(err)
+			continue
+		}
+		a.finishAutomation(c, board.Failed, "客户端退出，运行中断", 0, board.Failed)
+		_, err = db.Interrupt("restart/"+lease, t.ID, lease, sched.Permanent, "Alcove 重启，运行中断")
 		a.scheduleError(err)
 	}
 	for _, t := range db.RunningTasks(cardKind) {
@@ -434,10 +551,14 @@ func (a *App) restoreSchedule(db *sched.Scheduler) {
 		a.scheduleError(err)
 	}
 	for _, c := range a.allLocalCards() {
-		if c.Pending || c.Home != a.Identity.ID || c.State == board.Proposed {
+		if isOrchestrationCard(c) || c.Pending || c.Home != a.Identity.ID || c.State == board.Proposed {
 			continue
 		}
 		t, ok := db.Get(cardJob(c))
+		if ok && t.Kind == directKind || a.directPending(c.ID) {
+			a.restoreDirectCard(db, c, t, ok)
+			continue
+		}
 		switch {
 		case board.Terminal(c.State):
 			if ok {
@@ -451,6 +572,37 @@ func (a *App) restoreSchedule(db *sched.Scheduler) {
 			a.reflectCardFailure(t)
 		}
 	}
+	// In line, under the dispatcher's lock, as its every tick does it: what
+	// was waiting goes on at once, and nothing is left running behind the
+	// caller.
+	q := &a.queues
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	_, err := a.dispatchLocked(db, "")
+	a.scheduleError(err)
+}
+
+func (a *App) restoreDirectCard(db *sched.Scheduler, c board.Card, t sched.Task, ok bool) {
+	if !ok {
+		return // precheck never queued it: pumpAutoResults ends it
+	}
+	switch {
+	case board.Terminal(c.State):
+		if t.State == sched.Queued || t.State == sched.Running {
+			a.cancelDirectJob(db, t.ID)
+		}
+	case t.State == sched.Human || t.State == sched.Failed:
+		a.finishAutomation(c, board.Failed, lastDirectResult(t), 0, board.Failed)
+	case t.State == sched.Cancelled:
+		a.finishAutomation(c, board.Cancelled, "已取消", 0, "cancelled")
+	}
+}
+
+func lastDirectResult(t sched.Task) string {
+	if n := len(t.Runs); n > 0 && t.Runs[n-1].Result != "" {
+		return t.Runs[n-1].Result
+	}
+	return "运行中断"
 }
 
 // A stopped hand must be confirmed gone before dispatching a retry.
@@ -462,6 +614,22 @@ func (a *App) cardBlocked(t sched.Task) string {
 	if t.Bot != bots.IndexID {
 		if _, ok := a.localBot(t.Bot); !ok {
 			return "等待 Bot 可用"
+		}
+	}
+	if err == nil && c.Room != "" {
+		a.checkRoomTokenLimit(c.Room)
+		if room, ok, rerr := a.roomByID(c.Room); rerr == nil && ok {
+			if room.Paused {
+				reason := room.PauseReason
+				if reason == "" {
+					reason = "已暂停"
+				}
+				return fmt.Sprintf("群「%s」已暂停：%s", room.Name, reason)
+			}
+			limit, _ := room.EffectiveLimits()
+			if active := a.roomActiveCards(room.ID); active >= limit {
+				return fmt.Sprintf("群「%s」同时进行的卡片已达上限 %d 张，等前面的做完", room.Name, limit)
+			}
 		}
 	}
 	return ""
@@ -488,7 +656,7 @@ func (a *App) lostCardHand(c board.Card, device string) {
 // cardStalled reports a card the scheduler has given up on, or that was
 // stopped, while its owner has not ended it: only a person moves it on.
 func (a *App) cardStalled(c board.Card) bool {
-	if board.Terminal(c.State) || c.State == board.Proposed || c.Pending {
+	if isOrchestrationCard(c) || board.Terminal(c.State) || c.State == board.Proposed || c.Pending || c.AdoptKey != "" {
 		return false
 	}
 	db := a.savedScheduler()
@@ -503,7 +671,8 @@ func (a *App) cardStalled(c board.Card) bool {
 // far no longer count, its daily place does not count twice.
 func reopenCard(c *board.Card) {
 	c.ScheduleGeneration++
-	c.State, c.Delivered, c.Question, c.Note = board.Queued, false, "", ""
+	c.State, c.Review, c.Delivered, c.Question, c.Note = board.Queued, false, false, "", ""
+	c.CheckAt, c.CheckDelivered, c.CheckAsked = nil, false, false
 }
 
 func (a *App) placeCard(c board.Card, device, executor string) error {

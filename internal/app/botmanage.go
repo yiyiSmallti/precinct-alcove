@@ -20,6 +20,9 @@ import (
 type botManager struct {
 	mu      sync.Mutex
 	running map[string]bool
+	// cancels are the group replies under way, by room, so that a phone can
+	// stop one (remote.room.stop) as the window's stop button does.
+	cancels map[string]context.CancelFunc
 }
 
 func (a *App) managedBot(id string) (bots.Bot, error) {
@@ -179,8 +182,11 @@ func (a *App) groupReply(ctx context.Context, b bots.Bot, mode, input string) (s
 
 func (a *App) readOnlyReply(ctx context.Context, b bots.Bot, persona, mode, input string) (string, error) {
 	if a.cfg.Node == "" || a.cfg.IndexBin == "" {
-		return "", errors.New("内置 Index 运行时不可用")
+		return "", errors.New("内置执行者运行时不可用")
 	}
+	// Members already get their persona in the prompt; never inject Index's
+	// house persona into these independent replies.
+	ctx = withoutStewardSoul(ctx)
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	rc := runtimeCmd{kind: alrt.KindIndex, command: a.cfg.Node, args: []string{a.cfg.IndexBin, "--home", filepath.Join(b.Dir, ".discussion")}, botBrain: true, botModel: a.botModelForDir(b.Dir), readOnly: true, permission: permission.ReadOnly}
@@ -207,6 +213,7 @@ func (a *App) storeRoom(room bots.Room) error {
 	m := &a.bots.manager
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	room.SyncPause()
 	var list []bots.Room
 	if err := fsutil.ReadJSON(a.roomPath(), &list); err != nil {
 		return err
@@ -217,7 +224,12 @@ func (a *App) storeRoom(room bots.Room) error {
 	} else {
 		list[i] = room
 	}
-	return fsutil.WriteJSON(a.roomPath(), list, 0600)
+	if err := fsutil.WriteJSON(a.roomPath(), list, 0600); err != nil {
+		return err
+	}
+	// A phone showing the rooms reads them again.
+	a.broadcastStateChanged("rooms")
+	return nil
 }
 func (a *App) CreateRoom(name string, ids []string, all bool) (bots.Room, error) {
 	r, err := a.roomOf(bots.Room{ID: shortRandHex(10)}, name, ids, all)
@@ -234,7 +246,7 @@ func (a *App) roomOf(r bots.Room, name string, ids []string, all bool) (bots.Roo
 		return r, errors.New("请填写群名，选择 2 到 12 个 Bot")
 	}
 	for _, id := range ids {
-		b, err := a.managedBot(id)
+		b, err := a.groupMember(id)
 		if err != nil {
 			return r, err
 		}
@@ -249,12 +261,28 @@ func (a *App) roomOf(r bots.Room, name string, ids []string, all bool) (bots.Roo
 	return r, nil
 }
 
-// changeRoom edits the stored rooms while no member of room id is replying.
-func (a *App) changeRoom(id string, change func(list []bots.Room, i int) ([]bots.Room, error)) error {
+// groupMember is a room member as its reply runs: a managed bot, or Index
+// herself with her current persona and the brain folder her own chats use.
+func (a *App) groupMember(id string) (bots.Bot, error) {
+	if id != bots.IndexID {
+		return a.managedBot(id)
+	}
+	soul, err := a.Personal.Soul()
+	if err != nil {
+		return bots.Bot{}, err
+	}
+	dir := filepath.Join(a.Layout.Root, "bot")
+	return bots.Bot{Def: bots.Def{ID: bots.IndexID, Name: soul.Name, Source: bots.SourceFirstParty, Home: a.Identity.ID}, Dir: dir, SoulName: soul.Name, Soul: soul.Text}, nil
+}
+
+// mutateRoom edits the stored rooms; structural edits wait while a room's
+// member is replying, while state updates (goal, rules, pause, milestones)
+// only merge into the room and keep the reply's posts.
+func (a *App) mutateRoom(id string, allowRunning bool, change func(list []bots.Room, i int) ([]bots.Room, error)) error {
 	m := &a.bots.manager
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.running[id] {
+	if !allowRunning && m.running[id] {
 		return errors.New("群成员正在回复，请先停止")
 	}
 	var list []bots.Room
@@ -269,7 +297,56 @@ func (a *App) changeRoom(id string, change func(list []bots.Room, i int) ([]bots
 	if err != nil {
 		return err
 	}
-	return fsutil.WriteJSON(a.roomPath(), list, 0600)
+	for j := range list {
+		list[j].SyncPause()
+	}
+	if err := fsutil.WriteJSON(a.roomPath(), list, 0600); err != nil {
+		return err
+	}
+	a.broadcastStateChanged("rooms")
+	return nil
+}
+
+// changeRoom edits the stored rooms while no member of room id is replying.
+func (a *App) changeRoom(id string, change func(list []bots.Room, i int) ([]bots.Room, error)) error {
+	return a.mutateRoom(id, false, change)
+}
+
+// roomByID reads one room from disk.
+func (a *App) roomByID(id string) (bots.Room, bool, error) {
+	rooms, err := a.BotRooms()
+	if err != nil {
+		return bots.Room{}, false, err
+	}
+	i := slices.IndexFunc(rooms, func(r bots.Room) bool { return r.ID == id })
+	if i < 0 {
+		return bots.Room{}, false, nil
+	}
+	return rooms[i], true, nil
+}
+
+// appendRoomPost adds a committed post to the room on disk without writing
+// back a stale copy of fields another call changed meanwhile (goal, rules,
+// pause, project or milestones).
+func (a *App) appendRoomPost(id string, p bots.Post) error {
+	m := &a.bots.manager
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var list []bots.Room
+	if err := fsutil.ReadJSON(a.roomPath(), &list); err != nil {
+		return err
+	}
+	i := slices.IndexFunc(list, func(r bots.Room) bool { return r.ID == id })
+	if i < 0 {
+		return errors.New("没有这个群聊")
+	}
+	list[i].Posts = append(list[i].Posts, p)
+	list[i].Posts = list[i].Posts[max(0, len(list[i].Posts)-bots.MaxMessages):]
+	if err := fsutil.WriteJSON(a.roomPath(), list, 0600); err != nil {
+		return err
+	}
+	a.broadcastStateChanged("rooms")
+	return nil
 }
 
 // UpdateRoom renames a room or changes who is in it.
@@ -281,13 +358,6 @@ func (a *App) UpdateRoom(id, name string, ids []string, all bool) (bots.Room, er
 		return list, err
 	})
 	return out, err
-}
-
-// DeleteRoom removes a room and its messages; its bots stay.
-func (a *App) DeleteRoom(id string) error {
-	return a.changeRoom(id, func(list []bots.Room, i int) ([]bots.Room, error) {
-		return slices.Delete(list, i, i+1), nil
-	})
 }
 
 // tellCard passes what the owner added to a card its bot already holds on
@@ -347,8 +417,27 @@ func (a *App) sendRoom(ctx context.Context, id, text string, turn discussionTurn
 		return errors.New("群成员正在回复")
 	}
 	m.start(id)
+	// The reply runs under a context this device can cancel: the window
+	// cancels its own, a phone asks remote.room.stop.
+	ctx, cancel := context.WithCancel(ctx)
+	if m.cancels == nil {
+		m.cancels = map[string]context.CancelFunc{}
+	}
+	m.cancels[id] = cancel
 	m.mu.Unlock()
-	defer m.finish(id)
+	defer func() {
+		cancel()
+		m.mu.Lock()
+		delete(m.cancels, id)
+		m.mu.Unlock()
+	}()
+	// Registered first, so it runs last: the room is no longer replying
+	// when the devices are told, and they read replying=false. Every way
+	// out is covered (answered, failed, stopped), whoever sent the message.
+	defer func() {
+		m.finish(id)
+		a.broadcastStateChanged("rooms")
+	}()
 	rooms, err := a.BotRooms()
 	if err != nil {
 		return err
@@ -363,13 +452,14 @@ func (a *App) sendRoom(ctx context.Context, id, text string, turn discussionTurn
 		return err
 	}
 	post := func(name, body string, failed bool) error {
-		room.Posts = append(room.Posts, bots.Post{Sender: name, Text: body, At: a.now(), Failed: failed})
+		p := bots.Post{Sender: name, Text: body, At: a.now(), Failed: failed}
+		room.Posts = append(room.Posts, p)
 		room.Posts = room.Posts[max(0, len(room.Posts)-bots.MaxMessages):]
-		if err := a.storeRoom(room); err != nil {
+		if err := a.appendRoomPost(id, p); err != nil {
 			return err
 		}
 		if update != nil {
-			update(room.Posts[len(room.Posts)-1])
+			update(p)
 		}
 		a.botsChanged()
 		return nil
@@ -385,7 +475,7 @@ func (a *App) sendRoom(ctx context.Context, id, text string, turn discussionTurn
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		b, err := a.managedBot(member.ID)
+		b, err := a.groupMember(member.ID)
 		var answer string
 		if err == nil {
 			var history string

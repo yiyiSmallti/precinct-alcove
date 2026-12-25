@@ -74,7 +74,7 @@ func (a *App) PlanChat(ws string, source tasks.Task, snap events.Snapshot, at in
 	p := &ChatBranch{ws: ws, source: source, log: a.chatLog(source.ID), Rewind: kind == events.User}
 	f, err := os.Open(p.log)
 	if err != nil {
-		return nil, fmt.Errorf("无法读取 Index 会话：%w", err)
+		return nil, fmt.Errorf("无法读取内置执行者会话：%w", err)
 	}
 	defer f.Close()
 	const limit = 128 << 20

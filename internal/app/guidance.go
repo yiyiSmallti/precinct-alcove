@@ -10,13 +10,20 @@ import (
 // OnboardingSettings persists first-launch wizard progress and setup-guide visibility.
 type OnboardingSettings struct {
 	// Started is set when the wizard opened by itself: quitting halfway
-	// resumes it at LastStep, whatever was set up by then.
-	Started        bool   `json:"started,omitempty"`
-	Completed      bool   `json:"completed,omitempty"`
-	Skipped        bool   `json:"skipped,omitempty"`
-	LastStep       int    `json:"lastStep,omitempty"`
-	CompletedAt    string `json:"completedAt,omitempty"`
-	GuideDismissed bool   `json:"guideDismissed,omitempty"`
+	// resumes it at Step, whatever was set up by then.
+	Started bool `json:"started,omitempty"`
+	// Completed and Skipped end the wizard for good.
+	Completed bool `json:"completed,omitempty"`
+	Skipped   bool `json:"skipped,omitempty"`
+	// LastStep is the old five-step wizard's step number (0-4), kept so
+	// settings written before the three-step wizard resume on the step
+	// they were on. New settings leave it 0 and use Step.
+	LastStep int `json:"lastStep,omitempty"`
+	// Step is the current wizard's step id (one of the checklist ids below);
+	// empty for old settings whose LastStep still needs mapping.
+	Step           SetupGuideStepID `json:"step,omitempty"`
+	CompletedAt    string           `json:"completedAt,omitempty"`
+	GuideDismissed bool             `json:"guideDismissed,omitempty"`
 	// Reviewed are the checklist items the user looked at and left as they
 	// were: a default one is happy with is done too.
 	Reviewed []SetupGuideStepID `json:"reviewed,omitempty"`
@@ -106,6 +113,9 @@ type SetupGuideStep struct {
 	Description string
 	ActionLabel string
 	Done        bool
+	// Optional suggestions stay on the list without counting toward
+	// completion.
+	Optional bool
 }
 
 // SetupGuideInput carries live state used to compute setup checklist progress.
@@ -139,7 +149,7 @@ func EvaluateSetupGuide(in SetupGuideInput) SetupGuideProgress {
 			ID:          StepChooseExecutor,
 			Section:     "setup",
 			Title:       "选择默认执行者",
-			Description: "新任务默认交给谁做：内置的 Index，或这台电脑上已经就绪的其他执行者。",
+			Description: "新任务默认交给谁做：内置执行者，或这台电脑上已经就绪的其他执行者。",
 			ActionLabel: "前往执行者设置",
 			Done:        executorReady,
 		},
@@ -147,7 +157,7 @@ func EvaluateSetupGuide(in SetupGuideInput) SetupGuideProgress {
 			ID:          StepConnectModel,
 			Section:     "setup",
 			Title:       "连接模型服务",
-			Description: "填一个模型服务的密钥，内置的 Index 就能干活。密钥存在这台电脑的系统凭据库里。",
+			Description: "填一个模型服务的密钥，内置执行者就能干活。密钥存在这台电脑的系统凭据库里。",
 			ActionLabel: "配置模型服务",
 			Done:        in.CredentialCount > 0,
 		},
@@ -158,6 +168,7 @@ func EvaluateSetupGuide(in SetupGuideInput) SetupGuideProgress {
 			Description: "把常用的代码仓库或文件夹加进来，任务就在里面做。",
 			ActionLabel: "添加项目…",
 			Done:        in.ProjectCount > 0,
+			Optional:    true,
 		},
 		{
 			ID:          StepConfigureNotif,
@@ -193,9 +204,13 @@ func EvaluateSetupGuide(in SetupGuideInput) SetupGuideProgress {
 		},
 	}
 
-	done := 0
+	done, total := 0, 0
 	var nextID SetupGuideStepID
 	for _, st := range steps {
+		if st.Optional {
+			continue
+		}
+		total++
 		if st.Done {
 			done++
 		} else if nextID == "" {
@@ -205,7 +220,6 @@ func EvaluateSetupGuide(in SetupGuideInput) SetupGuideProgress {
 	if nextID == "" && len(steps) > 0 {
 		nextID = steps[0].ID
 	}
-	total := len(steps)
 	pct := 0
 	if total > 0 {
 		pct = done * 100 / total
@@ -244,7 +258,7 @@ func ContextualTips() []ContextualTip {
 			Steps: []ContextualTipStep{
 				{
 					Title: "全局任务看板",
-					Body:  "所有工作区的任务都在这里，等你处理的排在前面。",
+					Body:  "所有项目的任务都在这里，等你处理的排在前面。",
 				},
 				{
 					Title: "快捷命令面板",

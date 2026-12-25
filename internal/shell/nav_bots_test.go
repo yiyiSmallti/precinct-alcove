@@ -25,6 +25,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/agents"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
@@ -35,6 +36,7 @@ func TestSidebarShowsIndexAndTheBots(t *testing.T) {
 	s, tt := newShell(t)
 	offSettings(s)
 	tt.SetSize(1280, 900)
+	withAssistant(s)
 	botCard(t, s, "card-loom", "整理 12 月的周报素材", "maker", board.Running)
 	s.mu.Lock()
 	s.loadContacts()
@@ -69,8 +71,8 @@ func TestSidebarShowsIndexAndTheBots(t *testing.T) {
 	}
 }
 
-// TestLocalAgentBotsInSidebar: detected local agents registered via
-// SyncLocalAgentBots show up in the sidebar bot strip and open their chat.
+// TestLocalAgentBotsInSidebar: detected local agents stay registered for
+// their old chats and executor faces, but are not listed as Bot contacts.
 func TestLocalAgentBotsInSidebar(t *testing.T) {
 	s, tt := newShell(t)
 	offSettings(s)
@@ -82,7 +84,9 @@ func TestLocalAgentBotsInSidebar(t *testing.T) {
 	if _, err := s.App.SyncLocalAgentBots([]agents.Agent{gemini}); err != nil {
 		t.Fatal(err)
 	}
+	report := &agents.Report{Agents: []agents.Status{{Agent: gemini, Path: "/fake/gemini"}}}
 	s.mu.Lock()
+	s.agents.report = report
 	s.loadContacts()
 	s.mu.Unlock()
 	until(t, tt, s, func() bool {
@@ -97,17 +101,19 @@ func TestLocalAgentBotsInSidebar(t *testing.T) {
 		return false
 	})
 	tt.Frame()
-
-	if err := tt.Click("Gemini CLI"); err != nil {
-		t.Fatalf("local agent bot not clickable in sidebar: %v", err)
+	if tt.HasText("Gemini CLI") {
+		t.Fatalf("local agent bot is still listed in the sidebar; texts: %v", tt.Texts())
 	}
-	until(t, tt, s, func() bool { return !s.bots.loading })
+	if b, err := s.App.Bots.Get("gemini"); err != nil || b.Source != bots.SourceLocalAgent {
+		t.Fatalf("local agent registration was not kept: %+v, %v", b, err)
+	}
+	// Settings still lists it as an executor.
+	s.mu.Lock()
+	s.page, s.prefs.tab = PageSettings, tabAgents
+	s.mu.Unlock()
 	tt.Frame()
-	if _, ok := tt.Find("消息"); !ok || !tt.HasText("本机 CLI") {
-		t.Fatalf("the local agent's chat did not open; texts: %v", tt.Texts())
-	}
-	if tt.HasText("Gemini CLI 的设定") || tt.HasText("执行者") {
-		t.Fatalf("local agent should not show LLM bot settings; texts: %v", tt.Texts())
+	if !tt.HasText("Gemini CLI") {
+		t.Fatalf("settings lost the local agent executor; texts: %v", tt.Texts())
 	}
 }
 
@@ -204,8 +210,8 @@ func TestInboxAnswersInPlace(t *testing.T) {
 	}
 	// The preview names who carries the task out, so it is clear whose work
 	// is being answered.
-	if !tt.HasText(s.agentName()) {
-		t.Fatalf("the preview does not name the bot; texts: %v", tt.Texts())
+	if !tt.HasText(s.runtimeTitle(alrt.KindIndex)) {
+		t.Fatalf("the preview does not name the executor; texts: %v", tt.Texts())
 	}
 	// A line under the buttons goes back to the task as the user's message.
 	if err := tt.Click("一行意见"); err != nil {
@@ -250,6 +256,7 @@ func TestBotRosterScrolls(t *testing.T) {
 	s, tt := newShell(t)
 	offSettings(s)
 	tt.SetSize(1280, 700)
+	withAssistant(s)
 	s.mu.Lock()
 	s.settings.Interface.TasksOpen = false
 	s.loadContacts()

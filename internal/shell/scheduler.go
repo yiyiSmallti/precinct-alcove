@@ -132,7 +132,7 @@ func reasonText(why string) string {
 	case "已达到设备并发上限":
 		return tx("已达到设备并发上限")
 	case "已达到工作区并发上限":
-		return tx("已达到工作区并发上限")
+		return tx("已达到项目并发上限")
 	case "已达到执行者并发上限":
 		return tx("已达到执行者并发上限")
 	case "已达到 Bot 并发上限":
@@ -212,7 +212,7 @@ func (s *Shell) schedulerSettings(c *ui.Context, pal *palette) {
 		}{
 			{tx("全局"), &limits.Global},
 			{tx("每台设备"), &limits.Device},
-			{tx("每个工作区"), &limits.Workspace},
+			{tx("每个项目"), &limits.Workspace},
 			{tx("每种执行者"), &limits.Executor},
 			{tx("每个 Bot"), &limits.Bot},
 		} {

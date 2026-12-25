@@ -497,7 +497,7 @@ func (s *Shell) autoExecutor(c *ui.Context, pal *palette, f *autoForm) {
 					o.Runtime, o.Credential, o.Model, o.Effort, o.Worktree = "", "", "", "", false
 				}
 				for _, v := range s.readyRuntimes() {
-					if m.Item(v.Title).Radio(o.Runtime == v.Kind).Chosen() {
+					if m.Item(s.runtimeTitle(v.Kind)).Radio(o.Runtime == v.Kind).Chosen() {
 						o.Runtime = v.Kind
 						o.Credential, o.Model, o.Effort = "", "", ""
 					}
@@ -562,7 +562,7 @@ func (s *Shell) autoExecutor(c *ui.Context, pal *palette, f *autoForm) {
 				autoChoices(c, pal, "环境", &mode, []autoChoice{{"folder", "原文件夹"}, {"copy", "每次新建独立副本"}})
 				o.Worktree = mode == "copy"
 			})
-			ui.Text(c, tx("在指定工作区直接新建执行者会话，所选 Bot 接收对话结果。")).FontSize(11.5).TextColor(pal.subtle)
+			ui.Text(c, tx("在指定项目直接新建执行者会话，所选 Bot 接收对话结果。")).FontSize(11.5).TextColor(pal.subtle)
 		})
 	}
 }

@@ -164,9 +164,9 @@ func (s *Shell) projectSecretsRows(c *ui.Context, pal *palette) {
 	s.maybeLoadProjectSecrets()
 	wsID := s.projectSecretWorkspaceID()
 	ui.Column(c).Gap(0).Children(func() {
-		prefRow(c, pal, tx("工作区"), "", func() {
+		prefRow(c, pal, tx("项目"), "", func() {
 			if len(s.workspaces) == 0 {
-				ui.Text(c, tx("还没有工作区")).FontSize(13).TextColor(t.TextMuted)
+				ui.Text(c, tx("还没有项目")).FontSize(13).TextColor(t.TextMuted)
 				return
 			}
 			labels := make([]string, 0, len(s.workspaces))
@@ -178,7 +178,7 @@ func (s *Shell) projectSecretsRows(c *ui.Context, pal *palette) {
 					cur = name
 				}
 			}
-			if ui.Select(c, &cur, labels).Label(tx("工作区")).Width(260).Changed() {
+			if ui.Select(c, &cur, labels).Label(tx("项目")).Width(260).Changed() {
 				for _, w := range s.workspaces {
 					if s.wsName(w) == cur {
 						s.projSecrets.wsID = w.ID

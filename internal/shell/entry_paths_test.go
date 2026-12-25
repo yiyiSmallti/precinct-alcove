@@ -29,6 +29,7 @@ import (
 func TestNewTaskPicksARuntime(t *testing.T) {
 	s, tt := newShell(t)
 	tt.SetSize(1280, 900)
+	withAssistant(s)
 	dir := t.TempDir()
 	s.mu.Lock()
 	s.workspaces = append(s.workspaces, workspace.Workspace{ID: "w1", Name: "季度报告", Dir: dir, Profile: "ws-w1", Owner: "personal"})
