@@ -165,7 +165,7 @@ func (a *App) computerCall(ctx context.Context, att *hostipc.Attachment, method 
 	}
 	runtime := a.computerRuntime(att, w)
 	if runtime == nil {
-		return nil, &jsonrpc.Error{Code: hostipc.CodeUnauthorized, Message: "电脑操作仅供当前工作区获授权的 Index 运行时使用"}
+		return nil, &jsonrpc.Error{Code: hostipc.CodeUnauthorized, Message: "电脑操作仅供当前工作区获授权的内置执行者运行时使用"}
 	}
 	switch method {
 	case "computer.list":

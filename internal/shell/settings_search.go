@@ -147,7 +147,7 @@ func (s *Shell) settingCommands() []command {
 		"executors runtimes agents",
 		"general other",
 		"devices remote hosts",
-		"任务 按天 按工作区 这台设备 usage tokens",
+		"任务 按天 按工作区 按项目 项目 这台设备 usage tokens",
 		"notifications alerts",
 		"shortcuts keybindings keyboard",
 		"terminal shell",
@@ -265,7 +265,7 @@ func (s *Shell) settingCommands() []command {
 	add(tabOther, "other:scheduler", "other:scheduler", tx("任务并发"), "并发 并发上限 单轮时长 调度 concurrency limit scheduler")
 	row(tabOther, "other:scheduler", tx("全局"), "并发 并发上限 global concurrency")
 	row(tabOther, "other:scheduler", tx("每台设备"), "并发 并发上限 device concurrency")
-	row(tabOther, "other:scheduler", tx("每个工作区"), "并发 并发上限 workspace concurrency")
+	row(tabOther, "other:scheduler", tx("每个项目"), "并发 并发上限 工作区 项目 workspace concurrency")
 	row(tabOther, "other:scheduler", tx("每种执行者"), "并发 并发上限 executor runtime concurrency")
 	row(tabOther, "other:scheduler", tx("每个 Bot"), "并发 并发上限 bot concurrency")
 	row(tabOther, "other:scheduler", tx("单轮时长"), "并发 超时 时长 一轮 timeout turn")
@@ -281,7 +281,7 @@ func (s *Shell) settingCommands() []command {
 		row(tabOther, "other:cli", tx("主控可以替执行者审批"), "编排 主控 审批 权限 coordinator approve")
 	}
 	add(tabOther, "other:project-secrets", "other:project-secrets", tx("项目密钥"), "密钥 项目 环境变量 钥匙串 secret secrets project env keychain")
-	row(tabOther, "other:project-secrets", tx("工作区"), "项目密钥 工作区 secret workspace")
+	row(tabOther, "other:project-secrets", tx("项目"), "项目密钥 项目 工作区 secret workspace")
 	add(tabOther, "other:voice", "other:voice", tx("语音输入"), "语音 麦克风 录音 识别 转写 voice speech input microphone whisper")
 	row(tabOther, "other:voice", tx("语音输入"), "语音 开关 麦克风 voice")
 	if cfg := s.voice.cfg.Normalized(); cfg.Enabled {
@@ -303,7 +303,7 @@ func (s *Shell) settingCommands() []command {
 		row(tabOther, "other:voice", tx("没声音时停止"), "语音 静音 自动停止 silence")
 		row(tabOther, "other:voice", tx("去掉语气词"), "语音 语气词 填充词 filler")
 		row(tabOther, "other:voice", tx("词表"), "语音 词表 术语 vocabulary")
-		row(tabOther, "other:voice", tx("提示工作区名"), "语音 工作区 名称 hint")
+		row(tabOther, "other:voice", tx("提示项目名"), "语音 工作区 项目 名称 hint")
 		row(tabOther, "other:voice", tx("AI 润色"), "语音 润色 AI 清理 polish cleanup")
 	}
 	if !s.isRemote() && s.App != nil && s.App.ChatLinks.Manager != nil {
@@ -428,7 +428,7 @@ func (s *Shell) settingCommands() []command {
 			row(tabUsage, "", tx("按天的 token"), "用量 每天 usage")
 		}
 		if len(s.usage.report.Workspaces) > 0 {
-			row(tabUsage, "", tx("按工作区排行"), "用量 工作区 usage")
+			row(tabUsage, "", tx("按项目排行"), "用量 工作区 项目 usage")
 		}
 	}
 	if s.App != nil && s.App.CLI != nil && !s.isRemote() {

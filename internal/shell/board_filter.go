@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/forge"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 )
@@ -250,6 +251,31 @@ func (s *Shell) saveBoardFilters() {
 	}
 }
 
+// boardFilterNames are the executor names the board filter offers: the
+// rows' own, but for the coding CLIs on this computer (SourceLocalAgent),
+// which are executors and not bots to find.
+func (s *Shell) boardFilterNames(rows []taskRow) []string {
+	names := []string{}
+	for _, r := range rows {
+		k := r.botKey()
+		if k == "" || slices.Contains(names, k) || s.isLocalAgentName(k) {
+			continue
+		}
+		names = append(names, k)
+	}
+	return names
+}
+
+// isLocalAgentName reports whether name is a coding CLI's contact name.
+func (s *Shell) isLocalAgentName(name string) bool {
+	for _, ct := range s.bots.contacts {
+		if ct.Source == bots.SourceLocalAgent && ct.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
 // boardFilter is the board's filter: a button saying what it narrows
 // to and how many values are picked, how many rows of how many it lets
 // through, and a menu of the five dimensions, each value a check of its own.
@@ -356,12 +382,7 @@ func (s *Shell) boardFilter(c *ui.Context, pal *palette, rows []taskRow, shown i
 
 		if boardExecutors(rows) || len(f.Bots) > 0 {
 			section(tx("执行者"))
-			names := []string{}
-			for _, r := range rows {
-				if k := r.botKey(); k != "" && !slices.Contains(names, k) {
-					names = append(names, k)
-				}
-			}
+			names := s.boardFilterNames(rows)
 			for _, k := range f.Bots {
 				if !slices.Contains(names, k) {
 					names = append(names, k)

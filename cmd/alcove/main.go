@@ -174,6 +174,7 @@ func main() {
 	updater := &desktopUpdater{}
 	s.Version, s.Updater = Version, updater
 	cfg.Answerer, cfg.SidecarUI, cfg.Inbox, cfg.Browser, cfg.Pane = s, s, s.Inbox, s, s
+	cfg.InboxSent = s.InboxSent
 	cfg.ConfirmInstall, cfg.PluginsChanged = s.ConfirmInstall, s.PluginsChanged
 	cfg.RuntimesChanged = s.RuntimesChanged
 	cfg.TaskChanged = s.TaskChanged
@@ -446,6 +447,9 @@ func main() {
 		win := mygo.NewWindow(opts)
 		s.MainWindow = win
 		s.Post = win.Update
+		// A card's result files are listed again as the window gains focus:
+		// they may have changed while another app was in front.
+		win.OnFocus(s.WindowFocused)
 		s.UseSystemKeyboard()
 		s.SetWindowMaterial = func(on bool) {
 			if on {

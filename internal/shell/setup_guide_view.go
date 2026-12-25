@@ -142,7 +142,11 @@ func (s *Shell) setupGuideDialog(c *ui.Context, pal *palette) {
 			// Left checklist column
 			ui.Scroll(c).Width(260).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(pal.hairline).Children(func() {
 				ui.Column(c).Padding(12, 8).Gap(4).Children(func() {
-					for i, st := range prog.Steps {
+					num := 0
+					for _, st := range prog.Steps {
+						if !st.Optional {
+							num++
+						}
 						sel := st.ID == activeStep.ID
 						row := ui.Row(c).Key("guide-step:"+string(st.ID)).Padding(8, 8).Gap(8).Radius(radM).AlignItems(ui.Center).
 							Cursor(ui.CursorPointer).Focusable().Label(tx(st.Title))
@@ -161,7 +165,9 @@ func (s *Shell) setupGuideDialog(c *ui.Context, pal *palette) {
 								})
 							} else {
 								mark.Border(1, pal.hairline).Children(func() {
-									ui.Text(c, fmt.Sprint(i+1)).FontSize(11).TextColor(t.TextMuted)
+									if !st.Optional {
+										ui.Text(c, fmt.Sprint(num)).FontSize(11).TextColor(t.TextMuted)
+									}
 								})
 							}
 							lbl := ui.Text(c, tx(st.Title)).FontSize(12.5).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
@@ -182,6 +188,8 @@ func (s *Shell) setupGuideDialog(c *ui.Context, pal *palette) {
 					heading(c, tx(activeStep.Title), headingCard)
 					if activeStep.Done {
 						ui.Text(c, tx("已完成")).FontSize(12).FontWeight(600).TextColor(pal.done)
+					} else if activeStep.Optional {
+						ui.Text(c, tx("可选")).FontSize(12).TextColor(t.TextMuted)
 					} else {
 						ui.Text(c, tx("待完成")).FontSize(12).TextColor(pal.waiting)
 					}

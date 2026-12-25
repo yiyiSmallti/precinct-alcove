@@ -430,7 +430,13 @@ func (a *App) SetAutomationPaused(bot, id string, paused bool) error {
 	a.bots.auto.edit.Lock()
 	defer a.bots.auto.edit.Unlock()
 	defer a.useBot(bot)()
-	return a.pauseAutomation(bot, id, paused)
+	if err := a.pauseAutomation(bot, id, paused); err != nil {
+		return err
+	}
+	if paused {
+		a.cancelQueuedDirect(bot, id, "自动化已暂停")
+	}
+	return nil
 }
 func (a *App) pauseAutomation(bot, id string, paused bool) error {
 	trs, err := a.botTriggers(bot)

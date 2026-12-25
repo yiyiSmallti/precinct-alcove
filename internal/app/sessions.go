@@ -279,7 +279,7 @@ func (a *App) promptPluginRuntime(ctx context.Context, plugin, id, session, text
 	}
 	if p.Spec.Kind != alrt.KindIndex {
 		a.sessions.mu.Unlock()
-		return alrt.PromptResult{}, invalidParams("runtime-addressed prompts require Index")
+		return alrt.PromptResult{}, invalidParams("runtime-addressed prompts require the Built-in executor")
 	}
 	// Register before sending so fast runtime events reach the view.
 	key := "\x00" + id + "\x00" + plugin + "\x00" + session

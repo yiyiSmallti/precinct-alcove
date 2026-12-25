@@ -41,7 +41,7 @@ type spaceSheet struct {
 }
 
 const (
-	spaceDisk   = "工作区空间"
+	spaceDisk   = "项目空间"
 	spaceRules  = "自动清理"
 	spaceStatus = "任务状态"
 	spaceNew    = "新建项目"
@@ -57,7 +57,7 @@ func (s *Shell) loadSpace() {
 	s.post(func() {
 		s.space.options = o
 		if err != nil {
-			s.notice = tx("工作区管理设置读取失败：") + describe(err)
+			s.notice = tx("项目管理设置读取失败：") + describe(err)
 		}
 		if o.Enabled() {
 			s.scheduleSpace(time.Minute)
@@ -134,7 +134,7 @@ func (s *Shell) spaceDialog(c *ui.Context, pal *palette) {
 			if d.page == spaceRules && button(c, btnSecondary, tx("返回空间")).Clicked() {
 				s.openSpace(spaceDisk, tasks.Ref{})
 			}
-			if iconButton(c, pal, icClose, tx("关闭工作区管理"), false).Clicked() {
+			if iconButton(c, pal, icClose, tx("关闭项目管理"), false).Clicked() {
 				d.open = false
 			}
 		})
@@ -225,7 +225,7 @@ func (s *Shell) drawSpaceProject(c *ui.Context, d *spaceSheet) {
 			if err == nil {
 				w, e := s.App.CreateWorkspace(ctx, "", dir)
 				if e != nil {
-					err = fmt.Errorf("已创建 %s，添加工作区失败：%w", dir, e)
+					err = fmt.Errorf("已创建 %s，添加项目失败：%w", dir, e)
 				} else {
 					created = w
 				}

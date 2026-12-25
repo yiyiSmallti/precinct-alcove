@@ -191,6 +191,32 @@ public final class MainActivity extends Activity {
         });
   }
 
+  // The group chats, into the snapshot's "rooms" so every list reads them
+  // from one place. Asked of a desktop that has them (Capabilities.ROOM_LIST);
+  // an older one is left without, silently, and is not asked again.
+  private String roomsDrawn = "";
+
+  void loadRooms() {
+    if (remote == null || !offers(Capabilities.ROOM_LIST)) return;
+    query(
+        "room.list",
+        null,
+        r -> {
+          try {
+            state.put("rooms", r.getJSONArray("rooms"));
+          } catch (Exception ignored) {
+          }
+          workspace.changed(false);
+          // The list on screen (消息) shows them: redraw it when the rows
+          // moved and nothing else is open, keeping the scroll place.
+          String print = r.toString();
+          if (print.equals(roomsDrawn) || session != null || project != null || tab != 0) return;
+          roomsDrawn = print;
+          home(false);
+        },
+        m -> {});
+  }
+
   // An older desktop: say so, and stop offering it.
   private String failure(String method, Exception e) {
     if (!(e instanceof Remote.RpcException)) return demo() ? error(e) : tr("连接已断开或超时，请重连后确认操作结果");
@@ -578,7 +604,7 @@ public final class MainActivity extends Activity {
     pad(body, 20, 14);
     gap(body, 14);
     FrameLayout emblem = new FrameLayout(this);
-    emblem.addView(pc.avatar("index", 64), -1, -1);
+    emblem.addView(pc.indexAvatar(64), -1, -1);
     ImageView manual = pc.icon(R.drawable.ic_edit, 64, BLUE);
     pad(manual, 16, 16);
     manual.setBackground(shape(TINT, 32));
@@ -844,6 +870,9 @@ public final class MainActivity extends Activity {
     attachments.reset();
     project = session = null;
     tab = 0;
+    // Another computer (or none): its rooms are not this one's, and what
+    // was drawn for the old one says nothing about the new.
+    roomsDrawn = "";
     state = obj();
     input = code = null;
     updateSend = null;
@@ -949,7 +978,34 @@ public final class MainActivity extends Activity {
       Consumer<JSONObject> success,
       boolean once,
       BooleanSupplier cut) {
-    if (!full()) return;
+    write(method, params, success, once, cut, null);
+  }
+
+  // A write that may be tried again, whose failure is told to the page
+  // rather than only toasted (a group message that did not go).
+  void write(String method, JSONObject params, Consumer<JSONObject> success, Consumer<Exception> failed) {
+    write(method, params, success, false, null, failed);
+  }
+
+  // failed is told why a write did not go, also when the connection to this
+  // computer is what ended it: for a page that keeps what was not sent and offers it again. Without it
+  // the failure is only toasted.
+  void write(
+      String method,
+      JSONObject params,
+      Consumer<JSONObject> success,
+      boolean once,
+      BooleanSupplier cut,
+      Consumer<Exception> failed) {
+    if (!full()) {
+      if (failed != null) failed.accept(new java.io.IOException(tr("当前连接只有查看权限")));
+      return;
+    }
+    if (remote == null) {
+      if (offline) toast(tr("电脑离线，连上后再试"));
+      if (failed != null) failed.accept(new java.io.IOException(tr("电脑离线，连上后再试")));
+      return;
+    }
     if (remote == null) {
       if (offline) toast(tr("电脑离线，连上后再试"));
       return;
@@ -1007,10 +1063,17 @@ public final class MainActivity extends Activity {
                               && !(e instanceof Remote.RpcException)
                               && computer.equals(computer())
                               && cut.getAsBoolean();
-                  if (!here) return;
+                  if (!here) {
+                    // The page still has to keep what may not have gone.
+                    if (failed != null && computer.equals(computer())) failed.accept(e);
+                    return;
+                  }
                   busy.remove(key);
                   if (exclusive) finishWrite();
-                  if (!seen) toast(failure(method, e));
+                  // failure() also marks an older desktop's method missing.
+                  String why = failure(method, e);
+                  if (failed != null) failed.accept(e);
+                  else if (!seen) toast(why);
                   opening.go();
                 });
           }

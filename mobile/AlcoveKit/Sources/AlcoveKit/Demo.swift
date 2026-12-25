@@ -281,6 +281,16 @@ final class DemoHost: @unchecked Sendable {
             case RemoteMethod.botSend where botFixture:
                 ok(empty)
             #endif
+            case RemoteMethod.botHistory, RemoteMethod.botSend, RemoteMethod.botAction:
+                // Index's own conversation: read-only here, like the demo's
+                // other answers, so the butler's page opens as on a desktop.
+                struct B: Decodable { var botId: String }
+                guard try params(B.self).botId == butlerBotID, method == RemoteMethod.botHistory else {
+                    return fail(-32602, "演示电脑的 Index 不处理消息")
+                }
+                ok(BotHistoryResponse(botId: butlerBotID, messages: [
+                    BotMessage(id: "butler-1", from: "bot", text: "我是 Index。在演示电脑上，把要做的事告诉我就行。", ts: Date()),
+                ]))
             case RemoteMethod.snapshot:
                 ok(snapshot())
             case RemoteMethod.transcriptGet:
@@ -420,6 +430,7 @@ final class DemoHost: @unchecked Sendable {
         var terminalSessions: [TerminalSessionInfo]
         var sendOnce = true
         var capturedAt: Date
+        var assistant: Bool?
     }
 
     private func snapshot() -> Snapshot {
@@ -436,7 +447,7 @@ final class DemoHost: @unchecked Sendable {
             pendingQuestions: questions,
             runningRuntimes: runtimes(),
             availableRuntimes: [
-                RuntimeProvider(kind: Permission.indexKind, title: "Index", builtin: true, ready: true),
+                RuntimeProvider(kind: Permission.indexKind, title: "内置执行者", builtin: true, ready: true),
                 RuntimeProvider(kind: "claude-code", title: "Claude Code", builtin: true, ready: true),
             ],
             soul: AgentSoul(name: "Index"),
@@ -446,6 +457,9 @@ final class DemoHost: @unchecked Sendable {
             panelTasks: [],
             terminalSessions: [shellInfo()],
             capturedAt: Date())
+        // The demo computer has the butler, as a desktop with the daily
+        // assistant does; the demo of a desktop without her leaves it out.
+        if !ProcessInfo.processInfo.arguments.contains("-NoButlerDemo") { result.assistant = true }
         #if DEBUG
         if botFixture {
             result.bots = [BotSummary(id: "helper", name: "项目助手", source: "self", home: DemoDesktop.deviceID, status: "online")]

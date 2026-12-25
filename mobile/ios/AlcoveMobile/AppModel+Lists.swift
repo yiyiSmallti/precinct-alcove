@@ -97,7 +97,20 @@ extension AppModel {
         snapshot?.workspaces.first { $0.dir == r.key.Cwd } ?? snapshot?.workspaces.first { r.key.Cwd.hasPrefix($0.dir + "/") }
     }
 
+    /// The line under Index's row: the last of her conversation (its files
+    /// named, as in its bubble), or a standing line before any was read.
+    func butlerLine(_ last: BotMessage?) -> String {
+        guard let last else { return String(localized: "随时吩咐，在电脑上替你做事") }
+        var text = last.shownText
+        if let title = last.card?.title, !title.isEmpty { text = text.isEmpty ? title : "\(title) · \(text)" }
+        if text.isEmpty { return String(localized: "（卡片消息）") }
+        return last.from == "me" ? String(localized: "你：\(text)") : text
+    }
+
+    /// The runtime's name as the phone shows it: the built-in executor by its
+    /// kind (legacy dsh too), never a title an older desktop calls "Index".
     func runtimeTitle(_ kind: String) -> String {
-        snapshot?.availableRuntimes?.first { $0.kind == kind }?.title ?? kind
+        if Permission.isBuiltinExecutor(kind) { return String(localized: "内置执行者") }
+        return snapshot?.availableRuntimes?.first { $0.kind == kind }?.title ?? kind
     }
 }

@@ -8,7 +8,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/tasks"
 )
 
-const spaceRemoveWorkspace = "移除工作区前检查"
+const spaceRemoveWorkspace = "移除项目前检查"
 
 func (s *Shell) reviewWorkspaceRemoval(v *wsView) bool {
 	if s.isRemote() {
@@ -45,7 +45,7 @@ func (s *Shell) drawWorkspaceRemoval(c *ui.Context, d *spaceSheet) {
 		return
 	}
 	ui.Text(c, fmt.Sprintf(tx("将移除「%s」的任务记录和本地会话快照，解除父子关联。项目原目录保留。"), v.ws.Name)).FontSize(13).TextColor(c.Theme().Danger)
-	spaceHint(c, tx("只删除下方标明可删除的副本和已合并分支。含忽略文件、状态不明或确认后有变化的副本留在磁盘上。有归档脚本的副本会先请你逐个确认脚本，取消或脚本失败时不移除工作区。"))
+	spaceHint(c, tx("只删除下方标明可删除的副本和已合并分支。含忽略文件、状态不明或确认后有变化的副本留在磁盘上。有归档脚本的副本会先请你逐个确认脚本，取消或脚本失败时不移除项目。"))
 	for _, row := range d.rows {
 		action := tx("保留副本和分支")
 		if row.DropWithWorkspace() {
@@ -58,7 +58,7 @@ func (s *Shell) drawWorkspaceRemoval(c *ui.Context, d *spaceSheet) {
 			spaceHint(c, row.Block+" "+row.Problem)
 		}
 	}
-	if button(c, btnDanger, tx("确认移除工作区")).Clicked() {
+	if button(c, btnDanger, tx("确认移除项目")).Clicked() {
 		d.open = false
 		s.removeReviewedWorkspace(v, d.rows)
 	}

@@ -247,7 +247,7 @@ func TestNewPageScreens(t *testing.T) {
 		s.mu.Unlock()
 		tt.Frame()
 		click("新建")
-		shot("board", "交给 Index")
+		shot("board", "交给 内置执行者")
 		tt.Key(0, ui.KeyEscape)
 		if strings.Contains(strings.Join(tt.Texts(), "\n"), "加载失败") {
 			t.Error("board shows a load failure")

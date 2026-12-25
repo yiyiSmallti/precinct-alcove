@@ -36,6 +36,10 @@ type Workspace struct {
 	Profile   string     `json:"profile"`
 	Owner     string     `json:"owner"` // "personal", or the plugin that attached it
 	CreatedAt time.Time  `json:"createdAt"`
+	// Made says Alcove made the folder itself, for a card or a group that
+	// had none; nothing of the user's was in it. Moved elsewhere, it is an
+	// ordinary project again.
+	Made bool `json:"made,omitempty"`
 }
 
 // Store keeps workspaces.json at Path. DataDir is Alcove's data directory,
@@ -119,7 +123,7 @@ func (s *Store) Move(id, dir string) error {
 	if all[at].Isolation != nil {
 		return errors.New("不能为隔离任务更换目录")
 	}
-	all[at].Dir = dir
+	all[at].Dir, all[at].Made = dir, false
 	return fsutil.WriteJSON(s.Path, all, 0o600)
 }
 
@@ -156,6 +160,11 @@ func (s *Store) Rename(id, name string) error {
 // attached it (workspace.attach).
 func (s *Store) SetOwner(id, owner string) error {
 	return s.edit(id, func(all []Workspace, i int) []Workspace { all[i].Owner = owner; return all })
+}
+
+// SetMade records that Alcove made workspace id's folder itself.
+func (s *Store) SetMade(id string) error {
+	return s.edit(id, func(all []Workspace, i int) []Workspace { all[i].Made = true; return all })
 }
 
 // Remove forgets a workspace. Its folder and files are left alone; its dsh

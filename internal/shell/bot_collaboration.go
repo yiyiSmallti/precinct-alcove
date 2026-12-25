@@ -458,6 +458,7 @@ func (s *Shell) handoffRow(c *ui.Context, pal *palette, ct app.Contact, ch *botC
 		if note != "" {
 			ui.Text(c, note).FontSize(12).TextColor(pal.subtle).MaxLines(3).Ellipsis("…").Tooltip(note)
 		}
+		s.cardResultsBlock(c, pal, &it)
 		if ok && it.State == board.Proposed && !it.Pending && s.App != nil && !s.isRemote() && it.Home == s.App.Identity.ID && it.Project == nil {
 			s.proposalActions(c, pal, ch, it, target)
 		} else if ok && (target.ID != ct.ID || target.Home != ct.Home) {
@@ -475,7 +476,7 @@ func handoffCards(items []app.BoardItem, ct app.Contact, local bool) []app.Board
 	var roots []app.BoardItem
 	children := make(map[string][]app.BoardItem)
 	for _, it := range items {
-		if it.ReadOnly || it.Plugin != "" || it.ID == "" {
+		if it.ReadOnly || isOrchCard(it) || it.Plugin != "" || it.ID == "" {
 			continue
 		}
 		incoming := it.Assignee == ct.ID && (it.Home == ct.Home || it.Home == "")
@@ -536,7 +537,7 @@ func (s *Shell) proposalActions(c *ui.Context, pal *palette, ch *botChat, it app
 		ui.Text(c, it.Body).FontSize(12).LineHeight(1.5).Selectable()
 	}
 	if ws := s.find(it.WorkspaceID); ws != nil {
-		railRow(c, pal, tx("工作区"), s.wsName(*ws))
+		railRow(c, pal, tx("项目"), s.wsName(*ws))
 	}
 	ui.Text(c, tx("交给 ")+to.Name+" · "+deviceTitle(to.HomeName)).FontSize(12).TextColor(pal.subtle)
 	ui.Row(c).Gap(8).Children(func() {

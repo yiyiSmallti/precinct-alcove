@@ -250,10 +250,27 @@ func (s *Shell) attachments(c *ui.Context, pal *palette, tk *taskView) {
 
 // thumbFile is an image file's picture, decoded once.
 func (s *Shell) thumbFile(path string) ui.ImageSource {
+	return s.thumbFileAt(path, "")
+}
+
+// thumbKey is a decoded picture of a file by its path and modification
+// time, so a file made again at the same path is decoded anew.
+type thumbKey struct {
+	path    string
+	modTime string
+}
+
+// thumbFileAt is thumbFile keyed by the file's modification time too: a
+// file made again at the same path shows its new picture, not the one kept.
+func (s *Shell) thumbFileAt(path, modTime string) ui.ImageSource {
 	if s.thumbs == nil {
 		s.thumbs = map[any][]ui.ImageSource{}
 	}
-	if t, ok := s.thumbs[path]; ok {
+	key := any(path)
+	if modTime != "" {
+		key = thumbKey{path, modTime}
+	}
+	if t, ok := s.thumbs[key]; ok {
 		return firstThumb(t)
 	}
 	var out []ui.ImageSource
@@ -262,7 +279,7 @@ func (s *Shell) thumbFile(path string) ui.ImageSource {
 			out = []ui.ImageSource{img}
 		}
 	}
-	s.thumbs[path] = out
+	s.thumbs[key] = out
 	return firstThumb(out)
 }
 

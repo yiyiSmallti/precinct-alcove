@@ -38,16 +38,17 @@ type taskRow struct {
 	// loose is a request waiting on the user that no task of the page
 	// carries (a plugin's reminder, a request of no task): a row of 等你
 	// that opens in 待处理, so the counts and the list are one set.
-	loose   bool
-	title   string
-	wsName  string
-	handoff string
-	botName string
-	face    func(*ui.Context, float32) // the bot's picture, nil for none
-	mark    mark
-	state   string
-	updated time.Time
-	group   int
+	loose    bool
+	title    string
+	wsName   string
+	handoff  string
+	botName  string
+	executor string
+	face     func(*ui.Context, float32) // the bot's picture, nil for none
+	mark     mark
+	state    string
+	updated  time.Time
+	group    int
 	// A terminal session runs no executor: its row says which program it is
 	// and the state it rests in, rather than the bot that has it.
 	term    bool
@@ -59,6 +60,7 @@ type taskRow struct {
 	bot  *app.Contact // exact recipient for a card's follow-up
 	// card is set on a bot's card's row: its head offers 删除.
 	card  bool
+	orch  bool // orchestration card: only its own actions, never generic card ones
 	panel *app.PanelTask
 	v     *wsView
 	tk    *taskView
@@ -129,12 +131,16 @@ func (s *Shell) taskRows() []taskRow {
 	// An organisation Issue's Ticket (Index's row) and the card its bot
 	// works it on are one piece of work: the card's row stands for both.
 	tickets, gone := map[string]bool{}, map[string]bool{}
+	adopted := map[string]bool{}
 	for _, it := range s.boardItems() {
 		if it.Title == "" || it.Plugin != "" {
 			continue
 		}
 		if p := it.Project; p != nil && p.TicketID != "" {
 			tickets[p.TicketID] = true
+		}
+		if it.AdoptKey != "" {
+			adopted[it.AdoptKey], adopted[it.ID] = true, true
 		}
 		if s.cardWorkGone(it) {
 			gone[it.ID] = true
@@ -147,7 +153,7 @@ func (s *Shell) taskRows() []taskRow {
 			name = ct.Name
 			face = func(c *ui.Context, size float32) { s.botFace(c, ct, size) }
 		}
-		m, word := itemMark(it)
+		m, word := s.itemMark(it)
 		state := word
 		if it.Review {
 			state = wordRunning
@@ -169,17 +175,24 @@ func (s *Shell) taskRows() []taskRow {
 			ws = handWS[it.ID]
 		}
 		cards[it.ID] = len(out)
+		executor := ""
+		if it.Executor != "" {
+			executor = s.panelExecutorLabel(it.Executor)
+		}
 		out = append(out, taskRow{
-			handoff: s.cardRoute(it), key: "b:" + it.ID, id: it.ID, ws: ws, title: it.Title, botName: name, face: face, bot: recipient, card: true, wsName: workspaceName(ws),
+			handoff: s.cardRoute(it), key: "b:" + it.ID, id: it.ID, ws: ws, title: it.Title, botName: name, executor: executor, face: face, bot: recipient, card: true, orch: isOrchCard(it), wsName: workspaceName(ws),
 			mark: m, state: word, updated: it.UpdatedAt,
-			group: groupOf(m, state), body: cardNote(it), open: open,
+			group: groupOf(m, state), body: s.cardNote(it), open: open,
 		})
 	}
 	for _, t := range s.panelTaskList() {
 		plugin := t.Plugin
-		if i, ok := cards[t.ID]; ok && plugin == app.BoardPlugin {
+		if i, ok := cards[t.ID]; ok && (plugin == app.BoardPlugin || plugin == app.OrchestrationPlugin) {
 			out[i].panel = &t
 			continue
+		}
+		if adopted[t.ID] && plugin != app.BoardPlugin {
+			continue // an older read-only row of an adopted card
 		}
 		if plugin == app.BoardPlugin && gone[t.ID] {
 			continue
@@ -208,10 +221,31 @@ func (s *Shell) taskRows() []taskRow {
 	return joinDispatches(out)
 }
 
-// itemMark is a board item's mark and word: its state's, but a card
-// waiting on the review of its pull request is under way (wordInReview):
-// the review is done on the forge, nothing waits in Alcove.
+// itemMark is a board item's mark and word: its state's; a card waiting
+// for its checker says who is checking; a card waiting on its pull
+// request's review is under way (wordInReview): the review is done on the
+// forge, nothing waits in Alcove.
+func (s *Shell) itemMark(it app.BoardItem) (mark, string) {
+	if it.AwaitingCheck() {
+		return markRun, fmt.Sprintf(tx("%s 验收中"), s.checkerName(it.Checker))
+	}
+	if it.Review {
+		return markRun, wordInReview
+	}
+	// A card waiting for cards it handed on in its group is under way:
+	// it gives up its place, not its owner's attention.
+	if it.AwaitingHand() {
+		return markRun, wordHandWait
+	}
+	return panelTaskMark(it.State), panelStateWord(it.State)
+}
+
+// itemMark is the context-free part of itemMark, kept for callers with no
+// shell contacts.
 func itemMark(it app.BoardItem) (mark, string) {
+	if it.AwaitingHand() {
+		return markRun, wordHandWait
+	}
 	if it.Review {
 		return markRun, wordInReview
 	}
@@ -378,7 +412,7 @@ func (s *Shell) boardFind(c *ui.Context, pal *palette, rows []taskRow, shown int
 func (s *Shell) boardNew(c *ui.Context, pal *palette) {
 	if v := s.view(s.curWS); v != nil {
 		s.newEntryButton(c, pal, v)
-	} else if !s.preparing && button(c, btnPrimary, tx("添加工作区…")).Clicked() {
+	} else if !s.preparing && button(c, btnPrimary, tx("添加项目…")).Clicked() {
 		s.createWorkspace()
 	}
 }
@@ -772,6 +806,12 @@ func (s *Shell) taskRowView(c *ui.Context, pal *palette, r taskRow, cols boardCo
 			}
 			rowDeviceTag(c, pal, r, cols)
 			s.boardProgress(c, pal, r, width)
+			if r.executor != "" && width >= 560 {
+				ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+					ui.Text(c, tx("执行者：")).FontSize(11.5).TextColor(pal.subtle).SingleLine()
+					ui.Text(c, r.executor).FontSize(11.5).TextColor(pal.subtle).SingleLine().MaxWidth(100).Ellipsis("…").Tooltip(r.executor)
+				})
+			}
 			if r.handoff != "" && width >= 700 {
 				ui.Text(c, r.handoff).FontSize(11.5).TextColor(pal.subtle).SingleLine().MaxWidth(144).Ellipsis("…").Tooltip(r.handoff)
 			}
@@ -922,7 +962,7 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 					s.stop(r.v, r.tk)
 				}
 			}
-			if r.card {
+			if r.card && !r.orch {
 				// 删除 asks once: nothing brings the card back.
 				key := "card-delete:" + r.id
 				if s.danger.waiting(key) {
@@ -954,6 +994,9 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 		}
 		if r.botName != "" {
 			meta = append(meta, r.botName)
+		}
+		if r.executor != "" {
+			meta = append(meta, fmt.Sprintf(tx("执行者：%s"), r.executor))
 		}
 		if !r.updated.IsZero() {
 			meta = append(meta, when(r.updated))
@@ -996,7 +1039,12 @@ func (s *Shell) taskPreview(c *ui.Context, pal *palette, r taskRow) {
 				ui.Text(c, tx("还没有进展")).FontSize(12.5).TextColor(pal.subtle)
 			}
 			s.previewTranscript(c, pal, r, lines)
-			s.openCardDiscussion(c, r)
+			if r.card {
+				if it, ok := s.boardCardByID(r.id); ok {
+					s.cardResultsBlock(c, pal, &it)
+				}
+			}
+			s.openCardDiscussion(c, pal, r)
 			s.previewEnding(c, pal, r)
 			s.taskPreviewPending(c, pal, r)
 			s.rowMail(c, pal, r)
@@ -1104,6 +1152,9 @@ func (s *Shell) previewTranscript(c *ui.Context, pal *palette, r taskRow, lines 
 // own page says (statusOf).
 func (r taskRow) headWord() string {
 	if r.group == groupWait && r.state != "" {
+		return r.state
+	}
+	if r.group == groupRun && r.state != "" && r.state != taskGroups[r.group].title {
 		return r.state
 	}
 	return taskGroups[r.group].title

@@ -231,14 +231,14 @@ func (s *Shell) issueLaunchBar(c *ui.Context, pal *palette) {
 		case l.err != "":
 			ui.Text(c, l.err).FontSize(12.5).TextColor(t.Danger).Selectable()
 		case len(s.workspaces) == 0:
-			ui.Text(c, tx("还没有工作区，请先添加一个")).FontSize(12.5).TextColor(t.TextMuted)
+			ui.Text(c, tx("还没有项目，请先添加一个")).FontSize(12.5).TextColor(t.TextMuted)
 		default:
-			ui.Text(c, tx("没有唯一对应的工作区，请选一个")).FontSize(12.5).TextColor(t.TextMuted)
+			ui.Text(c, tx("没有唯一对应的项目，请选一个")).FontSize(12.5).TextColor(t.TextMuted)
 		}
 		ui.Spacer(c)
 		if !l.busy {
 			if len(s.workspaces) > 0 {
-				s.issueWorkspacePicker(c, pal, "launch", tx("选择工作区"), l.ws, func(id string) {
+				s.issueWorkspacePicker(c, pal, "launch", tx("选择项目"), l.ws, func(id string) {
 					l.ws = id
 					s.runIssueTask(l)
 				})

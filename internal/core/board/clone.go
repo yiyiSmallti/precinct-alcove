@@ -8,8 +8,15 @@ import "slices"
 func (c Card) clone() Card {
 	c.Runs = slices.Clone(c.Runs)
 	c.Answers = slices.Clone(c.Answers)
+	c.Needs = slices.Clone(c.Needs)
+	c.Checks = slices.Clone(c.Checks)
+	c.Held = slices.Clone(c.Held)
 	c.Due = clonePtr(c.Due)
+	c.CheckAt = clonePtr(c.CheckAt)
 	c.Deliverable = clonePtr(c.Deliverable)
+	if c.Deliverable != nil {
+		c.Deliverable.Paths = slices.Clone(c.Deliverable.Paths)
+	}
 	c.Project = clonePtr(c.Project)
 	if c.Hand = clonePtr(c.Hand); c.Hand != nil {
 		c.Hand.Executors = slices.Clone(c.Hand.Executors)

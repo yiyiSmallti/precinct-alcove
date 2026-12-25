@@ -745,7 +745,7 @@ func (s *Shell) gitHistoryOverlay(c *ui.Context, pal *palette) {
 	}
 
 	if gh.readOnly {
-		why := tx("当前工作区或任务为只读，不能执行 Git 写入操作。")
+		why := tx("当前项目或任务为只读，不能执行 Git 写入操作。")
 		if gh.owner != nil {
 			if w := gitReadOnlyWhy(s, gh.owner, gh.task); w != "" {
 				why = w

@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/catalog"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/permission"
@@ -526,6 +527,8 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 	if a.Terminals != nil {
 		termSessions = a.Terminals.RemoteTerminalInfos()
 	}
+	// Listed once for both fields: each call reads the install records.
+	assistant := a.assistantPlugin()
 	return &mesh.Snapshot{
 		DesktopEpoch: a.desktop.generation(),
 		Device: mesh.DeviceInfo{
@@ -556,6 +559,8 @@ func (a *App) BuildSnapshot(role string) (*mesh.Snapshot, error) {
 		Models:               models,
 		Bots:                 a.localSummaries(),
 		Cards:                a.localCards(),
+		Assistant:            assistant != "",
+		AssistantSessions:    a.assistantSessions(assistant),
 		PanelTasks:           a.remotePanelTasks(),
 		TerminalSessions:     termSessions,
 		PushAvailable:        role != mesh.RoleReadOnly && a.pushProvider().URL != "",
@@ -1085,12 +1090,18 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if err := json.Unmarshal(params, &req); err != nil || req.BotID == "" {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "remote.bot.history needs botId"}
 		}
+		if req.BotID == bots.IndexID {
+			return a.remoteAssistantHistory()
+		}
 		return a.remoteBotHistory(peer.DeviceID, req)
 
 	case mesh.MethodBotSend:
 		var req mesh.BotSendRequest
 		if err := json.Unmarshal(params, &req); err != nil || req.BotID == "" || req.ID == "" || strings.TrimSpace(req.Text) == "" {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "remote.bot.send needs botId, id and text"}
+		}
+		if req.BotID == bots.IndexID {
+			return a.remoteAssistantSend(ctx, req)
 		}
 		return a.remoteBotSend(ctx, peer.DeviceID, req)
 
@@ -1099,7 +1110,48 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if err := json.Unmarshal(params, &req); err != nil || req.BotID == "" || req.MessageID == "" || req.Action == "" {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "remote.bot.action needs botId, messageId and action"}
 		}
+		if req.BotID == bots.IndexID {
+			return a.remoteAssistantAction(ctx, req)
+		}
 		return a.remoteBotAction(ctx, peer.DeviceID, req)
+
+	case mesh.MethodRoomList:
+		return a.remoteRoomList()
+
+	case mesh.MethodRoomHistory:
+		var req mesh.RoomRequest
+		if err := json.Unmarshal(params, &req); err != nil || req.RoomID == "" {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "remote.room.history needs roomId"}
+		}
+		return a.remoteRoomHistory(req)
+
+	case mesh.MethodRoomSend:
+		var req mesh.RoomSendRequest
+		if err := json.Unmarshal(params, &req); err != nil || req.RoomID == "" || req.ID == "" || strings.TrimSpace(req.Text) == "" {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "remote.room.send needs roomId, id and text"}
+		}
+		return a.remoteRoomSend(peer, req)
+
+	case mesh.MethodRoomStop:
+		var req mesh.RoomRequest
+		if err := json.Unmarshal(params, &req); err != nil || req.RoomID == "" {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "remote.room.stop needs roomId"}
+		}
+		return a.remoteRoomStop(req)
+
+	case mesh.MethodRoomSetPaused:
+		var req mesh.RoomPausedRequest
+		if err := json.Unmarshal(params, &req); err != nil || req.RoomID == "" {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "remote.room.setPaused needs roomId and paused"}
+		}
+		return a.remoteRoomSetPaused(req)
+
+	case mesh.MethodRoomConfirmPoint:
+		var req mesh.RoomPointRequest
+		if err := json.Unmarshal(params, &req); err != nil || req.RoomID == "" {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "remote.room.confirmPoint needs roomId"}
+		}
+		return a.remoteRoomConfirm(req)
 
 	case mesh.MethodCardCreate:
 		var req mesh.CardCreateRequest

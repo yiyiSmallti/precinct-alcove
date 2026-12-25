@@ -288,12 +288,12 @@ func workCommands() []Command {
 			Flag{Name: "worktree", Value: "current|new", Help: "new 会先建独立工作树"},
 			Flag{Name: "name", Value: "名称", Help: "新工作树的分支名"}, Flag{Name: "base-branch", Value: "分支", Help: "新工作树从哪里分出"},
 			Flag{Name: "model", Value: "模型", Help: "用哪个模型，可选值见 agent models"}, Flag{Name: "effort", Value: "强度", Help: "推理强度，要和 --model 一起写"},
-			Flag{Name: "permission", Value: "权限", Help: "Index 会话的权限，只能比默认更严"}).
+			Flag{Name: "permission", Value: "权限", Help: "内置执行者会话的权限，只能比默认更严"}).
 			note("交出去就不管了用这个；要它汇报结果用 orchestration worker-start。"),
 		cmd("task read", "读会话内容").flags(Flag{Name: "task", Value: "会话 ID", Help: "哪个会话", Required: true},
 			Flag{Name: "limit", Value: "条数", Help: "最近多少条，默认 20"}, Flag{Name: "tools", Help: "连工具调用一起显示"}).prints("text"),
 		cmd("task send", "给会话发消息").flags(Flag{Name: "task", Value: "会话 ID", Help: "哪个会话", Required: true},
-			Flag{Name: "text", Value: "文字", Help: "消息", Required: true, File: true}, Flag{Name: "steer", Help: "插到正在跑的这一轮里（只有 Index 会话支持）"}),
+			Flag{Name: "text", Value: "文字", Help: "消息", Required: true, File: true}, Flag{Name: "steer", Help: "插到正在跑的这一轮里（只有内置执行者会话支持）"}),
 		cmd("task wait", "等会话停下来").flags(Flag{Name: "task", Value: "会话 ID", Help: "哪个会话", Required: true}, fTimeout).long().
 			note("停下、退出或等用户处理时返回，state 说明是哪一种。默认最多等 10 分钟。"),
 		cmd("task stop", "停掉会话正在跑的这一轮").flags(Flag{Name: "task", Value: "会话 ID", Help: "哪个会话", Required: true}),
@@ -373,7 +373,7 @@ func orchestrationCommands() []Command {
 			Flag{Name: "model", Value: "模型", Help: "用哪个模型，可选值见 agent models"}, Flag{Name: "effort", Value: "强度", Help: "推理强度，要和 --model 一起写"},
 			Flag{Name: "worktree", Value: "current|new|ID|分支|路径", Help: "默认 current：和你同一个文件夹；new：独立工作树"},
 			Flag{Name: "name", Value: "名称", Help: "新工作树的分支名"}, Flag{Name: "base-branch", Value: "分支", Help: "新工作树从哪里分出"},
-			Flag{Name: "permission", Value: "权限", Help: "Index 执行者的权限，只能比默认更严"}, Flag{Name: "keep-open", Help: "做完也不自动关终端"},
+			Flag{Name: "permission", Value: "权限", Help: "内置执行者的权限，只能比默认更严"}, Flag{Name: "keep-open", Help: "做完也不自动关终端"},
 			Flag{Name: "retry-of", Value: "派发 ID", Help: "接替哪次已结束的派发；不写 --worktree 就沿用它的工作树设置"}, fWorkspace, fRun, fFrom).long().
 			note("前置没完成或名额已满时先排队，之后自动开始，返回的 reason 说明在等什么。", "做完约 2 分钟后自动关掉终端；在独立工作树里的默认留着。",
 				"几个执行者要同时改文件时，各用各的工作树。").

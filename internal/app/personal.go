@@ -136,10 +136,28 @@ func (a *App) soulChanged() {
 	}
 }
 
-// Bot workers receive their role from the delegating bot. Explicitly
-// clear any inherited persona without changing the organisation baseline.
+type stewardSoulKey struct{}
+
+// withStewardSoul marks Index's own conversations: the daily assistant's
+// main session and her external chats. Only those carry the house persona;
+// ordinary tasks get an empty SOUL_FILE and the runtime's neutral baseline.
+func withStewardSoul(ctx context.Context) context.Context {
+	return context.WithValue(ctx, stewardSoulKey{}, true)
+}
+
+func withoutStewardSoul(ctx context.Context) context.Context {
+	return context.WithValue(ctx, stewardSoulKey{}, false)
+}
+
+func stewardSoul(ctx context.Context) bool {
+	v, _ := ctx.Value(stewardSoulKey{}).(bool)
+	return v
+}
+
+// Only Index's own conversations carry her persona. Bot workers and
+// ordinary tasks run without it; the organisation's persona is unchanged.
 func (a *App) runtimeSoul(ctx context.Context, org, isolated bool) ([]string, string, func(), error) {
-	if isolated || (!org && botExecutor(ctx)) {
+	if isolated || (!org && !stewardSoul(ctx)) {
 		return []string{SoulFileEnv + "="}, "", func() {}, nil
 	}
 	file, hash, cleanup, err := a.prepareSoulFile(org)

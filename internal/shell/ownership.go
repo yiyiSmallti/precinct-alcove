@@ -11,6 +11,10 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 )
 
+// isOrchCard reports whether it is a card of Alcove orchestration, which is
+// nobody's bot work: contacts, busy counts and hand-off lists leave it out.
+func isOrchCard(it app.BoardItem) bool { return app.IsOrchestrationCard(it.Card) }
+
 // Whose work a session is. A bot that takes a card starts executors for it
 // (the card's hand, board.Hand.Executors); a bot can also dispatch a task
 // to one of the user's workspaces (dispatchContact). What such a session
@@ -288,7 +292,7 @@ func (s *Shell) execWaits(v *wsView, sid string, tk *taskView) int {
 func (s *Shell) cardWaits() map[string]int {
 	var out map[string]int
 	for _, it := range s.bots.board {
-		if it.Plugin != "" || board.Terminal(it.State) {
+		if isOrchCard(it) || it.Plugin != "" || board.Terminal(it.State) {
 			continue
 		}
 		for _, e := range cardSessions(&it) {
@@ -348,8 +352,43 @@ func (s *Shell) botWaitCount(waiting []app.BoardItem, reqs []botRequest) int {
 	return n
 }
 
-// indexWaiting is Index's share of 待处理: what needs the user that no bot
-// owns, her own tasks' and the requests of sessions nobody started.
+// indexOwnTask reports whether tk is Index's own work: one she dispatched
+// through her assistant plugin, or one her card or automation started. The
+// user's own conversation on the built-in executor and another bot's task
+// are not hers, whatever runtime they run on.
+func (s *Shell) indexOwnTask(v *wsView, tk *taskView) bool {
+	if tk == nil {
+		return false
+	}
+	if o, ok := s.ownerOf(v, tk); ok {
+		return o.ct.ID == bots.IndexID
+	}
+	switch tk.meta.Source {
+	case dailySource, "bot:" + bots.IndexID:
+		return true
+	}
+	if strings.HasPrefix(tk.meta.Source, "hand:") && strings.HasSuffix(tk.meta.Source, ":"+bots.IndexID) {
+		return true
+	}
+	return strings.HasPrefix(tk.meta.ID, app.TaskSessionID(dailySource, ""))
+}
+
+// indexWaiting is Index's share of 待处理: what needs the user that Index
+// herself dispatched or handles. A user's own conversation is not hers to
+// claim (it stays on 看板's full 待处理), and unowned plugin cards stay where
+// they were.
 func (s *Shell) indexWaiting() waitSum {
-	return s.waitingWhere(func(e inboxEntry) bool { return e.owner == nil || !e.owner.ofBot() })
+	return s.waitingWhere(func(e inboxEntry) bool {
+		if e.owner != nil {
+			return e.owner.ct.ID == bots.IndexID
+		}
+		if e.session != nil {
+			v := s.viewOf(e.session)
+			if v == nil {
+				v = s.views[e.ws]
+			}
+			return s.indexOwnTask(v, e.session)
+		}
+		return true
+	})
 }

@@ -25,7 +25,7 @@ func guidanceShell(t *testing.T, width, height int) (*Shell, *ui.Tester) {
 	s, _ := newShell(t)
 	var found []agents.Status
 	for _, a := range agents.Catalog {
-		if slices.Contains(featuredAgents, a.ID) {
+		if slices.Contains([]string{"claude", "codex", "gemini", "agy"}, a.ID) {
 			found = append(found, agents.Status{Agent: a, HasManager: true})
 		}
 	}
@@ -69,16 +69,18 @@ func TestOnboardingWizard(t *testing.T) {
 	s.Notify = func(_, _, _, _ string) {}
 	s.CheckStartupFlows()
 	until(t, tt, s, func() bool { return s.onboarding.open })
-	for _, want := range []string{"欢迎使用 Alcove", "新任务默认交给谁", "9.8.7", "安装"} {
+	if obStepCount != 3 || len(onboardingStepTitles) != 3 {
+		t.Fatalf("steps: %d %v", obStepCount, onboardingStepTitles)
+	}
+	for _, want := range []string{"欢迎使用 Alcove", "连接模型服务", "模型服务", "外观主题", "桌面通知"} {
 		if !tt.HasText(want) {
 			t.Fatalf("no %q: %q", want, tt.Texts())
 		}
 	}
-	shot(t, tt, "onboarding-executor")
-	press(t, tt, "下一步")
-	if !tt.HasText("连接模型服务") {
-		t.Fatalf("model step: %q", tt.Texts())
+	if tt.HasText("新任务默认交给谁") || tt.HasText("添加第一个项目") {
+		t.Fatalf("old step still shown: %q", tt.Texts())
 	}
+	shot(t, tt, "onboarding-model")
 	// An endpoint of this computer; saving asks nothing of it.
 	hold(tt, s, func() {
 		s.onboarding.providerIdx = len(onboardingProviders) - 1
@@ -96,20 +98,21 @@ func TestOnboardingWizard(t *testing.T) {
 		t.Fatal("the key stays in the field")
 	}
 	press(t, tt, "下一步")
+	if !tt.HasText("选择外观主题") {
+		t.Fatalf("theme step: %q", tt.Texts())
+	}
 	press(t, tt, "深色")
 	until(t, tt, s, func() bool { return saved(s).Appearance.Mode == "dark" })
 	press(t, tt, "下一步")
+	if !tt.HasText("桌面通知") {
+		t.Fatalf("notifications step: %q", tt.Texts())
+	}
 	press(t, tt, "显示桌面通知")
 	until(t, tt, s, func() bool { return !saved(s).NotificationsOn() })
 	if s.NotificationsEnabled() {
 		t.Fatal("notifications still go out")
 	}
-	press(t, tt, "下一步")
-	dir := t.TempDir()
-	hold(tt, s, func() { s.onboarding.manualDir = dir })
-	press(t, tt, "添加路径")
-	until(t, tt, s, func() bool { return len(s.projects()) == 1 })
-	shot(t, tt, "onboarding-project")
+	shot(t, tt, "onboarding-notifications")
 	press(t, tt, "开始使用")
 	until(t, tt, s, func() bool { return !s.onboarding.open && saved(s).Onboarding.Completed })
 
@@ -125,23 +128,37 @@ func TestOnboardingResumesAndSkips(t *testing.T) {
 	s, tt := guidanceShell(t, 1100, 900)
 	s.CheckStartupFlows()
 	until(t, tt, s, func() bool { return s.onboarding.open })
-	press(t, tt, "下一步")
-	until(t, tt, s, func() bool { o := saved(s).Onboarding; return o.Started && o.LastStep == obStepModel })
-	// Quit here; the next start goes on from the same step.
+	if s.onboarding.step != obStepModel {
+		t.Fatalf("started at step %d", s.onboarding.step)
+	}
+	// Quit at the first step; the next start goes on from there.
 	hold(tt, s, func() { s.onboarding = onboardingUI{} })
 	s.CheckStartupFlows()
 	until(t, tt, s, func() bool { return s.onboarding.open && s.onboarding.step == obStepModel })
-	// Every way to another step is kept, not only 下一步.
-	for _, way := range []struct {
-		label string
-		step  int
-	}{{"跳过此步", obStepTheme}, {"添加项目", obStepProject}, {"上一步", obStepNotifications}} {
-		press(t, tt, way.label)
-		until(t, tt, s, func() bool { return saved(s).Onboarding.LastStep == way.step })
-		hold(tt, s, func() { s.onboarding = onboardingUI{} })
-		s.CheckStartupFlows()
-		until(t, tt, s, func() bool { return s.onboarding.open && s.onboarding.step == way.step })
+	press(t, tt, "下一步")
+	until(t, tt, s, func() bool { return saved(s).Onboarding.Step == app.StepCustomizeAppearance })
+	if got := saved(s).Onboarding.LastStep; got != 0 {
+		t.Fatalf("new progress wrote old LastStep %d", got)
 	}
+	hold(tt, s, func() { s.onboarding = onboardingUI{} })
+	s.CheckStartupFlows()
+	until(t, tt, s, func() bool { return s.onboarding.open && s.onboarding.step == obStepTheme })
+	// Every way to another step is kept, not only 下一步.
+	press(t, tt, "上一步")
+	until(t, tt, s, func() bool { return saved(s).Onboarding.Step == app.StepConnectModel })
+	hold(tt, s, func() { s.onboarding = onboardingUI{} })
+	s.CheckStartupFlows()
+	until(t, tt, s, func() bool { return s.onboarding.open && s.onboarding.step == obStepModel })
+	press(t, tt, "跳过此步")
+	until(t, tt, s, func() bool { return saved(s).Onboarding.Step == app.StepCustomizeAppearance })
+	hold(tt, s, func() { s.onboarding = onboardingUI{} })
+	s.CheckStartupFlows()
+	until(t, tt, s, func() bool { return s.onboarding.open && s.onboarding.step == obStepTheme })
+	press(t, tt, "下一步")
+	until(t, tt, s, func() bool { return saved(s).Onboarding.Step == app.StepConfigureNotif })
+	hold(tt, s, func() { s.onboarding = onboardingUI{} })
+	s.CheckStartupFlows()
+	until(t, tt, s, func() bool { return s.onboarding.open && s.onboarding.step == obStepNotifications })
 	// Esc asks before it skips the lot.
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -162,10 +179,49 @@ func TestOnboardingResumesAndSkips(t *testing.T) {
 	}
 }
 
+func TestOnboardingOldLastStep(t *testing.T) {
+	s, tt := guidanceShell(t, 1100, 900)
+	for _, tc := range []struct {
+		old  int
+		want int
+	}{
+		{0, obStepModel},
+		{1, obStepModel},
+		{2, obStepTheme},
+		{3, obStepNotifications},
+		{4, obStepNotifications},
+	} {
+		hold(tt, s, func() {
+			s.onboarding = onboardingUI{}
+			s.settings.Onboarding = app.OnboardingSettings{Started: true, LastStep: tc.old}
+			s.openOnboarding()
+		})
+		if !s.onboarding.open || s.onboarding.step != tc.want {
+			t.Fatalf("old step %d: open %v step %d, want %d", tc.old, s.onboarding.open, s.onboarding.step, tc.want)
+		}
+	}
+	// New progress names its step directly and wins over any old number.
+	hold(tt, s, func() {
+		s.onboarding = onboardingUI{}
+		s.settings.Onboarding = app.OnboardingSettings{Started: true, LastStep: 4, Step: app.StepCustomizeAppearance}
+		s.openOnboarding()
+	})
+	if s.onboarding.step != obStepTheme {
+		t.Fatalf("new step: %d", s.onboarding.step)
+	}
+	// Completed and skipped never reopen.
+	for _, o := range []app.OnboardingSettings{{Started: true, LastStep: 3, Completed: true}, {Started: true, LastStep: 2, Skipped: true}} {
+		s.settings.Onboarding = o
+		if app.ShouldShowOnboarding(s.settings, 0, 0, 0) {
+			t.Fatalf("finished wizard opens: %+v", o)
+		}
+	}
+}
+
 func TestSetupGuide(t *testing.T) {
 	s, tt := guidanceShell(t, 1100, 860)
 	hold(tt, s, func() { s.startupChecked, s.page = true, PageTasks })
-	if !tt.HasText("0/7") {
+	if !tt.HasText("0/6") {
 		t.Fatalf("no progress: %q", tt.Texts())
 	}
 	press(t, tt, "设置清单")
@@ -188,7 +244,7 @@ func TestSetupGuide(t *testing.T) {
 	press(t, tt, "从侧栏隐藏")
 	until(t, tt, s, func() bool { return saved(s).Onboarding.GuideDismissed })
 	hold(tt, s, func() { s.page = PageTasks })
-	if tt.HasText("1/7") {
+	if tt.HasText("1/6") {
 		t.Fatal("still in the sidebar")
 	}
 }

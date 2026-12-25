@@ -11,7 +11,7 @@ import (
 func linuxBotCommand(spec LaunchSpec) (*exec.Cmd, error) {
 	bwrap, err := exec.LookPath("bwrap")
 	if err != nil {
-		return nil, errors.New("这台设备需要 bubblewrap 才能为该运行时隔离 bot 记忆，也可以使用内置 Index")
+		return nil, errors.New("这台设备需要 bubblewrap 才能为该运行时隔离 bot 记忆，也可以使用内置执行者")
 	}
 	command, err := exec.LookPath(spec.Command)
 	if err != nil {

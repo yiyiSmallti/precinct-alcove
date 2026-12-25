@@ -62,6 +62,12 @@ func (a *App) cardTaskStart(ctx context.Context, plugin string, req sidecar.Task
 		return refuse("%v", err)
 	}
 	if c.WorkspaceID == "" {
+		// Bind before choosing a device so placement sees the new workspace.
+		if c, err = a.ensureCardWorkspace(ctx, b.ID, c.ID); err != nil {
+			return refuse("%v", err)
+		}
+	}
+	if c.WorkspaceID == "" {
 		return refuse("卡片「%s」没有绑定工作区：编码任务在仓库里做，请在卡片上选一个工作区", c.Title)
 	}
 	// The executor: the brain's pick when the bot may use it, else the

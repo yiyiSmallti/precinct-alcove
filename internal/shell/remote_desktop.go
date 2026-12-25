@@ -70,7 +70,7 @@ func (s *Shell) RemoteTerminalStart(ctx context.Context, req mesh.TerminalStartR
 		})
 	})
 	if tk == nil {
-		return "", errors.New("工作区不可用")
+		return "", errors.New("项目不可用")
 	}
 	return s.waitDesktopTerminal(ctx, req.WorkspaceID, tk)
 }

@@ -172,7 +172,7 @@ func (a *App) sealIsolatedBot(p *alrt.BotMemoryPolicy, kind string) error {
 		return nil
 	}
 	if kind != alrt.KindIndex {
-		return errors.New("隔离模式需要使用内置 Index")
+		return errors.New("隔离模式需要使用内置执行者")
 	}
 	p.Shared = false
 	parent := a.ScratchDir()

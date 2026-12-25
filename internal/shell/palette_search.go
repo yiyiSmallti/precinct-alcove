@@ -169,11 +169,18 @@ func (s *Shell) paletteActions() []command {
 func (s *Shell) paletteDestinations() []command {
 	var out []command
 	for _, ct := range s.bots.contacts {
+		if ct.Source == bots.SourceLocalAgent {
+			continue
+		}
 		open := func() { s.openBot(ct) }
 		if ct.ID == bots.IndexID {
 			open = s.openIndex
 		}
 		out = append(out, command{source: "bot", key: botPage(ct.Home, ct.ID), title: ct.Name, sub: "Bot · " + deviceTitle(ct.HomeName), alias: ct.ID + " " + ct.Signature, icon: icAgent, run: open})
+	}
+	for _, r := range s.bots.rooms {
+		r := r
+		out = append(out, command{source: "bot", key: roomPage(r.ID), title: r.Name, sub: tx("群聊") + " · " + fmt.Sprintf(tx("%d 人"), len(r.Members)), alias: r.ID + " " + strings.Join(roomMemberNames(r), " "), icon: icChat, run: func() { s.openRoom(r.ID) }})
 	}
 	for _, it := range s.bots.board {
 		p := it.Project

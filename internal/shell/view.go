@@ -65,6 +65,7 @@ func (s *Shell) View(c *ui.Context) {
 		s.guidanceOverlays(c, pal)
 		s.botManagementDialog(c, pal)
 		s.botRemovalDialog(c, pal)
+		s.cardViewerDialog(c, pal)
 		s.remoteChangeDialog(c, pal)
 		s.askDialog(c, pal)
 		s.fileDialogs(c, pal)
@@ -172,6 +173,8 @@ func (s *Shell) pageInFront(c *ui.Context, pal *palette) {
 		s.onSheet(c, pal, func() { s.botImportView(c, pal) })
 	case strings.HasPrefix(s.page, pageBot):
 		s.onSheet(c, pal, func() { s.botView(c, pal) })
+	case strings.HasPrefix(s.page, pageRoom):
+		s.onSheet(c, pal, func() { s.roomView(c, pal) })
 	case strings.HasPrefix(s.page, pageInbox):
 		name := strings.TrimPrefix(s.page, pageInbox)
 		s.onSheet(c, pal, func() { s.inboxView(c, pal, name) })
@@ -223,8 +226,8 @@ func (s *Shell) welcomeView(c *ui.Context) {
 			emptyState(c, tx("正在准备"), tx("第一次启动要在 ~/Alcove 准备放会话的文件夹，需要一两分钟。"), nil)
 			return
 		}
-		emptyState(c, tx("先添加一个工作区"), tx("工作区是你电脑上的一个文件夹，Alcove 的任务都在里面执行。"), func() {
-			if button(c, btnPrimary, tx("添加工作区…")).Clicked() {
+		emptyState(c, tx("先添加一个项目"), tx("项目是你电脑上的一个文件夹，Alcove 的任务都在里面执行。"), func() {
+			if button(c, btnPrimary, tx("添加项目…")).Clicked() {
 				s.createWorkspace()
 			}
 		})

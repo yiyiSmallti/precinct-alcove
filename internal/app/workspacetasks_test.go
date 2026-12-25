@@ -278,26 +278,34 @@ func TestIsolatedBotProject(t *testing.T) {
 
 func TestWorkerSoulIsSeparate(t *testing.T) {
 	a := invApp(t)
-	ctx := withTask(t.Context(), &tasks.Task{Source: dailyBrain})
-	for _, isolated := range []bool{false, true} {
-		env, hash, done, err := a.runtimeSoul(ctx, false, isolated)
-		if err != nil || hash != "" || !slices.Equal(env, []string{SoulFileEnv + "="}) {
-			t.Fatal(env, hash, err)
+	worker := withTask(t.Context(), &tasks.Task{Source: dailyBrain})
+	for name, c := range map[string]context.Context{"ordinary": t.Context(), "worker": worker} {
+		for _, isolated := range []bool{false, true} {
+			env, hash, done, err := a.runtimeSoul(c, false, isolated)
+			if err != nil || hash != "" || !slices.Equal(env, []string{SoulFileEnv + "="}) {
+				t.Fatalf("%s isolated=%v: %v %q %v", name, isolated, env, hash, err)
+			}
+			done()
+		}
+	}
+	for _, c := range []context.Context{withStewardSoul(t.Context()), withStewardSoul(worker)} {
+		env, _, done, err := a.runtimeSoul(c, false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if path := envValue(env, SoulFileEnv); path == "" {
+			t.Fatal("lost the steward's persona")
 		}
 		done()
 	}
-	for _, org := range []bool{false, true} {
-		c := t.Context()
-		if org {
-			c = ctx
-		}
-		env, _, done, err := a.runtimeSoul(c, org, false)
+	for _, c := range []context.Context{t.Context(), worker} {
+		env, _, done, err := a.runtimeSoul(c, true, false)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer done()
 		if path := envValue(env, SoulFileEnv); path == "" {
-			t.Fatal("lost normal or org persona", org)
+			t.Fatal("lost the org persona")
 		}
 	}
 }

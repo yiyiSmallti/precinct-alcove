@@ -2,9 +2,10 @@ import AlcoveKit
 import SwiftUI
 
 /// 消息: the agents on the desktop like chats, each with its latest
-/// conversation, and at the foot a composer that writes to Index. Nothing
-/// to set up first: how a message runs waits behind the composer's options
-/// button and the conversation's header.
+/// conversation, and at the foot a composer that writes to Index where the
+/// desktop has her conversation, else starts a task on the built-in
+/// executor. Nothing to set up first: how a task runs waits behind the
+/// composer's options button and the conversation's header.
 struct ChatTab: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
@@ -53,18 +54,27 @@ struct ChatTab: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                Composer(mode: .new($nav.target), draft: $draft, focused: $focused) { ws, sid in nav.open(ws, sid) }
+                // To Index where the desktop has her conversation; else a
+                // new task on the built-in executor (ComposerTarget).
+                if model.composerTarget.isButler {
+                    Composer(mode: .butler, draft: $draft, focused: $focused) { _, sid in
+                        if sid == butlerBotID { nav.push(.butler) }
+                    }
+                } else {
+                    Composer(mode: .new($nav.target), draft: $draft, focused: $focused) { ws, sid in nav.open(ws, sid) }
+                }
             }
             .navigationDestination(for: Route.self) { RouteDestination(route: $0, path: $nav.chat) }
         }
         .onChange(of: nav.chat) { dismissKeyboard() }
     }
 
-    /// One row per agent (Index first), followed by synced desktop bots.
+    /// One row per agent (Index where the desktop offers her conversation,
+    /// then the built-in executor), followed by synced desktop bots.
     @ViewBuilder
     private var threads: some View {
         let agents = model.agentContacts
-        let bots = model.bots
+        let bots = model.listedBots
         LazyVStack(spacing: 0) {
             ForEach(Array(agents.enumerated()), id: \.element.id) { i, a in
                 AgentThreadRow(agent: a)
@@ -72,13 +82,20 @@ struct ChatTab: View {
             }
         }
         .padding(.top, 6)
-        if !bots.isEmpty {
-            ListSection(title: "助手", count: bots.count, tone: .quiet)
+        // Group chats sit in the same list as the bots, as on the desktop;
+        // a desktop from before them lists none.
+        let rooms = model.rooms
+        if !bots.isEmpty || !rooms.isEmpty {
+            ListSection(title: "助手", count: bots.count + rooms.count, tone: .quiet)
                 .padding(.top, 14)
             LazyVStack(spacing: 0) {
                 ForEach(Array(bots.enumerated()), id: \.element.id) { i, b in
                     BotThreadRow(bot: b)
-                    if i < bots.count - 1 { RowDivider() }
+                    if i < bots.count - 1 || !rooms.isEmpty { RowDivider() }
+                }
+                ForEach(Array(rooms.enumerated()), id: \.element.id) { i, r in
+                    RoomThreadRow(room: r)
+                    if i < rooms.count - 1 { RowDivider() }
                 }
             }
         }
@@ -88,8 +105,11 @@ struct ChatTab: View {
     @ViewBuilder
     private var results: some View {
         let q = query.trimmingCharacters(in: .whitespaces)
-        let foundBots = q.isEmpty ? [] : model.bots.filter {
+        let foundBots = q.isEmpty ? [] : model.listedBots.filter {
             $0.name.localizedCaseInsensitiveContains(q) || ($0.signature ?? "").localizedCaseInsensitiveContains(q)
+        }
+        let foundRooms = q.isEmpty ? [] : model.rooms.filter {
+            $0.name.localizedCaseInsensitiveContains(q) || ($0.goal ?? "").localizedCaseInsensitiveContains(q)
         }
         let all = model.recentConversations(limit: .max)
         let found = q.isEmpty ? all : all.filter {
@@ -101,7 +121,7 @@ struct ChatTab: View {
                        text: model.readOnly ? "电脑上的会话会同步到这里。" : "在下方输入任务，或点右上角「新会话」。") {}
                 .frame(maxWidth: .infinity)
                 .padding(.top, 40)
-        } else if found.isEmpty && foundBots.isEmpty {
+        } else if found.isEmpty && foundBots.isEmpty && foundRooms.isEmpty {
             VStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").scaledFont(24, relativeTo: .title2).foregroundStyle(Pc.ink3).accessibilityHidden(true)
                 Text("没有含「\(q)」的会话或助手").font(.footnote).foregroundStyle(Pc.ink3)
@@ -109,12 +129,16 @@ struct ChatTab: View {
             .frame(maxWidth: .infinity)
             .padding(.top, 48)
         } else {
-            if !foundBots.isEmpty {
-                ListSection(title: "助手", count: foundBots.count, tone: .quiet)
+            if !foundBots.isEmpty || !foundRooms.isEmpty {
+                ListSection(title: "助手", count: foundBots.count + foundRooms.count, tone: .quiet)
                 LazyVStack(spacing: 0) {
                     ForEach(Array(foundBots.enumerated()), id: \.element.id) { i, b in
                         BotThreadRow(bot: b)
-                        if i < foundBots.count - 1 { RowDivider() }
+                        if i < foundBots.count - 1 || !foundRooms.isEmpty { RowDivider() }
+                    }
+                    ForEach(Array(foundRooms.enumerated()), id: \.element.id) { i, r in
+                        RoomThreadRow(room: r)
+                        if i < foundRooms.count - 1 { RowDivider() }
                     }
                 }
             }
@@ -140,11 +164,50 @@ private struct AgentThreadRow: View {
     var agent: AgentContact
 
     var body: some View {
+        // The butler's row is her own conversation: its last line and
+        // time. A task of the built-in executor's is never shown here (that
+        // is the executor's own row, whatever key the two share).
+        if agent.butler == true { butlerRow } else { executorRow }
+    }
+
+    private var butlerRow: some View {
+        let last = model.butlerLastMessage
+        let requests = model.butlerRequests
+        let waiting = requests.approvals.count + requests.questions.count
+        return Button { nav.push(.butler) } label: {
+            HStack(spacing: 12) {
+                AgentAvatar(agent: agent, size: 50)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(agent.title).font(.body.weight(.semibold)).foregroundStyle(Pc.ink).lineLimit(1)
+                        Spacer(minLength: 4)
+                        if let ts = last?.ts {
+                            Text(When.ago(ts)).font(.caption.monospacedDigit()).foregroundStyle(Pc.ink3)
+                        }
+                    }
+                    HStack(spacing: 6) {
+                        Text(model.butlerLine(last)).font(.subheadline).foregroundStyle(Pc.ink3).lineLimit(1)
+                        Spacer(minLength: 4)
+                        if waiting > 0 {
+                            StatusChip(text: String(localized: "\(waiting) 待处理"), tone: .waiting)
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, 11)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(RowPress())
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("agent-butler")
+    }
+
+    private var executorRow: some View {
         let convs = model.conversations(by: agent.kind)
         let latest = convs.first
         let running = convs.filter { model.isRunning($0.task.id) }.count
         let waiting = convs.filter { model.waiting($0.task.id) }.count
-        Button {
+        return Button {
             if let latest { nav.open(latest.workspace, latest.task.id) } else { startNew() }
         } label: {
             HStack(spacing: 12) {
@@ -195,7 +258,7 @@ private struct AgentThreadRow: View {
     private func preview(_ c: (workspace: String, task: TaskMeta)?) -> String {
         guard let c else {
             switch agent.kind {
-            case Permission.indexKind: return String(localized: "随时吩咐，在电脑上替你做事")
+            case Permission.indexKind: return String(localized: "在电脑上替你做事")
             case "shell": return String(localized: "电脑终端里的会话")
             default: return String(localized: "还没有会话，点开开始")
             }
@@ -361,8 +424,10 @@ struct NewChatPage: View {
     }
 
     private var contact: AgentContact {
+        // A new conversation is a task on an executor: the built-in
+        // executor's own row, never the butler (hers is her conversation).
         let k = target.kind
-        if model.runsOnIndex(k) { return model.contact(for: Permission.indexKind) }
+        if model.runsOnIndex(k) { return .executor(ready: model.providers.contains { $0.kind == Permission.indexKind }) }
         return model.contact(for: AppModel.agentKey(kind: k))
     }
 }
@@ -665,6 +730,13 @@ struct BotChatPage: View {
         }
     }
 
+    /// Index's own conversation: shown as hers, with her requests.
+    private var isButler: Bool { botID == butlerBotID }
+    private var title: String {
+        if isButler { return model.agentName }
+        return model.bot(id: botID)?.name ?? botID
+    }
+
     var body: some View {
         let bot = model.bot(id: botID)
         let messages = model.botMessages[botID] ?? []
@@ -673,10 +745,12 @@ struct BotChatPage: View {
 
         let related = model.recentConversations(limit: .max, botID: botID)
         let lastReply = messages.lastIndex { $0.from == "me" } ?? -1
-        let approvals = model.approvals.filter { a in
+        // The butler's approvals and questions wait in her own sessions,
+        // which the desktop names; a bot's wait in the tasks it was given.
+        let approvals = isButler ? model.butlerRequests.approvals : model.approvals.filter { a in
             related.contains { $0.workspace == a.workspaceId && $0.task.id == a.request.sessionId }
         }
-        let questions = model.questions.filter { q in
+        let questions = isButler ? model.butlerRequests.questions : model.questions.filter { q in
             related.contains { $0.workspace == q.workspaceId && $0.task.id == q.request.sessionId }
         }
         ScrollViewReader { proxy in
@@ -734,16 +808,32 @@ struct BotChatPage: View {
                 DispatchQueue.main.async { proxy.scrollTo("bot-bottom", anchor: .bottom) }
             }
         }
-        .navigationTitle(bot?.name ?? botID)
+        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .safeAreaInset(edge: .top, spacing: 0) {
-            BotTaskBar(tasks: related)
+            if isButler {
+                HStack(spacing: 6) {
+                    AgentAvatar(agent: .butler(model.agentName), size: 20)
+                    Text(model.agentName).font(.subheadline.weight(.semibold)).foregroundStyle(Pc.ink)
+                    Spacer()
+                    if !related.isEmpty { Button("全部任务") { nav.push(.agent(Permission.indexKind)) } }
+                }
+                .font(.subheadline)
+                .tint(Pc.accent)
+                .padding(.horizontal, 16)
+                .frame(minHeight: 44)
+                .background(Pc.well)
+            } else {
+                BotTaskBar(tasks: related)
+            }
         }
         .safeAreaInset(edge: .bottom) {
             if !model.readOnly {
                 HStack(alignment: .bottom, spacing: 8) {
-                    TextField(bot?.status == "disabled" ? String(localized: "这个助手已停用") : String(localized: "给 \(bot?.name ?? String(localized: "助手")) 发消息…"), text: $draft, axis: .vertical)
+                    TextField(bot?.status == "disabled" ? String(localized: "这个助手已停用")
+                              : isButler ? model.composerTarget.placeholder
+                              : String(localized: "给 \(bot?.name ?? String(localized: "助手")) 发消息…"), text: $draft, axis: .vertical)
                         .font(style.body)
                         .lineLimit(1...5)
                         .focused($focused)
@@ -770,6 +860,7 @@ struct BotChatPage: View {
             await model.loadBotHistory(botID)
             await model.refresh()
         }
+        .accessibilityIdentifier(isButler ? "butler-page" : "bot-page")
     }
 }
 
@@ -831,7 +922,9 @@ private struct BotMessageBubble: View {
 
     var body: some View {
         let isMe = message.from == "me"
-        let text = message.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        // The owner's lines name the files sent with them; a bot's show
+        // their text (its attachments are its own).
+        let text = isMe ? message.shownText : (message.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
         let card = message.card
         VStack(alignment: isMe ? .trailing : .leading, spacing: 6) {
             if isMe {

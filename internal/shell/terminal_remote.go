@@ -209,7 +209,7 @@ func (s *Shell) RemoteTerminalSend(ctx context.Context, wsID, sessionID, text st
 		s.withLocalState(func() {
 			v := s.views[wsID]
 			if v == nil {
-				err = errors.New("找不到工作区")
+				err = errors.New("找不到项目")
 				return
 			}
 			tk := v.tasks[sessionID]
@@ -274,7 +274,7 @@ func (s *Shell) RemoteTerminalInput(wsID, sessionID string, data []byte) error {
 		s.withLocalState(func() {
 			v := s.views[wsID]
 			if v == nil {
-				err = errors.New("找不到工作区")
+				err = errors.New("找不到项目")
 				return
 			}
 			tk := v.tasks[sessionID]
@@ -342,7 +342,7 @@ func (s *Shell) RemoteTerminalResume(ctx context.Context, wsID, sessionID string
 		s.withLocalState(func() {
 			v := s.view(wsID)
 			if v == nil {
-				err = errors.New("找不到工作区")
+				err = errors.New("找不到项目")
 				return
 			}
 			tk := v.tasks[sessionID]

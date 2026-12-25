@@ -88,6 +88,9 @@ func (a *App) connectorTurn(ctx context.Context, t connectors.Turn) (string, err
 // chatBot is a bot as an external chat runs it.
 type chatBot struct {
 	persona string
+	// steward marks Index's own external chats, the one place the house
+	// persona runs beside bot_task.
+	steward bool
 	// context is what its brain also gets and only the owner may see: their
 	// notes to the bot and the skills picked for it (botContext).
 	context string
@@ -98,23 +101,28 @@ type chatBot struct {
 	brainOnly []string
 }
 
-// indexTools are what Index itself offers a bot's external chat, by the
-// names it knows them under (precinct-index lib/tools.js, lib/web.js): it
-// drops a name it does not know without a word.
-var indexTools = []string{"read", "glob", "grep", "write", "edit", "bash", "web_search", "web_fetch"}
+// indexTools are what Index herself offers in an external chat: she looks
+// and searches, and hands work that changes files or runs commands to her
+// brain with bot_task.
+var indexTools = []string{"read", "glob", "grep", "web_search", "web_fetch"}
+
+// botToolNames are all tool names Index's runtime knows (precinct-index
+// lib/tools.js, lib/web.js): it drops a name it does not know without a
+// word. Other bots' whitelists are matched against these names.
+var botToolNames = []string{"read", "glob", "grep", "write", "edit", "bash", "web_search", "web_fetch"}
 
 // chatTools are the tools of the owner's chat with a bot of whitelist allowed
 // on goos. Looking at files is every bot's, as in its main session; the
-// runtime keeps the other bots' folders shut. Index runs commands beside
-// isolated bot memory on macOS only and refuses each one elsewhere.
+// runtime keeps the other bots' folders shut. Other bots run commands beside
+// isolated bot memory on macOS only and refuse each one elsewhere.
 func chatTools(allowed []string, goos string) (tools, brainOnly []string) {
 	tools = []string{"ask_user_question"}
 	covers := func(pattern, name string) bool {
 		prefix, wild := strings.CutSuffix(pattern, "*")
 		return pattern == name || wild && strings.HasPrefix(name, prefix)
 	}
-	const looking = 3 // the first of indexTools
-	for i, name := range indexTools {
+	const looking = 3 // the first of botToolNames
+	for i, name := range botToolNames {
 		if i >= looking && !slices.ContainsFunc(allowed, func(p string) bool { return covers(p, name) }) || name == "bash" && goos != "darwin" {
 			continue
 		}
@@ -131,7 +139,7 @@ func chatTools(allowed []string, goos string) (tools, brainOnly []string) {
 // ChatCommands reports whether a bot can run commands in an external chat on
 // this device.
 func ChatCommands() bool {
-	tools, _ := chatTools(indexTools, runtime.GOOS)
+	tools, _ := chatTools(botToolNames, runtime.GOOS)
 	return slices.Contains(tools, "bash")
 }
 
@@ -141,7 +149,7 @@ func (a *App) chatBot(id string) (chatBot, error) {
 		if err != nil {
 			return chatBot{}, err
 		}
-		b := chatBot{persona: bots.Persona(soul.Text), dir: filepath.Join(a.Layout.Root, "bot")}
+		b := chatBot{persona: bots.Persona(soul.Text), steward: true, dir: filepath.Join(a.Layout.Root, "bot")}
 		b.tools, b.brainOnly = chatTools(indexTools, runtime.GOOS)
 		b.skills = a.chatSkills(b.dir, nil)
 		return b, os.MkdirAll(b.dir, 0o700)
@@ -198,9 +206,17 @@ func (b chatBot) prompt(owner, brain bool) string {
 	if !owner {
 		return text
 	}
-	text += "\n\n你的文件夹是 " + b.dir + "，相对路径从这里算。改文件、运行命令和上网会先在聊天里请求批准。"
-	if !slices.Contains(b.tools, "bash") {
-		text += "这个对话里不能运行命令。"
+	text += "\n\n你的文件夹是 " + b.dir + "，相对路径从这里算。"
+	if b.steward {
+		text += "这个对话里不能改文件或运行命令。"
+		if brain {
+			text += "要动手的事用 " + chatTaskTool + " 交给本体，由它派给合适的 Bot 或执行者，写清目标和做到什么算完。"
+		}
+	} else {
+		text += "改文件、运行命令和上网会先在聊天里请求批准。"
+		if !slices.Contains(b.tools, "bash") {
+			text += "这个对话里不能运行命令。"
+		}
 	}
 	rest := ""
 	if len(b.brainOnly) > 0 {
@@ -243,10 +259,10 @@ func (a *App) connectorLaunch(ctx context.Context, id string, owner bool, dir st
 	}
 	rc := runtimeCmd{kind: alrt.KindIndex, command: a.cfg.Node, args: []string{a.cfg.IndexBin, "--home", home}, botBrain: true}
 	// Index's model choice is scoped to its personal inbox.
-	if id != bots.IndexID {
-		if model, ok := a.BotModelOf(id); ok {
-			rc.botModel = &model
-		}
+	if id == bots.IndexID {
+		ctx = withStewardSoul(ctx)
+	} else if model, ok := a.BotModelOf(id); ok {
+		rc.botModel = &model
 	}
 	return a.launchWith(ctx, rc, connectorProfile, dir, nil, nil, "", true, "", "", false)
 }

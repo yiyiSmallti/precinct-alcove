@@ -45,6 +45,7 @@ final class DesktopCacheTests: XCTestCase {
         XCTAssertEqual(s.settings.defaultRuntime, "codex")
         XCTAssertEqual(s.soul?.name, "Ada")
         XCTAssertEqual(s.availableRuntimes?.map(\.kind), ["index"])
+        XCTAssertEqual(s.availableRuntimes?.first?.displayTitle, "内置执行者")
         XCTAssertFalse(s.readOnly)
         let task = try XCTUnwrap(s.tasks["w"]?.first)
         XCTAssertEqual(task.title, "Fix the build")

@@ -64,7 +64,7 @@ func mcpImportDetail(row app.AgentMCP) string {
 // mcpImportHead is the top of the import list: what importing does, and
 // whether the servers leave the clients.
 func (s *Shell) mcpImportHead(c *ui.Context, pal *palette, d *distribution) {
-	distributionHint(c, tx("选择要导入的服务，同名的会自动改名。导入后任务可能启动这些命令，请先核对来源。当前项目里的服务导入后只在这个工作区启用。"))
+	distributionHint(c, tx("选择要导入的服务，同名的会自动改名。导入后任务可能启动这些命令，请先核对来源。当前项目里的服务导入后只在这个项目启用。"))
 	row := ui.Row(c).Gap(12).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 	row.Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {

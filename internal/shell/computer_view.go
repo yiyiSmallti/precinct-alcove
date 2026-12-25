@@ -89,7 +89,7 @@ func (s *Shell) computerPanel(c *ui.Context, pal *palette) {
 			Background(pal.content).Border(1, pal.hairline).Shadow(0, 24, 60, -12, black.Alpha(0.3)).Clip().Label(tx("电脑操作"))
 		ui.Column(c).Padding(16, 20, 12).Gap(8).Children(func() {
 			heading(c, fmt.Sprintf(tx("电脑操作 · %s"), s.curWorkspaceName()), headingCard)
-			note(tx("开启后，此工作区新启动的交互式 Index 任务可读取已授权应用的窗口、截图和文字，也能点击和输入。窗口内容会发给任务使用的模型。"))
+			note(tx("开启后，此项目新启动的交互式内置执行者任务可读取已授权应用的窗口、截图和文字，也能点击和输入。窗口内容会发给任务使用的模型。"))
 			note(tx("只授权可信应用。应用重启后需重新授权，关闭电脑操作或退出 Alcove 会清除全部授权。"))
 			if session != nil {
 				if runtime.GOOS == "darwin" && !d.busy && d.err == "" && (!d.result.Accessibility || !d.result.Screenshots) {

@@ -30,6 +30,16 @@ iOS 与 Android 在现有加密连接上使用这些 JSON-RPC 方法。方法名
 | remote.activity.read | 写 | workspaceId 与 taskId 把该任务标为已读（与在电脑上打开任务相同）；或 all 为 true 全部已读 |
 | remote.activity.clear | 写 | ids 字符串数组清除这些条目；或 read 为 true 清除所有已读条目。清除一条未读条目时任务也会标为已读 |
 | remote.usage | 读 | 复用 UsageReport 的字段名 Month、Total、Workspaces、Days，各项含 Input、Output、CacheRead、CacheWrite、Total、Replies。无数据的数组可能为 null |
+| remote.room.list | 读 | 返回 rooms 数组（从不是 null），每项含 id、name、members（id、name、avatar）、goal、last（sender、text、at、failed）、replying、paused、pauseReason、waitingPoint、waitingPointId（确认时原样带回）、activeCards、queuedCards、doneCards、totalCards。可选字段为空时省略。没有群聊接口的旧电脑回 -32601，手机不显示群聊。含组织成员的群不返回 |
+| remote.room.history | 读 | roomId，可选 limit（默认 100，最多 500，取最新的）。返回 roomId、room（同列表的一项）、posts（最旧在前，每项 sender、text、at、failed；sender「我」是主人）和 before（还有多少更早的）。所有消息合计不超过约 512 KB：放不下的旧消息不给并计入 before；最新一条一定给，单条过长时截到 16 KB 并在末尾注明 |
+| remote.room.send | 写 | roomId、id、text。id 是手机的，同一条重发只发一次（回 again:true）。群不存在、内容为空或超过 16 KiB、@ 了不在群里的成员、成员正在回复，都回 -32602 并说明原因，不消耗 id。主人的消息写进群后才回答；写入失败也回 -32602 并归还 id。成员的回复在电脑上后台进行，手机收到 remote.stateChanged（reason 为 rooms）后重新读取，回复结束时还会再通知一次（那时 replying 为 false） |
+| remote.room.stop | 写 | roomId。停止正在进行的回复，还没回答的成员不再回答。返回 stopped（是否有回复被停止） |
+| remote.room.setPaused | 写 | roomId、paused。主人暂停或恢复群；返回 paused 和 pauseReason |
+
+stop、setPaused、confirmPoint 和读、发一样拒绝含组织成员的群（回「没有这个群聊」）。
+| remote.room.confirmPoint | 写 | roomId、milestoneId（列表里等待节点的 waitingPointId；不带则确认正在等待的那个）。关键节点「看过了，继续」；没有在等待的节点，或带来的 id 不是正在等待的那个（手机上的页面已过时），回 -32602 并提示刷新，什么都不确认 |
+
+群聊的成员只有主人自己的 Bot 和内置执行者，组织的 Bot 不会进群，手机也读不到组织的群。电脑上群有任何变化（新消息、暂停、关键节点）都会广播 remote.stateChanged（reason 为 rooms），手机收到后重新拉取 room.list 和打开的群的 room.history。
 
 任务未读状态只有一份：快照 tasks 里每个任务的 unread（电脑侧栏的「有新消息」、任务菜单的「标记为未读」、「新完成」的未读都读它）。上面三个 activity 方法改动后宿主广播 remote.stateChanged（reason 为 activity），在电脑上读过或标为未读时也一样，手机收到后重新拉取快照或动态即可。
 

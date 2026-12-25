@@ -259,10 +259,11 @@ final class Reader {
   private void head(LinearLayout v, boolean waiting) {
     Design pc = a.pc;
     String agent = pc.agent(a.project, a.session);
+    boolean butler = Design.key(agent).equals("index");
     LinearLayout head = a.row();
-    head.addView(pc.avatar(agent, 21));
+    head.addView(butler ? pc.indexAvatar(21) : pc.avatar(agent, 21));
     pc.gap(head, 5);
-    TextView name = pc.line(pc.agentName(agent), 15, a.INK, true);
+    TextView name = pc.line(butler ? pc.indexName() : pc.agentName(agent), 15, a.INK, true);
     pc.heading(name);
     head.addView(name);
     if (waiting) {

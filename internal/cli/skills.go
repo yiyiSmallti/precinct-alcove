@@ -57,7 +57,7 @@ func SkillHosts(home, data string) []SkillHost {
 		claude = filepath.Join(home, ".claude")
 	}
 	return []SkillHost{
-		{"index", "Index", filepath.Join(data, "personal", "skills"), nil},
+		{"index", "内置执行者", filepath.Join(data, "personal", "skills"), nil},
 		{"claude", "Claude Code", filepath.Join(claude, "skills"), []string{"claude"}},
 		{"shared", "Codex、Gemini、Qwen、OpenCode、Copilot 等（~/.agents）", filepath.Join(home, ".agents", "skills"),
 			[]string{"codex", "gemini", "qwen", "opencode", "copilot", "amp", "crush", "kimi", "goose", "droid"}},

@@ -208,35 +208,67 @@ func (a *App) freshBotProject(plugin string, r sidecar.TaskRequest, runtime stri
 		slices.Contains(b.Hands.Executors, runtime)
 }
 
-func (a *App) createBotProject(ctx context.Context, title string, isolation *workspace.Isolation) (*workspace.Workspace, error) {
-	parent := a.ScratchDir()
-	if !filepath.IsAbs(parent) {
-		return nil, errors.New("未配置可用的工作区根目录")
-	}
+// botProjectBaseName is the cleaned folder name of a bot project.
+func botProjectBaseName(title string) string {
 	name := strings.TrimSpace(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || strings.ContainsRune(`/\:*?"<>|`, r) {
 			return '-'
 		}
 		return r
 	}, title))
-	if name == "" || name == Scratch {
+	if name == "" || name == "." || name == ".." || name == Scratch {
 		name = "新任务"
 	}
 	if chars := []rune(name); len(chars) > 40 {
 		name = string(chars[:40])
 	}
+	return name
+}
+
+// botProjectCandidate is base, or base N for the Nth (N > 1) duplicate.
+func botProjectCandidate(base string, n int) string {
+	if n <= 1 {
+		return base
+	}
+	return fmt.Sprintf("%s %d", base, n)
+}
+
+// dropBotProject removes a folder made for a project whose workspace record
+// could not be written: nothing is left behind. A folder that already was a
+// workspace (ErrTaken) is never passed here.
+func (a *App) dropBotProject(dir string) {
+	_ = os.Remove(dir) // only while still empty: never a file someone put there
+}
+
+func (a *App) createBotProject(ctx context.Context, title string, isolation *workspace.Isolation) (*workspace.Workspace, error) {
+	parent := a.ScratchDir()
+	if !filepath.IsAbs(parent) {
+		return nil, errors.New("未配置可用的工作区根目录")
+	}
+	base := botProjectBaseName(title)
 	if err := os.MkdirAll(parent, 0700); err != nil {
 		return nil, err
 	}
-	dir, err := os.MkdirTemp(parent, "Bot · "+name+"-")
-	if err != nil {
-		return nil, err
+	// Mkdir is the occupancy check: an existing folder, file or symlink is
+	// never opened or followed, just skipped for the next numbered name.
+	for n := 1; ; n++ {
+		name := botProjectCandidate(base, n)
+		dir := filepath.Join(parent, name)
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			if errors.Is(err, os.ErrExist) {
+				continue
+			}
+			return nil, err
+		}
+		w, err := a.createWorkspace(ctx, name, dir, isolation)
+		if err != nil {
+			if !errors.Is(err, workspace.ErrTaken) {
+				a.dropBotProject(dir)
+			}
+			return nil, err
+		}
+		return w, nil
 	}
-	w, err := a.createWorkspace(ctx, name, dir, isolation)
-	if err != nil {
-		_ = os.Remove(dir)
-	}
-	return w, err
 }
 
 // startTask is the sidecars' task.start.
@@ -260,7 +292,7 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 				return sidecar.TaskStart{Reason: "隔离任务只能在本机新建独立工作区"}, nil
 			}
 			if !slices.Contains(b.Hands.Executors, alrt.KindIndex) || (req.Executor != "" && req.Executor != alrt.KindIndex) {
-				return sidecar.TaskStart{Reason: "隔离任务需要内置 Index"}, nil
+				return sidecar.TaskStart{Reason: "隔离任务需要内置执行者"}, nil
 			}
 			if err := sandbox.CheckTaskSandbox(); err != nil {
 				return sidecar.TaskStart{}, err
@@ -381,6 +413,11 @@ func (a *App) startTask(ctx context.Context, plugin string, req sidecar.TaskRequ
 			return sidecar.TaskStart{}, fmt.Errorf("新建 Bot 工作区：%w", err)
 		}
 		ws, mode = w.ID, taskDedicated
+	}
+	if ws == "" {
+		if made := a.cardMadeProject(ctx, plugin, req, rtKind); made != "" {
+			ws, mode = made, taskDedicated
+		}
 	}
 	if ws == "" {
 		if a.cfg.ConfirmTask == nil {
@@ -620,6 +657,12 @@ func (a *App) remoteBase(ctx context.Context, w *workspace.Workspace, root strin
 
 // runtimeTitle is the name users know a runtime kind by.
 func (a *App) runtimeTitle(kind string) string {
+	switch alrt.NormalizeKind(kind) {
+	case alrt.KindIndex:
+		return "内置执行者"
+	case "dsh":
+		return "内置执行者"
+	}
 	for _, p := range a.Runtimes.Providers() {
 		if p.Kind == kind && p.Title != "" {
 			return p.Title

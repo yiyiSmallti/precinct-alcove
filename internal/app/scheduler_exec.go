@@ -259,6 +259,9 @@ func (a *App) chargeHand(card, device, sid string, total int) {
 		return nil
 	})
 	a.scheduleError(err)
+	if cc, gerr := a.homeCardGet(card); gerr == nil && cc.Room != "" {
+		a.checkRoomTokenLimit(cc.Room)
+	}
 	if next.State == sched.Human {
 		go a.reflectCardFailure(next)
 	}

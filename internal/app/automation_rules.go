@@ -64,8 +64,10 @@ type automationState struct {
 	server   *http.Server
 	runs     sync.WaitGroup // local runs, so that Close can wait for their records
 	closed   bool
-	pending  map[string]autoDelivery
-	sending  map[string]bool
+	// direct holds the lease of each local direct run in flight, by task id.
+	direct  map[string]string
+	pending map[string]autoDelivery
+	sending map[string]bool
 	// lanes are the processes automations' tasks run on, by task.
 	lanes map[string]*alrt.Process
 	swept sync.Once

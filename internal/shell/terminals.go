@@ -68,7 +68,7 @@ const (
 const draftTerminal = "terminal:"
 
 // Local-only handovers and local folder pickers cannot use a remote path.
-const remoteTerminalErr = "请在目标设备的工作区中选择「新终端任务」。"
+const remoteTerminalErr = "请在目标设备的项目中选择「新终端任务」。"
 
 // startupGrace is how long after launch a program has to start its
 // session (SessionStart) before Alcove takes it that the TUI waits on the
@@ -2128,6 +2128,7 @@ func (s *Shell) finishTerminals(keep bool) {
 		s.App.FinishRuntimeWaits()
 	}
 	s.mu.Lock()
+	s.stopRoomReplies()
 	for _, link := range s.links.sessions {
 		link.cancel()
 	}

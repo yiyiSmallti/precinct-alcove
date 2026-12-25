@@ -286,7 +286,7 @@ func (s *Shell) homeMenu(c *ui.Context, pal *palette, v *wsView) {
 		if own && m.Item(tx("项目设置")).Chosen() {
 			s.openProjectSettings(v.ws.ID)
 		}
-		if removable && m.Item(tx("移除工作区")).Chosen() {
+		if removable && m.Item(tx("移除项目")).Chosen() {
 			s.askRemoveWorkspace(v)
 		}
 	})

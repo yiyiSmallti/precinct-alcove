@@ -471,7 +471,7 @@ func init() {
 			return nil, err
 		}
 		if agent == indexAgent && prompt == "" {
-			return nil, refuse("invalid_argument", "", "Index 要有第一句话，加上 --prompt")
+			return nil, refuse("invalid_argument", "", "内置执行者要有第一句话，加上 --prompt")
 		}
 		return q.begin(ctx, w, TerminalStart{Session: requestID(sessionPrefix(agent), q.Request), Program: agent, Title: q.str("name"),
 			Options: termsess.Options{Model: model, Effort: effort}}, true, "", prompt)
@@ -553,7 +553,7 @@ func init() {
 			return nil, refuse("invalid_argument", "", "%s", why)
 		}
 		if q.str("permission") != "" && agent != indexAgent {
-			return nil, refuse("invalid_argument", "", "--permission 只用于 Index")
+			return nil, refuse("invalid_argument", "", "--permission 只用于内置执行者")
 		}
 		fresh, tree, err := q.tree(w.ID)
 		if err != nil {
@@ -637,7 +637,7 @@ func init() {
 				return nil, err
 			}
 			if program == indexAgent {
-				return nil, refuse("invalid_argument", "用 task create --agent index", "Index 不在终端里运行")
+				return nil, refuse("invalid_argument", "用 task create --agent index", "内置执行者不在终端里运行")
 			}
 		}
 		_, tree, err := q.tree(w.ID)
@@ -733,7 +733,7 @@ func init() {
 			Default bool   `json:"default,omitempty"`
 		}
 		def := q.a.defaultAgent(q.Caller.Session, q.workspaceID())
-		out := []agent{{indexAgent, "Index", "conversation", def == indexAgent}}
+		out := []agent{{indexAgent, "内置执行者", "conversation", def == indexAgent}}
 		for _, g := range agents.DetectInstalled(ctx) {
 			out = append(out, agent{g.ID, g.Title, "terminal", def == g.ID})
 		}

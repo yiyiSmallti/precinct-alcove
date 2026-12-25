@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -208,7 +209,7 @@ func TestBotRoomEdit(t *testing.T) {
 	if err != nil || got.Name != "复审" || len(got.Posts) != 2 || got.Members[1].Name != "丙" {
 		t.Fatal(err, got)
 	}
-	if err = a.DeleteRoom(r.ID); err != nil {
+	if err = a.DeleteRoom(r.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	if rooms, err := a.BotRooms(); err != nil || len(rooms) != 0 {
@@ -216,6 +217,149 @@ func TestBotRoomEdit(t *testing.T) {
 	}
 	if _, err = a.managedBot(list[0].ID); err != nil {
 		t.Fatal("bot went with the room", err)
+	}
+}
+
+func TestBotRoomIndex(t *testing.T) {
+	a, list := manageApp(t, "甲", "乙")
+	soul, err := a.Personal.Soul()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := a.CreateRoom("评审", []string{bots.IndexID, list[0].ID}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Members) != 2 || r.Members[0].ID != bots.IndexID || r.Members[0].Name != soul.Name {
+		t.Fatal(r)
+	}
+	if _, err = a.UpdateRoom(r.ID, "评审", []string{bots.IndexID, bots.IndexID}, false); err == nil {
+		t.Fatal("Index joined twice")
+	}
+	rooms, err := a.BotRooms()
+	if err != nil || len(rooms) != 1 || rooms[0].Members[0].ID != bots.IndexID {
+		t.Fatal(err, rooms)
+	}
+	var calls []string
+	var seen bots.Bot
+	turn := func(ctx context.Context, b bots.Bot, mode, text string) (string, error) {
+		calls = append(calls, b.ID)
+		seen = b
+		return "我在", nil
+	}
+	if err = a.sendRoom(t.Context(), r.ID, "大家好", turn, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(calls, []string{bots.IndexID}) {
+		t.Fatal("unnamed room with Index answered by", calls)
+	}
+	if seen.Dir != filepath.Join(a.Layout.Root, "bot") || seen.SoulName != soul.Name || seen.Persona() == "" {
+		t.Fatal("Index member runtime", seen)
+	}
+	rooms, _ = a.BotRooms()
+	if len(rooms) != 1 || len(rooms[0].Posts) != 2 || rooms[0].Posts[1].Sender != soul.Name {
+		t.Fatal(rooms)
+	}
+	calls = nil
+	if err = a.sendRoom(t.Context(), r.ID, "@甲 你说", turn, nil); err != nil || !slices.Equal(calls, []string{list[0].ID}) {
+		t.Fatal(calls, err)
+	}
+	r, err = a.UpdateRoom(r.ID, "评审", []string{bots.IndexID, list[0].ID}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls = nil
+	if err = a.sendRoom(t.Context(), r.ID, "全员", turn, nil); err != nil || !slices.Equal(calls, []string{bots.IndexID, list[0].ID}) {
+		t.Fatal("everyone", calls, err)
+	}
+}
+
+func TestBotRoomStopAndParallel(t *testing.T) {
+	a, list := manageApp(t, "甲", "乙")
+	r, err := a.CreateRoom("评审", []string{list[0].ID, list[1].ID}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		done <- a.sendRoom(ctx, r.ID, "你好", func(ctx context.Context, _ bots.Bot, _, _ string) (string, error) {
+			close(started)
+			<-ctx.Done()
+			return "", ctx.Err()
+		}, nil)
+	}()
+	<-started
+	cancel()
+	if err = <-done; !errors.Is(err, context.Canceled) {
+		t.Fatal("stop", err)
+	}
+	rooms, err := a.BotRooms()
+	if err != nil || len(rooms) != 1 || len(rooms[0].Posts) != 1 || rooms[0].Posts[0].Sender != "我" {
+		t.Fatal("stopped reply posted", err, rooms)
+	}
+	// Two rooms can be answering at once.
+	r2, err := a.CreateRoom("复审", []string{list[0].ID, list[1].ID}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	both, release := make(chan string, 2), make(chan struct{})
+	send := func(id string) {
+		err := a.sendRoom(t.Context(), id, "你好", func(ctx context.Context, _ bots.Bot, _, _ string) (string, error) {
+			both <- id
+			<-release
+			return "好", nil
+		}, nil)
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	go send(r.ID)
+	go send(r2.ID)
+	got := map[string]bool{}
+	for len(got) < 2 {
+		select {
+		case id := <-both:
+			got[id] = true
+		case <-time.After(5 * time.Second):
+			t.Fatal("two rooms did not reply together", got)
+		}
+	}
+	close(release)
+	// Wait for both to finish and release their rooms before the temp dir clears.
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+		m := &a.bots.manager
+		m.mu.Lock()
+		n := len(m.running)
+		m.mu.Unlock()
+		if n == 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestBotRoomLegacyFile(t *testing.T) {
+	a, list := manageApp(t, "甲", "乙")
+	if err := os.MkdirAll(filepath.Dir(a.roomPath()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	legacy := `[{"ID":"old","Name":"旧群","Members":[{"ID":"` + list[0].ID + `","Name":"甲"},{"ID":"` + list[1].ID + `","Name":"乙"}],"Posts":[{"Sender":"我","Text":"早上好","At":"2025-01-02T03:04:05Z","Failed":false}]}]`
+	if err := os.WriteFile(a.roomPath(), []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rooms, err := a.BotRooms()
+	if err != nil || len(rooms) != 1 || rooms[0].ID != "old" || rooms[0].Name != "旧群" || len(rooms[0].Posts) != 1 || rooms[0].All {
+		t.Fatal(err, rooms)
+	}
+	var calls []string
+	err = a.sendRoom(t.Context(), "old", "继续", func(ctx context.Context, b bots.Bot, _, _ string) (string, error) {
+		calls = append(calls, b.ID)
+		return "好", nil
+	}, nil)
+	if err != nil || !slices.Equal(calls, []string{list[0].ID}) {
+		t.Fatal(err, calls)
 	}
 }
 

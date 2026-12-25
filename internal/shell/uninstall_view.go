@@ -83,7 +83,7 @@ func (s *Shell) uninstallSettings(c *ui.Context, pal *palette) {
 		// Toolbar row
 		ui.Row(c).Padding(12, 0).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
 			ui.Text(c, tx("卸载 Alcove 之前，清理它在这台电脑上留下的东西")).FontSize(12.5).FontWeight(500).Grow(1).MinWidth(0).
-				Tooltip(tx("对话、任务、工作区、凭据、bot 和批准记录都不会动。改别的程序的配置前先备份。"))
+				Tooltip(tx("对话、任务、项目、凭据、bot 和批准记录都不会动。改别的程序的配置前先备份。"))
 			if un.scanning {
 				ui.Spinner(c).Size(12, 12)
 			}

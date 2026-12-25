@@ -13,6 +13,10 @@ enum Route: Hashable {
     case agent(String)
     /// A synced desktop bot's conversation, by its bot id.
     case bot(String)
+    /// Index's own conversation on the desktop (the butler's).
+    case butler
+    /// A group chat's page, by its room id.
+    case room(String)
     /// A new conversation with an agent (its runtime kind, "" the
     /// desktop's default), in a project (nil: the default folder).
     case newChat(kind: String, workspace: String?)
@@ -90,7 +94,7 @@ struct RuntimeRow: View {
 
     var body: some View {
         FlexRow {
-            AgentAvatar(agent: model.contact(for: AppModel.agentKey(kind: runtime.key.Kind)), size: 32)
+            AgentAvatar(agent: model.executorContact(for: runtime.key.Kind), size: 32)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     Text(model.runtimeTitle(runtime.key.Kind)).font(.body.weight(.medium)).foregroundStyle(Pc.ink)
@@ -217,7 +221,7 @@ struct ApprovalCard: View {
             return model.terminalTitle(approval.workspaceId, approval.request.sessionId)
         }
         let kind = model.runtimes.first { $0.id == approval.runtimeId }?.key.Kind ?? "dsh"
-        return kind == "dsh" ? model.agentName : model.runtimeTitle(kind)
+        return model.runtimeTitle(kind)
     }
 
     /// "在工作区沙盒外运行命令（…）：echo hi" → the why, and the command.
@@ -531,7 +535,7 @@ struct ReviewPage: View {
     private var unsent: Int { drafts.count + comments.filter { $0.sentAt == nil }.count }
 
     private var agent: String {
-        model.task(workspace, task).map { model.agentTitle(workspace, $0) } ?? model.agentName
+        model.task(workspace, task).map { model.agentTitle(workspace, $0) } ?? model.runtimeTitle(Permission.indexKind)
     }
 
     var body: some View {

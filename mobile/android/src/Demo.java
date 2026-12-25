@@ -251,8 +251,26 @@ final class Demo {
             new JSONArray().put(obj("id", "demo", "label", tr("演示模型"))),
             "availableRuntimes",
             new JSONArray()
-                .put(obj("kind", "index", "title", "Index", "ready", true))
-                .put(obj("kind", "claude-code", "title", "Claude Code", "ready", true)));
+                .put(obj("kind", "index", "title", tr("内置执行者"), "ready", true))
+                .put(obj("kind", "claude-code", "title", "Claude Code", "ready", true)),
+            // The demo computer has Index's conversation, as a desktop with
+            // the daily assistant does.
+            "assistant",
+            true);
+      case "bot.history":
+        // Her conversation, read-only in the demo like its other answers.
+        if (RuntimeNames.BUTLER_BOT.equals(p.getString("botId")))
+          return obj(
+              "botId",
+              RuntimeNames.BUTLER_BOT,
+              "messages",
+              new JSONArray()
+                  .put(obj("id", "butler-1", "from", "bot", "kind", "message", "text",
+                      tr("我是 Index。在演示电脑上，把要做的事告诉我就行。"))));
+        throw new Remote.RpcException(-32602, "unknown bot");
+      case "bot.send":
+      case "bot.action":
+        throw new Remote.RpcException(-32602, tr("演示电脑的 Index 不处理消息"));
       case "transcript.get":
         return obj(
             "found", true, "snapshot", obj("entries", history.getJSONArray(p.getString("taskId"))));

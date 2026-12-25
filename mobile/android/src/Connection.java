@@ -66,6 +66,10 @@ final class Connection implements Link.Screen {
             a.workspace.event(p);
             a.conversation.event(p);
           }
+          // A group's messages, pause or reply moved on the desktop: the
+          // open page reads them again now, ahead of the next snapshot.
+          if (method.equals("remote.stateChanged") && "rooms".equals(p.optString("reason")))
+            a.loadRooms();
           need(Needs.of(method, p, a.project, a.session), Needs.SOON);
         });
   }
@@ -200,7 +204,7 @@ final class Connection implements Link.Screen {
     a.page();
     a.root.setBackgroundColor(a.BG);
     a.gap(a.body, 38);
-    a.body.addView(a.pc.avatar("index", 64));
+    a.body.addView(a.pc.indexAvatar(64));
     a.gap(a.body, 16);
     TextView heading = a.text(tr("核对安全码"), 28, a.INK, true);
     a.pc.heading(heading);
@@ -560,9 +564,18 @@ final class Connection implements Link.Screen {
 
   private void take(JSONObject snap, String print, boolean manual) {
     boolean cached = a.cached(), first = !fresh;
+    // A snapshot is the computer's whole state; the rooms read from the same
+    // computer go with it, so the list keeps them until the next read.
+    JSONArray rooms = Rooms.carryRooms(a.state, snap);
     a.state = snap;
+    if (rooms != null)
+      try {
+        a.state.put("rooms", rooms);
+      } catch (Exception ignored) {
+      }
     fresh = true;
     remember(snap);
+    a.loadRooms();
     if (!a.demo()) link.seen(snap);
     a.controls.updateSignal();
     a.diagnostics.seen(snap);

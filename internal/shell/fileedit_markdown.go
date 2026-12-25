@@ -113,7 +113,7 @@ const (
 func imagesWithin(root, dir string) func(string) (ui.ImageSource, error) {
 	return func(u string) (ui.ImageSource, error) {
 		if strings.Contains(u, "://") || strings.HasPrefix(u, "data:") {
-			return nil, errors.New("只显示工作区里的图片")
+			return nil, errors.New("只显示项目里的图片")
 		}
 		if p, err := url.PathUnescape(u); err == nil {
 			u = p
@@ -127,7 +127,7 @@ func imagesWithin(root, dir string) func(string) (ui.ImageSource, error) {
 			return nil, err
 		}
 		if real, err := filepath.EvalSymlinks(root); err != nil || !editorx.Within(real, path) {
-			return nil, errors.New("只显示工作区里的图片")
+			return nil, errors.New("只显示项目里的图片")
 		}
 		data, err := readUpTo(path, maxPictureBytes)
 		if err != nil {

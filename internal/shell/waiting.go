@@ -53,10 +53,18 @@ func (s *Shell) panelTaskList() []app.PanelTask {
 	} else if s.App != nil {
 		list = s.App.PanelTasks()
 	}
-	for i := range list {
-		list[i] = panelTaskForDisplay(list[i])
+	out := list[:0]
+	for _, t := range list {
+		// A decision gate of a card run is the card's own Question; its
+		// compatibility row stays for old runs, which have no card.
+		if t.Plugin == app.OrchestrationPlugin && strings.HasPrefix(t.ID, "gate_") && s.App != nil && t.ParentID != "" {
+			if _, err := s.App.Board.Get(t.ParentID); err == nil {
+				continue
+			}
+		}
+		out = append(out, panelTaskForDisplay(t))
 	}
-	return list
+	return out
 }
 
 // waitingPanel lists the panel's tasks that wait on a click of the user's:

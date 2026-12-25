@@ -231,7 +231,7 @@ func Validate(d Def) error {
 		return fmt.Errorf("bot %s: the signature is at most 80 characters", d.ID)
 	}
 	if d.Hands.Workspaces == WorkspaceIsolated && !slices.Contains(d.Hands.Executors, "index") {
-		return errors.New("每个任务自动隔离需要勾选内置 Index")
+		return errors.New("每个任务自动隔离需要勾选内置执行者")
 	}
 	switch d.Source {
 	case SourceFirstParty, SourceOrg, SourceSelf, SourceImported, SourceLocalAgent:

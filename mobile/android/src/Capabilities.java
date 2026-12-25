@@ -17,6 +17,10 @@ final class Capabilities {
   static final String AUTOMATIONS = "automation.list", AUTOMATION_PAUSE = "automation.setPaused";
   static final String BOTS = "bot.list", BOT_SKILLS = "bot.skills", BOT_SAVE = "bot.save";
   static final String USAGE = "usage";
+  // Group chats (remote.room.*). An older desktop answers -32601 to the
+  // list; its entries stay hidden and nothing is asked again.
+  static final String ROOM_LIST = "room.list", ROOM_HISTORY = "room.history", ROOM_SEND = "room.send",
+      ROOM_STOP = "room.stop", ROOM_PAUSE = "room.setPaused", ROOM_CONFIRM = "room.confirmPoint";
   static final String SEND_FILES = "task.sendFiles";
   // Older desktops know terminal.start too, but their window refuses it.
   static final String TERMINAL = "terminal.start";
@@ -32,7 +36,7 @@ final class Capabilities {
   static Capabilities probe(Caller host, boolean full) throws Exception {
     Capabilities c = new Capabilities();
     List<String> methods =
-        new ArrayList<>(Arrays.asList(FILES_LIST, GIT_STATUS, PR_LIST, AUTOMATIONS));
+        new ArrayList<>(Arrays.asList(FILES_LIST, GIT_STATUS, PR_LIST, AUTOMATIONS, ROOM_LIST));
     if (full) methods.addAll(Arrays.asList(GIT_UNSTAGE, BOTS));
     for (String m : methods)
       try {
@@ -53,6 +57,16 @@ final class Capabilities {
         return method;
       case USAGE:
         return AUTOMATIONS;
+      case ROOM_LIST:
+      case ROOM_HISTORY:
+      case ROOM_SEND:
+      case ROOM_STOP:
+      case ROOM_PAUSE:
+      case ROOM_CONFIRM:
+        // Group chats are asked of every desktop, read-only or not (a
+        // read-only phone sees them); their other methods came in the same
+        // release, so the list is their root.
+        return ROOM_LIST;
       case SEND_FILES:
       case TERMINAL:
         return FILES_LIST;

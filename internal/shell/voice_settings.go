@@ -250,7 +250,7 @@ func (s *Shell) voiceRows(c *ui.Context, pal *palette) {
 	s.voiceToggle(c, pal, "去掉语气词", cfg.RemoveFillers(),
 		func(v *speech.Settings, on bool) { v.RemoveFillerWords = &on })
 	s.voiceWordsRow(c, pal, cfg)
-	s.voiceToggle(c, pal, "提示工作区名", cfg.UseRepoNameHint(),
+	s.voiceToggle(c, pal, "提示项目名", cfg.UseRepoNameHint(),
 		func(v *speech.Settings, on bool) { v.RepoNameHint = &on })
 	s.voicePolishRow(c, pal, cfg)
 }
@@ -546,7 +546,7 @@ func (s *Shell) askVoiceService(host string, agreed bool) {
 	}
 	s.ask = &askBox{
 		title:   fmt.Sprintf(tx("把录音发送到 %s？"), host),
-		body:    fmt.Sprintf(tx("语音输入时，你的录音、词表里的词和当前工作区的名字会发送到 %s，由它转成文字。密钥保存在系统的凭据库里，只会发给这个地址。"), host),
+		body:    fmt.Sprintf(tx("语音输入时，你的录音、词表里的词和当前项目的名字会发送到 %s，由它转成文字。密钥保存在系统的凭据库里，只会发给这个地址。"), host),
 		ok:      tx("同意"),
 		run:     s.saveVoiceService,
 		consent: true,
@@ -695,7 +695,7 @@ func (s *Shell) voicePolishRow(c *ui.Context, pal *palette, cfg speech.Settings)
 					if button(c, btnPrimary, tx("同意并开启润色")).Clicked() {
 						s.ask = &askBox{
 							title:   tx("开启 AI 润色？"),
-							body:    fmt.Sprintf(tx("会发送：转写出的文字、词表里的词、当前工作区的名字、上面的润色要求。\n不会发送：录音、对话内容和你的文件。\n发往：%s，费用算在这个服务的账户上。最多等 10 秒，没等到就用原文。"), picked.Host),
+							body:    fmt.Sprintf(tx("会发送：转写出的文字、词表里的词、当前项目的名字、上面的润色要求。\n不会发送：录音、对话内容和你的文件。\n发往：%s，费用算在这个服务的账户上。最多等 10 秒，没等到就用原文。"), picked.Host),
 							ok:      tx("同意"),
 							run:     func() { s.saveVoice(func(v *speech.Settings) { v.AICleanup = next }) },
 							consent: true,

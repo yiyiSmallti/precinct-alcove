@@ -1187,7 +1187,7 @@ func (s *Shell) openRemoteLink(ws, p string, line int) bool {
 		}
 		rel, ok := remoteRel(s.filesDir(v), p)
 		if !ok {
-			s.notice = tx("这个文件不在工作区里，要到那台设备上打开")
+			s.notice = tx("这个文件不在项目里，要到那台设备上打开")
 			return
 		}
 		s.pickRemoteQuick(v, rel, line)

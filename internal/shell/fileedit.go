@@ -392,7 +392,7 @@ func (v *wsView) unsavedFiles() int {
 func (s *Shell) unsavedHoldWorkspace(v *wsView) bool {
 	n := v.unsavedFiles()
 	if n > 0 {
-		s.notice = fmt.Sprintf(tx("工作区「%s」里有 %d 个文件还没保存，先保存或放弃修改再移除。"), clipRunes(v.ws.Name, 30), n)
+		s.notice = fmt.Sprintf(tx("项目「%s」里有 %d 个文件还没保存，先保存或放弃修改再移除。"), clipRunes(v.ws.Name, 30), n)
 	}
 	return n > 0
 }
@@ -444,7 +444,7 @@ func (s *Shell) keepTaskEdits(v *wsView, tk *taskView) {
 		v.homeSide.open(sideTab{kind: tabFile, id: id, path: fp.path})
 		v.homeSide.ensurePreviews()
 		v.homeSide.previews[id] = fp
-		s.notice = fmt.Sprintf(tx("「%s」还没保存，已移到工作区首页的右栏"), fp.meta.Name)
+		s.notice = fmt.Sprintf(tx("「%s」还没保存，已移到项目首页的右栏"), fp.meta.Name)
 	}
 }
 

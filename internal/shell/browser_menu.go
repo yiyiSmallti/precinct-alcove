@@ -92,7 +92,7 @@ func (s *Shell) webMenu(c *ui.Context, pal *palette, v *wsView, t *browserTab) {
 			if sub.Item(tx("共享配置档")).Radio(t.scope == "").Chosen() {
 				s.openWebProfile(v, t, tabIDBrowser(""))
 			}
-			if sub.Item(tx("当前工作区独立配置档")).Radio(strings.HasPrefix(t.scope, "workspace:")).Disabled(s.factory == nil).Chosen() {
+			if sub.Item(tx("当前项目独立配置档")).Radio(strings.HasPrefix(t.scope, "workspace:")).Disabled(s.factory == nil).Chosen() {
 				s.openWebProfile(v, t, tabIDBrowser("workspace"))
 			}
 			for _, name := range s.profileFor("").Profiles {
@@ -123,7 +123,7 @@ func (t *browserTab) profileName() string {
 		return name
 	}
 	if t.scope != "" {
-		return tx("工作区独立")
+		return tx("项目独立")
 	}
 	return tx("共享")
 }

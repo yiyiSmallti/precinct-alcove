@@ -17,6 +17,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
@@ -36,6 +37,9 @@ func botPage(home, id string) string { return pageBot + home + "/" + id }
 type botsState struct {
 	dialog  *botDialog
 	removal *botRemoval
+	// rooms are the group chats and roomChats their pages' state, by room id.
+	rooms     []bots.Room
+	roomChats map[string]*roomChat
 	// rosterShown is the bot page the sidebar last scrolled into view.
 	rosterShown string
 	contacts    []app.Contact
@@ -167,13 +171,15 @@ func (s *Shell) botChatState(page string) *botChat {
 	return ch
 }
 
-// otherContacts are the contacts besides Index, as the sidebar lists them:
-// in the order of their names, so that the row of pictures holds still as
-// messages come and go and a bot keeps its place from one page to the next.
+// otherContacts are the contacts besides Index and the coding CLIs on this
+// computer (SourceLocalAgent, executors rather than colleagues), as the
+// sidebar lists them: in the order of their names, so that the row of
+// pictures holds still as messages come and go and a bot keeps its place
+// from one page to the next.
 func (s *Shell) otherContacts() []app.Contact {
 	var out []app.Contact
 	for _, c := range s.bots.contacts {
-		if c.ID != bots.IndexID {
+		if c.ID != bots.IndexID && c.Source != bots.SourceLocalAgent {
 			out = append(out, c)
 		}
 	}
@@ -197,17 +203,8 @@ func (s *Shell) sidebarBots() []app.Contact {
 	}
 	acts := make(map[string]activity, len(list))
 	for _, ct := range list {
-		waiting, running := s.botWork(ct)
-		a := activity{busy: ct.Busy > 0 || len(waiting)+len(running) > 0 || len(s.requestsFor(ct)) > 0}
-		if ct.Last != nil {
-			a.at = ct.Last.TS
-		}
-		for _, it := range s.bots.board {
-			if !it.ReadOnly && it.Assignee == ct.ID && (it.Home == "" || it.Home == ct.Home) && it.UpdatedAt.After(a.at) {
-				a.at = it.UpdatedAt
-			}
-		}
-		acts[ct.Home+"/"+ct.ID] = a
+		busy, at := s.botActivity(ct)
+		acts[ct.Home+"/"+ct.ID] = activity{busy: busy, at: at}
 	}
 	sort.SliceStable(list, func(i, j int) bool {
 		a, b := acts[list[i].Home+"/"+list[i].ID], acts[list[j].Home+"/"+list[j].ID]
@@ -217,6 +214,26 @@ func (s *Shell) sidebarBots() []app.Contact {
 		return a.at.After(b.at)
 	})
 	return list
+}
+
+// botActivity is whether a bot is at work or waiting on the user, and when
+// it last spoke or its work last moved.
+func (s *Shell) botActivity(ct app.Contact) (bool, time.Time) {
+	waiting, running := s.botWork(ct)
+	busy := ct.Busy > 0 || len(waiting)+len(running) > 0 || len(s.requestsFor(ct)) > 0
+	var at time.Time
+	if ct.Last != nil {
+		at = ct.Last.TS
+	}
+	for _, it := range s.bots.board {
+		if isOrchCard(it) {
+			continue
+		}
+		if !it.ReadOnly && it.Assignee == ct.ID && (it.Home == "" || it.Home == ct.Home) && it.UpdatedAt.After(at) {
+			at = it.UpdatedAt
+		}
+	}
+	return busy, at
 }
 
 // contact is the contact of a bot page, if it is still a contact.
@@ -246,6 +263,10 @@ func (s *Shell) loadContacts() {
 	}
 	s.bots.loading = true
 	page := s.page
+	known := map[string]bool{}
+	for _, w := range s.workspaces {
+		known[w.ID] = true
+	}
 	go func() {
 		list := s.App.Contacts()
 		board := s.App.BoardView()
@@ -265,6 +286,18 @@ func (s *Shell) loadContacts() {
 		}
 		imports := s.App.BotImportPages()
 		importOrgProblem := s.App.OrgBotsProblem()
+		rooms, _ := s.App.BotRooms()
+		// A group's project is made with its first card, outside the
+		// window's list; it is read here so the group's page can name it.
+		var projects []workspace.Workspace
+		for _, r := range rooms {
+			if r.WorkspaceID != "" && !known[r.WorkspaceID] {
+				if w, err := s.App.Workspaces.Find(r.WorkspaceID); err == nil && w != nil {
+					known[w.ID] = true
+					projects = append(projects, *w)
+				}
+			}
+		}
 		var conv *bots.Conversation
 		for _, c := range list {
 			if botPage(c.Home, c.ID) == page {
@@ -274,8 +307,14 @@ func (s *Shell) loadContacts() {
 			}
 		}
 		s.post(func() {
+			for _, w := range projects {
+				if s.find(w.ID) == nil {
+					s.workspaces = append(s.workspaces, w)
+				}
+			}
 			s.bots.contacts, s.bots.board, s.bots.drafts, s.bots.faces = list, board, drafts, faces
 			s.bots.imports, s.bots.importOrgProblem = imports, importOrgProblem
+			s.bots.rooms = rooms
 			s.bots.profiles = profiles
 			s.bots.dispatchers = dispatchers(list)
 			if conv != nil {
@@ -332,17 +371,17 @@ func (s *Shell) botFace(c *ui.Context, ct app.Contact, size float32) {
 const agentBadgeMin float32 = 20
 
 // agentFace is a coding agent's one picture wherever the window names it:
-// the sidebar's bots, 新任务's menu (交给 and its terminal rows alike),
-// 设置 › 执行者, the composer's chip, 看板's rows and a terminal session's
-// head. It is the agent's bot as botFace draws it (its stone, the program's
-// mark as a badge), and where this computer lists no bot of it, the stone
-// that bot would have. id is a catalog agent, a terminal program or a
-// runtime kind (claude-code is Claude Code). Index's runtimes are her face;
-// a runtime that is no coding agent (Pi) keeps its own mark.
+// 新任务's menu (交给 and its terminal rows alike), 设置 › 执行者, the
+// composer's chip, 看板's rows and a terminal session's head. It is the
+// agent's bot as botFace draws it (its stone, the program's mark as a badge),
+// and where this computer lists no bot of it, the stone that bot would have.
+// id is a catalog agent, a terminal program or a runtime kind (claude-code is
+// Claude Code). The built-in executor keeps its neutral mark; a runtime that
+// is no coding agent (Pi) keeps its own.
 func (s *Shell) agentFace(c *ui.Context, id string, size float32) {
 	switch a := agentOf(id); {
 	case id == "dsh" || alrt.NormalizeKind(id) == alrt.KindIndex:
-		s.indexPicture(c, size)
+		builtinExecutorMark(c, size)
 		return
 	case a == "":
 		agentMark(c, id, size)
@@ -385,10 +424,10 @@ func contactPresence(ct app.Contact) (mark, string) {
 // workspace's among them: it is the bot's work all the same.
 func (s *Shell) botWork(ct app.Contact) (waiting, running []app.BoardItem) {
 	for _, it := range s.boardItems() {
-		if it.ReadOnly || it.Assignee != ct.ID || (it.Home != "" && ct.Home != it.Home) {
+		if it.ReadOnly || isOrchCard(it) || it.Assignee != ct.ID || (it.Home != "" && ct.Home != it.Home) {
 			continue
 		}
-		switch m, _ := itemMark(it); m {
+		switch m, _ := s.itemMark(it); m {
 		case markWait:
 			waiting = append(waiting, it)
 		case markRun:
@@ -403,6 +442,9 @@ func (s *Shell) botWork(ct app.Contact) (waiting, running []app.BoardItem) {
 func (s *Shell) botQueued(ct app.Contact) []app.BoardItem {
 	var out []app.BoardItem
 	for _, it := range s.bots.board {
+		if isOrchCard(it) {
+			continue
+		}
 		if !it.ReadOnly && it.Assignee == ct.ID && (it.Home == "" || ct.Home == it.Home) && it.State == board.Queued {
 			out = append(out, it)
 		}
@@ -749,7 +791,7 @@ func (s *Shell) railModelRow(c *ui.Context, pal *palette, ct app.Contact, ch *bo
 func (s *Shell) botRuntimeChip(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, fit composerFit) {
 	prof := s.bots.profiles[ct.Home+"/"+ct.ID]
 	if prof.Isolated {
-		lockedRun(c, pal, fit, tx("交给 ")+"Index", tx("每个任务自动隔离"), func() { s.executorMark(c, "index", 16) })
+		lockedRun(c, pal, fit, tx("交给 ")+s.runtimeTitle(alrt.KindIndex), tx("每个任务自动隔离"), func() { s.executorMark(c, alrt.KindIndex, 16) })
 		return
 	}
 	if !prof.CanAutomate || s.isRemote() || !s.manageable(ct) || isMaker(ct) {
@@ -898,7 +940,7 @@ func (s *Shell) railCardRow(c *ui.Context, pal *palette, ct app.Contact, it app.
 		r.Background(pal.hover)
 	}
 	r.Children(func() {
-		m, word := itemMark(it)
+		m, word := s.itemMark(it)
 		stateMark(c, pal, m)
 		ui.Text(c, it.Title).FontSize(12).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		ui.Text(c, word).FontSize(10.5).TextColor(t.TextMuted).Shrink(0)

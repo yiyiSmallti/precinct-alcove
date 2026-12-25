@@ -330,7 +330,7 @@ func panelGroupTitle(c *ui.Context, title string, n int, lead func()) {
 func (s *Shell) botCards() []app.BoardItem {
 	var out []app.BoardItem
 	for _, it := range s.boardItems() {
-		if !it.ReadOnly && it.WorkspaceID == "" {
+		if !it.ReadOnly && !isOrchCard(it) && it.WorkspaceID == "" {
 			out = append(out, it)
 		}
 	}
@@ -539,7 +539,7 @@ func (s *Shell) panelTaskRow(c *ui.Context, pal *palette, task *app.PanelTask) {
 				}
 			})
 		}
-		if task.Editable && !task.Offline {
+		if task.Editable && !task.Offline && task.Plugin != app.OrchestrationPlugin {
 			s.panelEditControls(c, pal, task)
 		}
 		if task.Detail != "" {
@@ -570,7 +570,7 @@ func (s *Shell) panelEditControls(c *ui.Context, pal *palette, task *app.PanelTa
 		chip.PopoverMenuButton(func(mn *ui.Menu) {
 			for _, rt := range s.readyRuntimes() {
 				kind := rt.Kind
-				if mn.Item(rt.Title).Radio(kind == cur).Chosen() {
+				if mn.Item(s.runtimeTitle(kind)).Radio(kind == cur).Chosen() {
 					s.PanelExecutorChange(task.Plugin, task.ID, kind)
 				}
 			}

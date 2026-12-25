@@ -327,15 +327,15 @@ func TestBotDispatch(t *testing.T) {
 	// Where the notification leads; on to the rest even when that is not
 	// 阿桂, so that one run shows all that is wrong.
 	card := func() bool {
-		return tt.HasText("阿桂 想在工作区里运行任务") || tt.HasText("Index 想在工作区里运行任务")
+		return tt.HasText("阿桂 想在项目里运行任务") || tt.HasText("Index 想在项目里运行任务")
 	}
 	sh.OpenInbox(got.group)
 	if err = settled(10*time.Second, card); err != nil {
 		r.step("点开通知看得到选工作区的卡片", err, "")
 		return
 	}
-	err = errIf(!tt.HasText("阿桂 想在工作区里运行任务"), "the card names Index")
-	r.step("卡片在阿桂的对话里，写「阿桂 想在工作区里运行任务」，不是 Index", err, "")
+	err = errIf(!tt.HasText("阿桂 想在项目里运行任务"), "the card names Index")
+	r.step("卡片在阿桂的对话里，写「阿桂 想在项目里运行任务」，不是 Index", err, "")
 	shot("bot-asks-folder")
 	primary, how := filled("在「试跑-辅导员工作台旧版」里运行")
 	stray, how2 := filled("在「杂项」里运行")
@@ -344,7 +344,7 @@ func TestBotDispatch(t *testing.T) {
 	// The sidebar always lists 阿桂: its row, and the card it opens beside
 	// it, are what say who asks.
 	err = settled(10*time.Second, func() bool { return tt.HasText("隐藏信息采集入口") && card() })
-	if err == nil && !tt.HasText("阿桂 想在工作区里运行任务") {
+	if err == nil && !tt.HasText("阿桂 想在项目里运行任务") {
 		err = fmt.Errorf("等你处理 names Index")
 	}
 	r.step("「等你处理」里这一条也记在阿桂名下", err, "")
@@ -410,7 +410,7 @@ func TestBotDispatch(t *testing.T) {
 				err = fmt.Errorf("%s is filled: %s", label, how)
 			}
 		}
-		if !tt.HasText("请求里没写在哪个工作区") {
+		if !tt.HasText("请求里没写在哪个项目") {
 			err = fmt.Errorf("no word that the request names no folder")
 		}
 	}

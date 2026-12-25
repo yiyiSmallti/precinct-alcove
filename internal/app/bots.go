@@ -16,6 +16,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/personal"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/workspace"
 	"github.com/yiyiSmallti/precinct-alcove/internal/jsonrpc"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
@@ -57,6 +58,20 @@ type botsState struct {
 	// delivering guards message ids currently being handed to a local brain
 	// so SendToBot and the background pump do not deliver the same message twice.
 	delivering map[string]bool
+	// roomProj serializes making a group's project folder so concurrent
+	// cards of one group never make a second one.
+	roomProj sync.Mutex
+	// roomCost serializes budget checks and their one pause alert.
+	roomCost sync.Mutex
+	// adoptMu serializes cards.adopt so concurrent calls make one card per key.
+	adoptMu sync.Mutex
+	// telling counts the card actions whose word is still on its way to
+	// the bot: each writes the card once it arrived, so Close waits.
+	telling sync.WaitGroup
+	// handoffs serializes handing a card on in a group (handoff.go): the
+	// cycle and duplicate checks read the whole board, the card is written
+	// right after.
+	handoffs sync.Mutex
 }
 
 type peerBots struct {
@@ -288,6 +303,7 @@ func (a *App) pumpBots(ctx context.Context) {
 	a.deliverHandIdleIn()
 	a.syncOrgBots()
 	a.fireSchedules(ctx)
+	a.reconcileHandoffs(ctx) // a hand a crash or a lost notice left unsettled
 	a.deliverLocal(ctx)
 	a.reportChatTasks()
 	a.syncPeers(ctx)
@@ -429,7 +445,7 @@ func botInfo(b bots.Bot) sidecar.BotInfo {
 	info.Tools = append([]string{}, b.Tools...)
 	info.Executors = b.Hands.ActiveExecutors()
 	if b.Hands.Workspaces == bots.WorkspaceIsolated {
-		info.Persona += "\n每次派发新任务时，宿主自动创建独立的空工作区和沙盒。直接交给 Index，不用询问目录，不复用历史文件。隔离失败时停止。"
+		info.Persona += "\n每次派发新任务时，宿主自动创建独立的空工作区和沙盒。直接交给内置执行者（index），不用询问目录，不复用历史文件。隔离失败时停止。"
 	}
 	return info
 }
@@ -452,6 +468,7 @@ func (a *App) BotInfos() ([]sidecar.BotInfo, error) {
 		info.Persona += a.botContext(b)
 		info.Coding = b.ID == "code" && b.Source == bots.SourceFirstParty
 		info.OrgIssueRepos = a.orgIssueRepos(pol, b)
+		info.Rooms = a.botRooms(b.ID)
 		out = append(out, info)
 	}
 	for _, b := range a.orgLocalBots(pol) {
@@ -534,6 +551,9 @@ type Contact struct {
 	Unread int           `json:"unread,omitempty"`
 	Queued int           `json:"queued,omitempty"` // the owner's messages waiting for the home
 	Assign []string      `json:"assign,omitempty"`
+	// Rooms are the project groups the contact is in, and in each the
+	// members it may hand work to (cards.create with for).
+	Rooms []sidecar.RoomPeers `json:"rooms,omitempty"`
 	// AvatarFile is the picture the owner uploaded for a bot whose home is
 	// here, "" without one.
 	AvatarFile string `json:"-"`
@@ -583,6 +603,9 @@ func (a *App) summaries(withOrg bool) []mesh.BotSummary {
 		}
 		on := map[string]bool{}
 		for _, c := range cards {
+			if isOrchestrationCard(c) {
+				continue
+			}
 			if c.Assignee == b.ID && (c.State == board.Running || c.State == board.Planning) {
 				s.Busy++
 				dev := c.Device
@@ -611,6 +634,9 @@ func (a *App) Contacts() []Contact {
 	idx := Contact{ID: bots.IndexID, Name: soul.Name, Signature: "你的助手", Source: bots.SourceFirstParty, Home: a.Identity.ID, HomeName: a.Identity.Device, Pinned: true, Status: "online"}
 	cards, _ := a.Board.List()
 	for _, c := range cards {
+		if isOrchestrationCard(c) {
+			continue
+		}
 		if c.Assignee == bots.IndexID && (c.State == board.Running || c.State == board.Planning) {
 			idx.Busy++
 		}
@@ -619,7 +645,7 @@ func (a *App) Contacts() []Contact {
 		idx.Status = "busy"
 	}
 	add := func(s mesh.BotSummary, status string) Contact {
-		c := Contact{ID: s.ID, Name: s.Name, Signature: s.Signature, Avatar: s.Avatar, Source: s.Source, Home: s.Home, HomeName: s.HomeName, Status: status, Busy: s.Busy, BusyOn: s.BusyOn, Assign: s.Assign}
+		c := Contact{ID: s.ID, Name: s.Name, Signature: s.Signature, Avatar: s.Avatar, Source: s.Source, Home: s.Home, HomeName: s.HomeName, Status: status, Busy: s.Busy, BusyOn: s.BusyOn, Assign: s.Assign, Rooms: a.botRooms(s.ID)}
 		if s.Home == a.Identity.ID && !isOrgBot(s.ID) {
 			if p := a.avatarFile(s.ID); fileExists(p) {
 				c.AvatarFile = p
@@ -988,6 +1014,9 @@ func (a *App) meshBotNotification(n mesh.RemoteNotification) {
 		if isOrgBot(ev.BotID) && !a.orgCaller(n.DeviceID, ev.OrgClaim) {
 			return // not from the member's own device in this organisation
 		}
+		if ev.BotID == bots.IndexID {
+			return // Index's own conversation is read from its home, never kept here
+		}
 		m := *ev.BotMessage
 		if m.From == "me" {
 			m.Status = "sent"
@@ -1227,6 +1256,9 @@ func (a *App) deliverLocal(ctx context.Context) {
 				a.deliverAnswer(ctx, c.ID, an)
 			}
 		}
+		if c.AwaitingCheck() && !c.CheckDelivered {
+			a.deliverCardCheck(ctx, c)
+		}
 	}
 }
 
@@ -1255,6 +1287,8 @@ func (a *App) deliverAnswer(ctx context.Context, cardID string, an board.Answer)
 // CardInput is a card the owner makes.
 type CardInput struct {
 	DoneMeans   string         `json:"doneMeans,omitempty"`
+	UserWords   string         `json:"userWords,omitempty"`
+	Needs       []string       `json:"needs,omitempty"`
 	Title       string         `json:"title"`
 	Body        string         `json:"body,omitempty"`
 	Assignee    string         `json:"assignee"`
@@ -1264,6 +1298,8 @@ type CardInput struct {
 	Device      string         `json:"device,omitempty"`
 	Due         *time.Time     `json:"due,omitempty"`
 	Project     *board.Project `json:"project,omitempty"`
+	// Room is the project group the card is given in (its id).
+	Room string `json:"room,omitempty"`
 }
 
 // errCard is a card refused by the board's rules.
@@ -1298,7 +1334,13 @@ func (a *App) CreateCard(ctx context.Context, in CardInput) (board.Card, error) 
 // card, proposals of bots, depth, and where it is kept.
 func (a *App) createCard(ctx context.Context, in CardInput, origin string) (board.Card, error) {
 	defer a.useBot(in.Assignee)()
+	if origin == orchCardOrigin {
+		return board.Card{}, errCard("「%s」是编排卡片自己的来源，不能手动创建", orchCardOrigin)
+	}
 	if err := board.CheckText(in.Title, in.Body); err != nil {
+		return board.Card{}, errCard("%v", err)
+	}
+	if err := board.CheckUserWords(in.UserWords); err != nil {
 		return board.Card{}, errCard("%v", err)
 	}
 	to, ok := a.findContact(in.Assignee, in.Home)
@@ -1310,6 +1352,28 @@ func (a *App) createCard(ctx context.Context, in CardInput, origin string) (boar
 	}
 	if to.Status == "disabled" {
 		return board.Card{}, errCard("%s", disabledWhy)
+	}
+	var groupRoom bots.Room
+	if in.Room != "" {
+		room, err := a.checkGroupCardTarget(in.Room, to.ID)
+		if err != nil {
+			return board.Card{}, err
+		}
+		if in.WorkspaceID != "" && in.WorkspaceID != room.WorkspaceID {
+			return board.Card{}, errCard("群里的卡片一律用群的项目，不能另外指定项目")
+		}
+		if to.Home != a.Identity.ID {
+			return board.Card{}, errCard("群里的卡片只能交给这台设备上的群成员")
+		}
+		room, err = a.ensureRoomWorkspace(ctx, room.ID)
+		if err != nil {
+			return board.Card{}, err
+		}
+		in.WorkspaceID, groupRoom = room.WorkspaceID, room
+		a.checkRoomTokenLimit(room.ID)
+	}
+	if to.Home != a.Identity.ID && len(in.Needs) > 0 {
+		return board.Card{}, errCard("跨设备的卡片暂不支持依赖")
 	}
 	// A brain's card names a project of the owner's own: one that does not
 	// exist, or an organisation's, would be placed on no device.
@@ -1348,6 +1412,9 @@ func (a *App) createCard(ctx context.Context, in CardInput, origin string) (boar
 		if !ok {
 			return board.Card{}, errCard("父卡片 %q 不在看板上", in.ParentID)
 		}
+		if isOrchestrationCard(parent) {
+			return board.Card{}, errCard("编排卡片不能作为父卡片：普通卡片不能挂在编排任务下")
+		}
 		if parent.Project != nil {
 			return board.Card{}, errCard("%s", noIssueChild)
 		}
@@ -1357,7 +1424,8 @@ func (a *App) createCard(ctx context.Context, in CardInput, origin string) (boar
 		return board.Card{}, errCard("depth: 卡片链最多 %d 层，这张是第 %d 层", board.MaxDepth, depth)
 	}
 	c := board.Card{
-		ID: board.NewID(), Title: strings.TrimSpace(in.Title), Body: in.Body, Assignee: to.ID, Home: to.Home, Origin: origin,
+		ID: board.NewID(), Title: strings.TrimSpace(in.Title), Body: in.Body, UserWords: in.UserWords, Assignee: to.ID, Home: to.Home, Origin: origin,
+		Room: in.Room, RulesRev: groupRoom.RulesRev,
 		WorkspaceID: in.WorkspaceID, Device: in.Device, State: state, ParentID: in.ParentID, Depth: depth, Due: in.Due, Project: in.Project,
 	}
 	if in.DoneMeans != "" {
@@ -1368,8 +1436,33 @@ func (a *App) createCard(ctx context.Context, in CardInput, origin string) (boar
 			return board.Card{}, err
 		}
 	}
+	if in.Needs != nil {
+		for _, id := range in.Needs {
+			if dep, ok := a.findCard(strings.TrimSpace(id)); ok && isOrchestrationCard(dep) {
+				return board.Card{}, errCard("编排卡片不能作为普通卡片的前置依赖")
+			}
+		}
+		needs, err := board.CheckNeeds(c.ID, in.Needs, a.localDependencyCards())
+		if err != nil {
+			return board.Card{}, errCard("%v", err)
+		}
+		c.Needs = needs
+	}
+	if origin == "index" && c.Home == a.Identity.ID && c.DoneMeans != "" {
+		c.Checker = "index"
+	}
 	if c.Device == "" {
 		c.Device = "auto"
+	}
+	if in.Room != "" {
+		latest, err := a.checkGroupCardTarget(in.Room, to.ID)
+		if err != nil {
+			return board.Card{}, err
+		}
+		if latest.WorkspaceID != "" {
+			c.WorkspaceID = latest.WorkspaceID
+		}
+		c.RulesRev = latest.RulesRev
 	}
 	if to.Home == a.Identity.ID {
 		if c.State == board.Proposed && c.ParentID != "" {
@@ -1378,7 +1471,7 @@ func (a *App) createCard(ctx context.Context, in CardInput, origin string) (boar
 		}
 		return a.storeCard(ctx, c)
 	}
-	req := &mesh.CardCreateRequest{At: a.now(), ID: c.ID, Title: c.Title, Body: c.Body, Assignee: c.Assignee, Origin: c.Origin, ParentID: c.ParentID,
+	req := &mesh.CardCreateRequest{At: a.now(), ID: c.ID, Title: c.Title, Body: c.Body, UserWords: c.UserWords, Assignee: c.Assignee, Origin: c.Origin, ParentID: c.ParentID,
 		Depth: c.Depth, WorkspaceID: c.WorkspaceID, Device: c.Device, Due: c.Due, OrgID: a.orgFor(c.Assignee), OrgClaim: a.claimFor(c.Assignee)}
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -1421,6 +1514,9 @@ func (a *App) markPeerDirty(id string) {
 
 // storeCard keeps a card whose bot is at home here and hands it on.
 func (a *App) storeCard(ctx context.Context, c board.Card) (board.Card, error) {
+	if isOrchestrationCard(c) {
+		return board.Card{}, errCard("「%s」是编排卡片自己的来源，不能手动创建", orchCardOrigin)
+	}
 	if c.Home == "" {
 		c.Home = a.Identity.ID
 	}
@@ -1439,6 +1535,9 @@ func (a *App) storeCard(ctx context.Context, c board.Card) (board.Card, error) {
 	}
 	if out.State == board.Queued {
 		a.deliverCard(ctx, out)
+		if now, err := store.Get(out.ID); err == nil {
+			return now, nil
+		}
 	}
 	return out, nil
 }
@@ -1452,17 +1551,102 @@ const orgIndex = "org:index"
 const noIssueChild = "组织 Issue 的卡片不能再派子卡片：由接下它的 bot 用自己的执行者做完"
 
 // cardsCreate is the brain's cards.create: by is "index", "org:index" or
-// "bot:<id>".
+// "bot:<id>". With for, a bot hands work on to a member of its group
+// (handoff.go); the answer then is {card, reused}.
 func (a *App) cardsCreate(ctx context.Context, by string, in sidecar.CardInput) (any, error) {
 	if bot, ok := strings.CutPrefix(by, "bot:"); ok {
 		if _, err := a.Bots.Get(bot); err != nil {
 			return nil, errCard("bot %q 不在本机", bot)
 		}
+	} else if by != "index" && by != orgIndex {
+		return nil, errCard(`cards.create 的 by 只能是 "index"、"org:index" 或本机存在的 "bot:<id>"`)
 	}
 	if by == orgIndex {
-		return a.CreateOrgCard(ctx, CardInput{Title: in.Title, Body: in.Body, Assignee: in.Assignee, ParentID: in.ParentID, Project: in.Project})
+		return a.CreateOrgCard(ctx, CardInput{Title: in.Title, Body: in.Body, DoneMeans: in.DoneMeans, UserWords: in.UserWords, Needs: in.Needs, Assignee: in.Assignee, ParentID: in.ParentID, Project: in.Project, Room: in.Room})
 	}
-	return a.createCard(ctx, CardInput{Title: in.Title, Body: in.Body, Assignee: in.Assignee, ParentID: in.ParentID, WorkspaceID: in.WorkspaceID, Due: in.Due}, by)
+	if in.For != "" {
+		if !strings.HasPrefix(by, "bot:") {
+			return nil, errCard("for 只能由 bot 用：它手里正做的卡片才能把活交给群成员")
+		}
+		return a.handOnCard(ctx, strings.TrimPrefix(by, "bot:"), in)
+	}
+	return a.createCard(ctx, CardInput{Title: in.Title, Body: in.Body, DoneMeans: in.DoneMeans, UserWords: in.UserWords, Needs: in.Needs, Assignee: in.Assignee, ParentID: in.ParentID, WorkspaceID: in.WorkspaceID, Due: in.Due, Room: in.Room}, by)
+}
+
+// AdoptCard registers work a brain runs itself as a card on its own board:
+// it is not scheduled here and the brain reports its state with cards.update.
+func (a *App) AdoptCard(_ context.Context, req sidecar.AdoptCardRequest) (board.Card, error) {
+	var assignee string
+	switch {
+	case req.By == "index":
+		assignee = bots.IndexID
+	case strings.HasPrefix(req.By, "bot:"):
+		id := strings.TrimPrefix(req.By, "bot:")
+		if id == "" {
+			return board.Card{}, errCard("cards.adopt 的 bot 不能为空")
+		}
+		if _, err := a.Bots.Get(id); err != nil {
+			return board.Card{}, errCard("bot %q 不在本机", id)
+		}
+		assignee = id
+	default:
+		return board.Card{}, errCard(`cards.adopt 的 by 只能是 "index" 或本机存在的 "bot:<id>"`)
+	}
+	key := strings.TrimSpace(req.Key)
+	if key == "" {
+		return board.Card{}, errCard("cards.adopt 需要 key")
+	}
+	if err := board.CheckText(req.Title, req.Body); err != nil {
+		return board.Card{}, errCard("%v", err)
+	}
+	if err := board.CheckUserWords(req.UserWords); err != nil {
+		return board.Card{}, errCard("%v", err)
+	}
+	if req.WorkspaceID != "" {
+		w, err := a.Workspaces.Find(req.WorkspaceID)
+		if err != nil {
+			return board.Card{}, errCard("workspace: 没有 id 为 %q 的项目", req.WorkspaceID)
+		}
+		if w.OwnerName() != workspace.Personal {
+			return board.Card{}, errCard("workspace: 「%s」不是个人项目", w.Name)
+		}
+	}
+	now := a.now()
+	c := board.Card{
+		ID: board.NewID(), Title: strings.TrimSpace(req.Title), Body: req.Body, UserWords: req.UserWords,
+		Assignee: assignee, Home: a.Identity.ID, Origin: req.By, Executor: req.Executor, AdoptKey: key,
+		WorkspaceID: req.WorkspaceID, State: board.Running, Delivered: true, CreatedAt: now, UpdatedAt: now,
+	}
+	if req.DoneMeans != "" {
+		if err := c.Discuss("criteria", "", req.DoneMeans, now); err != nil {
+			return board.Card{}, errCard("%v", err)
+		}
+	}
+	a.bots.adoptMu.Lock()
+	defer a.bots.adoptMu.Unlock()
+	for _, old := range a.allLocalCards() {
+		if old.AdoptKey == key && old.Origin == req.By {
+			return old, nil
+		}
+	}
+	out, err := a.boardFor(assignee).Put(c)
+	if err != nil {
+		return board.Card{}, err
+	}
+	a.boardChanged()
+	if !isOrgBot(out.Assignee) {
+		a.alertCard(out, "")
+	}
+	return out, nil
+}
+
+// cardsAdopt is the brain's cards.adopt.
+func (a *App) cardsAdopt(ctx context.Context, req sidecar.AdoptCardRequest) (any, error) {
+	c, err := a.AdoptCard(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
 }
 
 // CreateOrgCard is the organisation's Index handing a card on (ADR 0012
@@ -1501,6 +1685,25 @@ func (a *App) CreateOrgCard(ctx context.Context, in CardInput) (board.Card, erro
 		in.WorkspaceID, in.Device = ws, a.Identity.ID
 	}
 	return a.createCard(ctx, in, orgIndex)
+}
+
+// cardOriginName names who adopted a card, for what the owner reads.
+func (a *App) cardOriginName(origin string) string {
+	if origin == "index" {
+		if a.Personal != nil {
+			if soul, err := a.Personal.Soul(); err == nil && soul.Name != "" {
+				return soul.Name
+			}
+		}
+		return personal.DefaultName
+	}
+	if id, ok := strings.CutPrefix(origin, "bot:"); ok {
+		if b, err := a.Bots.Get(id); err == nil && b.SoulName != "" {
+			return b.SoulName
+		}
+		return id
+	}
+	return origin
 }
 
 // CardAction is one owner action on a card, wherever it is kept.
@@ -1561,11 +1764,17 @@ func (a *App) CardAction(ctx context.Context, req mesh.CardUpdateRequest) (board
 
 // applyCardAction runs an owner action on a card kept here.
 func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (board.Card, error) {
+	if _, c, ok := a.cardStore(req.ID); ok && isOrchestrationCard(c) {
+		return a.orchestrationCardAction(ctx, c, req)
+	}
 	if req.Action == "stop" || req.Action == "switch" {
 		return a.handAction(ctx, req)
 	}
 	if req.Action == "delete" {
 		return a.deleteCard(ctx, req.ID)
+	}
+	if req.Action == "workspace" {
+		return a.changeCardWorkspace(ctx, req)
 	}
 	var stop, deliver bool
 	var oldAssignee, oldJob string
@@ -1581,9 +1790,14 @@ func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (
 			return board.Card{}, errCard("改派只能改给同一台设备上的 bot")
 		}
 	}
-	store, _, found := a.cardStore(req.ID)
+	store, current, found := a.cardStore(req.ID)
 	if !found {
 		return board.Card{}, board.ErrNotFound
+	}
+	var needKeep []string
+	needStopped := false
+	if req.Action == "answer" || req.Action == "retry" {
+		needKeep, needStopped = a.needStopped(current)
 	}
 	var previous string
 	var before board.Card
@@ -1595,6 +1809,18 @@ func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (
 		case "assign":
 			if c.Project != nil {
 				return errCard("组织 Issue 的卡片不能改派：由接下它的 bot 自己做完")
+			}
+			if c.AwaitingHand() {
+				return errCard("这张卡片在等它派出去的活，不能改派：要换人先取消它，派出去的活会交给 Index 或你来验收")
+			}
+			if c.Room != "" {
+				room, ok, err := a.roomByID(c.Room)
+				if err != nil {
+					return err
+				}
+				if !ok || !room.HasMember(to.ID) {
+					return errCard("「%s」不是这个群的成员，不能再接群里的卡片", to.ID)
+				}
 			}
 			if c.Assignee == OrgCodeID || isOrgBot(c.Assignee) != isOrgBot(to.ID) {
 				return errCard("组织的卡片只在组织的 bot 之间改派，「%s」的卡片不能改派", OrgCodeName)
@@ -1609,7 +1835,8 @@ func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (
 			c.ScheduleGeneration++
 			oldAssignee, stop = c.Assignee, c.Delivered
 			c.ReviewedChild = false
-			c.Assignee, c.Delivered, c.Question = to.ID, false, ""
+			c.Assignee, c.Delivered, c.Question, c.CheckAt = to.ID, false, "", nil
+			c.CheckAsked = false
 			if c.State != board.Proposed {
 				c.State, deliver = board.Queued, true
 			}
@@ -1639,23 +1866,62 @@ func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (
 			an := board.Answer{ID: id, Text: req.Text, At: a.now()}
 			c.Answers = append(c.Answers, an)
 			answer = &an
-			if a.cardStalled(*c) {
+			if needStopped && !c.Delivered && c.State == board.Waiting && !c.Review && len(c.Needs) > 0 {
+				c.Needs = slices.Clone(needKeep)
 				reopenCard(c)
 				deliver = true
+			} else if c.CheckAsked {
+				// The checker handed the card to its owner: answering sends
+				// it back for rework with the answer as the reason.
+				reopenCard(c)
+				deliver = true
+			} else if c.AwaitingCheck() || a.cardStalled(*c) {
+				reopenCard(c)
+				deliver = true
+			} else if len(c.Held) > 0 && c.State == board.Waiting && !c.Review {
+				// A card that asked its owner while it still waits for cards
+				// it handed on goes back to that wait: the answer reaches
+				// its brain, the hands end it as before.
+				c.WaitHand, c.Question = true, ""
 			}
 		case "retry":
+			if c.AdoptKey != "" {
+				return errCard("这张卡片由 %s 自己执行，不由本机调度，重试请在它的对话里说", a.cardOriginName(c.Origin))
+			}
+			if needStopped && !c.Delivered && c.State == board.Waiting && !c.Review && len(c.Needs) > 0 {
+				c.Needs = slices.Clone(needKeep)
+				reopenCard(c)
+				deliver = true
+				break
+			}
 			if !a.cardStalled(*c) {
 				return errCard("这张卡片没有暂停，不用重试")
 			}
 			reopenCard(c)
 			deliver = true
+		case "done":
+			if c.Checker == "" {
+				return errCard("只有带验收人的卡片能直接完成")
+			}
+			if c.Project != nil {
+				return errCard("组织 Issue 的卡片只能走组织评审，不能直接完成")
+			}
+			if !c.AwaitingCheck() && !c.CheckAsked {
+				return errCard("这张卡片不是在等验收，也不是验收人交给你处理的，不能直接算完成")
+			}
+			c.State, c.Review, c.Question, c.CheckAt, c.CheckAsked = board.Done, false, "", nil, false
 		case "cancel":
 			if board.Terminal(c.State) {
 				return nil
 			}
 			oldJob = cardJob(*c)
 			stop, oldAssignee = c.Delivered, c.Assignee
-			c.State, c.Question = board.Cancelled, ""
+			c.State, c.Review, c.Question, c.CheckAt = board.Cancelled, false, "", nil
+			c.CheckAsked = false
+			// Cards it handed on go on working; with their checker gone
+			// they are accepted by Index when she is in the group, else by
+			// the owner (handoffsReleased, once this is stored).
+			c.WaitHand, c.Held = false, nil
 		default:
 			return errCard("未知的卡片操作 %q", req.Action)
 		}
@@ -1671,16 +1937,32 @@ func (a *App) applyCardAction(ctx context.Context, req mesh.CardUpdateRequest) (
 	if oldJob != "" {
 		a.cancelCardJob(oldJob)
 	}
-	if req.Action == "cancel" || req.Action == "assign" {
+	finished := req.Action == "done"
+	if req.Action == "cancel" || req.Action == "assign" || finished {
 		why := "卡片已取消"
-		if req.Action == "assign" {
+		switch {
+		case req.Action == "assign":
 			why = whyReassigned
+		case finished:
+			why = "卡片已结束"
 		}
 		a.stopAutomation(out.ID)
 		a.handsOnCardEnd(ctx, out, why)
 	}
+	if finished {
+		a.settleCard(out)
+		if out.Origin == "schedule" {
+			a.kickBots()
+		}
+	}
+	if board.Terminal(out.State) {
+		a.handoffsReleased(ctx, out)
+		a.cardDepsChanged(context.WithoutCancel(ctx), out)
+	}
 	bg := context.WithoutCancel(ctx)
+	a.bots.telling.Add(1)
 	go func() {
+		defer a.bots.telling.Done()
 		if before.Delivered && (req.Action == "criteria" || req.Action == "comment") {
 			a.tellMissed(bg, before, out)
 		}
@@ -1749,16 +2031,20 @@ func (a *App) cardsUpdate(_ context.Context, u sidecar.CardUpdate) (any, error) 
 		dl = d
 	}
 	now := a.now()
-	store, _, found := a.cardStore(u.ID)
+	store, cc, found := a.cardStore(u.ID)
 	if !found {
 		return nil, errCard("卡片 %s 不在本机", u.ID)
 	}
+	if isOrchestrationCard(cc) {
+		return nil, errCard("编排卡片由编排同步，不能直接改")
+	}
 	var previous string
-	var wasReview, hadPR bool
+	var wasReview, hadPR, enteredCheck bool
 	out, err := store.Update(u.ID, func(c *board.Card) error {
 		previous, wasReview = c.State, c.Review
 		hadPR = c.Deliverable != nil && c.Deliverable.URL != ""
-		if c.State == board.Waiting && c.Review {
+		wasAwaiting := c.AwaitingCheck()
+		if c.State == board.Waiting && (c.Review || c.AwaitingHand()) {
 			previous = board.Running // to its owner it was under way
 		}
 		if err := a.checkCardReport(*c, u); err != nil {
@@ -1770,6 +2056,28 @@ func (a *App) cardsUpdate(_ context.Context, u sidecar.CardUpdate) (any, error) 
 		if board.Terminal(c.State) && c.State == board.Cancelled {
 			return nil // the owner cancelled; a late report does not revive it
 		}
+		// The owner is the checker ("me": a card handed on whose hander
+		// ended, with no Index in the group): its check waits on them at
+		// once, no brain is told.
+		ownerChecks := c.Checker == ownerChecker
+		checkDone := u.State == board.Done && c.Checker != "" && !board.Terminal(c.State)
+		// A card waiting for cards it handed on stays waiting until they
+		// all ended: a report of running does not take it out of the wait.
+		// Done or failed ends the wait for good (the card goes on to its
+		// check or ends); a question waits on the owner meanwhile, with
+		// what it still waits for kept, and comes back to the wait once
+		// answered (applyCardAction).
+		switch {
+		case c.AwaitingHand() && (u.State == board.Running || u.State == board.Planning),
+			c.AwaitingHand() && u.State == board.Waiting && (u.Question == nil || strings.TrimSpace(*u.Question) == ""):
+			// Waiting and asking nothing is this same wait, as its brain
+			// sees it: nothing here is the owner's to answer.
+			u.State = ""
+		case c.AwaitingHand() && (u.State == board.Done || u.State == board.Failed || u.State == board.Cancelled):
+			c.WaitHand, c.Held = false, nil
+		case c.AwaitingHand() && u.State == board.Waiting:
+			c.WaitHand = false
+		}
 		if u.State != "" && u.State != c.State {
 			live := u.State == board.Running || u.State == board.Planning
 			if live && (len(c.Runs) == 0 || !c.Runs[len(c.Runs)-1].Ended.IsZero()) {
@@ -1779,11 +2087,15 @@ func (a *App) cardsUpdate(_ context.Context, u sidecar.CardUpdate) (any, error) 
 				c.Runs[len(c.Runs)-1].Ended, c.Runs[len(c.Runs)-1].Result = now, u.State
 			}
 			c.State = u.State
+			c.CheckAsked = false
+			if checkDone {
+				c.State = board.Waiting
+			}
 		}
 		if u.Question != nil {
 			c.Question = *u.Question
 		}
-		if board.Terminal(c.State) {
+		if checkDone || board.Terminal(c.State) {
 			c.Question = ""
 		}
 		if dl != nil {
@@ -1792,11 +2104,33 @@ func (a *App) cardsUpdate(_ context.Context, u sidecar.CardUpdate) (any, error) 
 		if u.Note != "" {
 			c.Note = u.Note
 		}
-		if u.Review != nil {
+		if c.Checker != "" {
+			if checkDone {
+				if ownerChecks {
+					c.Question, c.CheckAsked = checkOwnerQuestion, true
+					_ = c.AddCheck(board.Check{By: c.Checker, Verdict: board.CheckAsk, Note: checkOwnerQuestion, At: now})
+				} else {
+					c.Review = true
+					c.CheckAt = &now
+				}
+			}
+		} else if u.Review != nil {
 			c.Review = *u.Review && c.Project != nil
 		}
 		if c.State != board.Waiting {
 			c.Review = false
+		}
+		if !c.AwaitingCheck() {
+			c.CheckAt = nil
+			c.CheckDelivered = false
+		} else if !wasAwaiting {
+			if c.CheckRound > 0 {
+				c.CheckRound++
+			} else {
+				c.CheckRound = len(c.Checks) + 1
+			}
+			c.CheckDelivered = false
+			enteredCheck = true
 		}
 		return nil
 	})
@@ -1804,10 +2138,16 @@ func (a *App) cardsUpdate(_ context.Context, u sidecar.CardUpdate) (any, error) 
 		return nil, err
 	}
 	a.boardChanged()
+	if out.Room != "" {
+		a.checkRoomTokenLimit(out.Room)
+	}
+	if enteredCheck {
+		a.kickBots()
+	}
 	if !isOrgBot(out.Assignee) && !out.Review {
 		a.alertCard(out, previous)
 	}
-	if !isOrgBot(out.Assignee) {
+	if !isOrgBot(out.Assignee) && out.Checker == "" {
 		switch {
 		case out.Review && !wasReview && hadPR:
 			a.cardSay(out, fmt.Sprintf("「%s」改好了，已更新交付：%s，等组织再评审。", out.Title, out.Deliverable.URL), mesh.AlertDone)
@@ -1820,11 +2160,13 @@ func (a *App) cardsUpdate(_ context.Context, u sidecar.CardUpdate) (any, error) 
 		}
 	}
 	if board.Terminal(out.State) {
+		a.handoffsReleased(context.Background(), out)
 		a.settleCard(out)
 		a.handsOnCardEnd(context.Background(), out, "卡片已结束")
 		if out.Origin == "schedule" {
 			a.kickBots()
 		}
+		a.cardDepsChanged(context.Background(), out)
 	}
 	return out, nil
 }
@@ -1888,7 +2230,7 @@ func cardDeliverable(raw json.RawMessage) (*board.Deliverable, error) {
 	if err := json.Unmarshal(raw, &d); err != nil {
 		return nil, err
 	}
-	out := &board.Deliverable{Kind: d.Kind, Summary: d.Summary, URL: d.URL}
+	out := &board.Deliverable{Kind: d.Kind, Summary: d.Summary, URL: d.URL, Paths: d.Paths}
 	switch d.Kind {
 	case "diff", "files", "pr", "revision", "text":
 	case "answer":
@@ -1983,6 +2325,9 @@ func (a *App) BoardView() []BoardItem {
 	for _, c := range a.allLocalCards() {
 		seen[c.ID] = true
 		it := boardItem(c, name(c))
+		if isOrchestrationCard(c) {
+			it.AssigneeName, it.ReadOnly = tx("编排"), true
+		}
 		it.QueueLabel = queues[cardJob(c)]
 		for _, g := range ran[c.ID] {
 			if g.Plugin == dailyBrain && !a.dailyCardGrant(g, c) {
@@ -2009,7 +2354,9 @@ func (a *App) BoardView() []BoardItem {
 			seen[c.ID] = true
 			c.Home = d
 			it := boardItem(c, "")
-			if c.Assignee == OrgCodeID {
+			if isOrchestrationCard(c) {
+				it.AssigneeName, it.ReadOnly = tx("编排"), true
+			} else if c.Assignee == OrgCodeID {
 				it.AssigneeName, it.ReadOnly = OrgCodeName, true
 			}
 			out = append(out, it)
@@ -2021,9 +2368,18 @@ func (a *App) BoardView() []BoardItem {
 			out[i].AssigneeName = name(out[i].Card)
 		}
 	}
+	adopted := map[string]bool{}
+	for _, c := range a.allLocalCards() {
+		if c.AdoptKey != "" {
+			adopted[c.ID], adopted[c.AdoptKey] = true, true
+		}
+	}
 	for _, t := range a.PanelTasks() {
-		if t.Plugin == BoardPlugin {
+		if t.Plugin == BoardPlugin || adopted[t.ID] {
 			continue
+		}
+		if t.Plugin == OrchestrationPlugin && (seen[t.ID] || seen[t.ParentID]) {
+			continue // an orchestration card, or a gate already on its task card
 		}
 		c := board.Card{ID: t.ID, Title: t.Title, State: t.State, Origin: t.Origin, WorkspaceID: t.WorkspaceID, Worktree: t.Worktree, Assignee: bots.IndexID, Home: a.Identity.ID}
 		out = append(out, BoardItem{Card: c, Column: board.Column(t.State), AssigneeName: names[bots.IndexID], ReadOnly: true, Plugin: t.Plugin})
@@ -2034,8 +2390,49 @@ func (a *App) BoardView() []BoardItem {
 // boardPanelTasks are the workspace cards kept here as task panel rows.
 func (a *App) boardPanelTasks() []PanelTask {
 	cards, _ := a.Board.List()
+	a.orch.watch.Lock()
+	orchRows := map[string]PanelTask{}
+	for _, r := range a.orch.rows {
+		orchRows[r.ID] = r
+	}
+	var gateRows []PanelTask
+	for _, r := range a.orch.rows {
+		if strings.HasPrefix(r.ID, "gate_") {
+			gateRows = append(gateRows, r)
+		}
+	}
+	a.orch.watch.Unlock()
 	var out []PanelTask
 	for _, c := range cards {
+		if isOrchestrationCard(c) {
+			var t PanelTask
+			if row, ok := orchRows[c.ID]; ok {
+				t = row
+			} else {
+				t = PanelTask{PanelTask: sidecar.PanelTask{Detail: c.Note, WorkspaceID: c.WorkspaceID, Worktree: c.Worktree}}
+			}
+			t.Plugin = OrchestrationPlugin
+			t.Origin, t.WorkspaceID, t.Worktree = c.Origin, c.WorkspaceID, c.Worktree
+			t.ID, t.Title, t.State = c.ID, c.Title, c.State
+			if c.ParentID == "" {
+				if !board.Terminal(c.State) {
+					t.Actions = []sidecar.PanelAction{{ID: "cancel", Label: "取消", Style: "danger"}}
+				} else {
+					t.Actions = nil
+				}
+			} else if c.State == board.Waiting && c.Question != "" {
+				for _, g := range gateRows {
+					if g.ParentID == c.ID && g.State == board.Waiting && len(g.Actions) > 0 {
+						t.Actions = append([]sidecar.PanelAction(nil), g.Actions...)
+						break
+					}
+				}
+			} else if len(t.Actions) == 0 && !board.Terminal(c.State) {
+				t.Actions = []sidecar.PanelAction{{ID: "cancel", Label: "取消", Style: "danger"}}
+			}
+			out = append(out, t)
+			continue
+		}
 		stalled := a.cardStalled(c)
 		if c.WorkspaceID == "" && !stalled {
 			continue
@@ -2045,10 +2442,10 @@ func (a *App) boardPanelTasks() []PanelTask {
 			Detail: "交给 " + c.Assignee + "（看板卡片）",
 		}}
 		if c.Deliverable != nil {
-			t.Deliverable = &sidecar.Deliverable{Kind: c.Deliverable.Kind, Summary: c.Deliverable.Summary, URL: c.Deliverable.URL}
+			t.Deliverable = &sidecar.Deliverable{Kind: c.Deliverable.Kind, Summary: c.Deliverable.Summary, URL: c.Deliverable.URL, Paths: c.Deliverable.Paths}
 		}
-		if c.State == board.Waiting && c.Review {
-			t.State = board.Running // under the organisation's review: nothing waits on the owner
+		if c.State == board.Waiting && (c.Review || c.AwaitingHand()) {
+			t.State = board.Running // under the organisation's review, or waiting for cards it handed on: nothing waits on the owner
 		}
 		switch c.State {
 		case board.Proposed:
@@ -2056,9 +2453,14 @@ func (a *App) boardPanelTasks() []PanelTask {
 		case board.Queued, board.Planning, board.Running, board.Waiting, board.AwaitingStart:
 			t.Actions = []sidecar.PanelAction{{ID: "cancel", Label: "取消", Style: "danger"}}
 		}
-		if stalled {
+		if stalled && c.AdoptKey == "" {
 			t.Detail = c.Note
 			t.Actions = append([]sidecar.PanelAction{{ID: "retry", Label: "重试", Style: "primary"}}, t.Actions...)
+		}
+		if c.AwaitingHand() {
+			// Still the owner's to stop, never to answer: the row says what it waits for.
+			t.Actions = []sidecar.PanelAction{{ID: "cancel", Label: "取消", Style: "danger"}}
+			t.Detail = a.handWaitDetail(c)
 		}
 		out = append(out, t)
 	}
@@ -2078,9 +2480,21 @@ func (s botsService) CreateCard(ctx context.Context, _ string, by string, in sid
 func (s botsService) UpdateCard(ctx context.Context, _ string, u sidecar.CardUpdate) (any, error) {
 	return s.a.cardsUpdate(ctx, u)
 }
+func (s botsService) CheckCard(ctx context.Context, _ string, id, by, verdict, note string) (any, error) {
+	if by == "" {
+		return nil, errCard("cards.check needs by")
+	}
+	return s.a.CheckCard(ctx, id, by, verdict, note)
+}
+func (s botsService) AdoptCard(ctx context.Context, _ string, req sidecar.AdoptCardRequest) (any, error) {
+	return s.a.cardsAdopt(ctx, req)
+}
 func (s botsService) ListCards(_ context.Context, assignee string) (any, error) {
 	out := []board.Card{}
 	for _, c := range s.a.allLocalCards() {
+		if isOrchestrationCard(c) {
+			continue // orchestration is nobody's bot work
+		}
 		if assignee == "" || c.Assignee == assignee {
 			out = append(out, c)
 		}
@@ -2259,6 +2673,15 @@ func (a *App) remoteBotSend(ctx context.Context, peer string, req mesh.BotSendRe
 // remoteCardCreate is remote.card.create on the assignee's home: the
 // board's rules again here, with the depth the caller worked out.
 func (a *App) remoteCardCreate(ctx context.Context, peer string, req mesh.CardCreateRequest) (any, error) {
+	if req.Origin == orchCardOrigin {
+		return nil, errCard("「%s」是编排卡片自己的来源，不能由别的设备创建", orchCardOrigin)
+	}
+	if len(req.Needs) > 0 {
+		return nil, errCard("跨设备的卡片暂不支持依赖")
+	}
+	if err := board.CheckUserWords(req.UserWords); err != nil {
+		return nil, errCard("%v", err)
+	}
 	if store, c, ok := a.cardStore(req.ID); ok {
 		// The idempotent answer is the card itself: an organisation's card
 		// only for the member's devices, as everywhere else.
@@ -2290,6 +2713,9 @@ func (a *App) remoteCardCreate(ctx context.Context, peer string, req mesh.CardCr
 	depth := max(req.Depth, 1)
 	if req.ParentID != "" {
 		if parent, ok := a.findCard(req.ParentID); ok {
+			if isOrchestrationCard(parent) {
+				return nil, errCard("编排卡片不能作为父卡片：普通卡片不能挂在编排任务下")
+			}
 			if parent.Project != nil {
 				return nil, errCard("%s", noIssueChild)
 			}
@@ -2306,7 +2732,7 @@ func (a *App) remoteCardCreate(ctx context.Context, peer string, req mesh.CardCr
 	if req.Origin == "" {
 		req.Origin = "me"
 	}
-	return a.storeCard(ctx, board.Card{ID: req.ID, Title: strings.TrimSpace(req.Title), Body: req.Body, Assignee: to.ID, Home: a.Identity.ID,
+	return a.storeCard(ctx, board.Card{ID: req.ID, Title: strings.TrimSpace(req.Title), Body: req.Body, UserWords: req.UserWords, Assignee: to.ID, Home: a.Identity.ID,
 		FromPeer: true, Origin: req.Origin, ParentID: req.ParentID, Depth: depth, WorkspaceID: req.WorkspaceID, Device: req.Device, Due: req.Due, State: state})
 }
 

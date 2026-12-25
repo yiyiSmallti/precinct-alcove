@@ -272,9 +272,9 @@ func confirmRows() []confirmRow {
 		{tx("移除带独立副本的任务"), "工作树 副本 删除 delete worktree", // ui-word: 搜索词
 			func(o app.ConfirmOptions) bool { return !o.SkipCleanCopy },
 			func(o *app.ConfirmOptions, on bool) { o.SkipCleanCopy = !on }, tx("关闭后，副本里还有没合并的内容或本地文件时仍会询问")},
-		{tx("移除工作区"), "删除工作区 delete workspace",
+		{tx("移除项目"), "删除工作区 删除项目 项目 delete workspace",
 			func(o app.ConfirmOptions) bool { return o.AskRemoveWorkspace },
-			func(o *app.ConfirmOptions, on bool) { o.AskRemoveWorkspace = on }, tx("含有独立副本的工作区总会询问")},
+			func(o *app.ConfirmOptions, on bool) { o.AskRemoveWorkspace = on }, tx("含有独立副本的项目总会询问")},
 		{tx("删除成果"), "删除成果 delete artifact",
 			func(o app.ConfirmOptions) bool { return !o.SkipDeleteArtifact },
 			func(o *app.ConfirmOptions, on bool) { o.SkipDeleteArtifact = !on }, tx("已经发布到网上的成果总会询问")},

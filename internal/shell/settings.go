@@ -86,7 +86,7 @@ func (s *Shell) settingsTabs() []struct{ label string } {
 		{tx("终端")},
 		{tx("聊天")},
 		{tx("浏览器")},
-		{tx("工作区与 Git")},
+		{tx("项目与 Git")},
 	}
 }
 

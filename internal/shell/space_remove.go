@@ -90,7 +90,7 @@ func (s *Shell) drawSpaceRemoval(c *ui.Context, d *spaceSheet) {
 		warning = tx("将永久删除任务、会话快照、整个副本及本地分支。未提交的文件和未推送的提交可能无法恢复。")
 		label = tx("确认丢弃并删除")
 	} else if !row.Git.Merged {
-		spaceHint(c, tx("想保留分支，可在「工作区空间」中清理干净的副本。"))
+		spaceHint(c, tx("想保留分支，可在「项目空间」中清理干净的副本。"))
 	}
 	ui.Text(c, warning).FontSize(13).TextColor(c.Theme().Danger)
 	clean := !d.discard && row.DropWithWorkspace()

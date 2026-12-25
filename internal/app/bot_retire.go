@@ -63,6 +63,9 @@ func (a *App) retireBotWork(id string) (done func(), undo func() error, err erro
 		for _, c := range cards {
 			a.stopAutomation(c.ID)
 			a.handsOnCardEnd(context.Background(), c, whyBotRemoved)
+			if now, err := a.Board.Get(c.ID); err == nil {
+				a.cardDepsChanged(context.Background(), now)
+			}
 		}
 		go func() {
 			for _, c := range cards {
@@ -116,8 +119,16 @@ func (a *App) holdListedBot(b bots.Bot) (release func(), ok bool) {
 }
 
 // cardStillDue rereads a card before the brain gets it: the copy in hand
-// may be older than its bot's deletion.
+// may be older than its bot's deletion, and a card with unfinished
+// dependencies is not due yet.
 func (a *App) cardStillDue(c board.Card) bool {
 	now, err := a.boardFor(c.Assignee).Get(c.ID)
-	return err == nil && now.Assignee == c.Assignee && !board.Terminal(now.State)
+	if err != nil || now.Assignee != c.Assignee || board.Terminal(now.State) {
+		return false
+	}
+	if len(now.Needs) > 0 {
+		pending, bad := a.needsState(now)
+		return len(pending) == 0 && len(bad) == 0
+	}
+	return true
 }

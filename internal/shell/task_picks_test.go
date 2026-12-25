@@ -229,8 +229,8 @@ func TestInboxBatchAllowSkipsRisky(t *testing.T) {
 		v.approvals = append(v.approvals, as...)
 		s.page = PageWaiting
 	})
-	click(t, tt, "要在工作区外访问网页")
-	clickWith(t, tt, ui.Shift, "要在工作区外写入文件")
+	click(t, tt, "要在项目外访问网页")
+	clickWith(t, tt, ui.Shift, "要在项目外写入文件")
 	see(t, tt, "已选 3 项审批")
 	see(t, tt, "会删除文件或丢掉改动")
 	see(t, tt, "需逐个处理")
@@ -263,8 +263,8 @@ func TestInboxBatchAllowSkipsRisky(t *testing.T) {
 		req: alrt.ApprovalRequest{RequestID: "r4", SessionID: "chat-many", ToolName: "fetch", Reason: "在工作区外"}}
 	s.locked(func() { v.approvals = append(v.approvals, more) })
 	tt.Frame()
-	clickWith(t, tt, ui.Cmd, "要在工作区外运行命令")
-	clickWith(t, tt, ui.Cmd, "要在工作区外访问网页")
+	clickWith(t, tt, ui.Cmd, "要在项目外运行命令")
+	clickWith(t, tt, ui.Cmd, "要在项目外访问网页")
 	see(t, tt, "已选 2 项审批")
 	click(t, tt, "拒绝 2 项")
 	for _, a := range []*approval{as[1], more} {

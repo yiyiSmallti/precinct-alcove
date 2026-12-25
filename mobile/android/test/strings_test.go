@@ -23,6 +23,10 @@ var (
 var untranslated = map[string][]string{
 	"Reader.java":       {`".*(edit|patch|write|修改).*"`},
 	"MainActivity.java": {`"消息"`, `"项目"`, `"待办"`},
+	// The owner's sender name and the everyone-mention keyword as the
+	// desktop's protocol spells them; what is shown goes through tr().
+	"Workspace.java": {`"我"`},
+	"Rooms.java":     {`"所有人"`},
 	"Controls.java": {
 		`"模型"`, `"运行方式"`, `"上下文"`, `"查看改动并评论"`, `"新会话由谁来做"`,
 		`"思考强度"`, `"压缩时机"`, `"终端画面"`, `"打开项目"`, `"新建项目"`,

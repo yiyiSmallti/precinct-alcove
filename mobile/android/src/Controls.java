@@ -92,6 +92,13 @@ final class Controls {
     return sheet(title, v, tall, leave, null, null);
   }
 
+  // body is what goes under the bar, laid out by the caller (a page that
+  // keeps its head fixed and scrolls only its messages); without it v is
+  // scrolled whole, as the other pages are.
+  Dialog page(String title, View body) {
+    return sheet(title, null, true, null, null, null, body);
+  }
+
   private Dialog sheet(
       String title,
       LinearLayout v,
@@ -99,6 +106,17 @@ final class Controls {
       Runnable leave,
       BooleanSupplier changed,
       Runnable closed) {
+    return sheet(title, v, tall, leave, changed, closed, null);
+  }
+
+  private Dialog sheet(
+      String title,
+      LinearLayout v,
+      boolean tall,
+      Runnable leave,
+      BooleanSupplier changed,
+      Runnable closed,
+      View body) {
     Dialog d =
         new Dialog(a) {
           @Override
@@ -137,10 +155,13 @@ final class Controls {
       bar.addView(done, -2, a.dp(48));
     }
     a.fill(root, bar);
-    ScrollView sc = new ScrollView(a);
-    a.pad(v, 18, 8);
-    sc.addView(v, -1, -2);
-    root.addView(sc, new LinearLayout.LayoutParams(-1, full ? 0 : -2, 1));
+    if (body != null) root.addView(body, new LinearLayout.LayoutParams(-1, full ? 0 : -2, 1));
+    else {
+      ScrollView sc = new ScrollView(a);
+      a.pad(v, 18, 8);
+      sc.addView(v, -1, -2);
+      root.addView(sc, new LinearLayout.LayoutParams(-1, full ? 0 : -2, 1));
+    }
     d.setContentView(root);
     d.setCanceledOnTouchOutside(leave == null);
     Window window = d.getWindow();
@@ -785,9 +806,9 @@ final class Controls {
     if (phoneSettings) {
       LinearLayout hero = a.card(page);
       hero.setGravity(Gravity.CENTER);
-      hero.addView(a.pc.avatar("index", 64));
+      hero.addView(a.pc.indexAvatar(64));
       a.gap(hero, 9);
-      hero.addView(a.pc.center("Index", 24, a.INK, true));
+      hero.addView(a.pc.center(a.pc.indexName(), 24, a.INK, true));
       a.gap(hero, 6);
       hero.addView(a.pc.center("●  " + connection(), 13, a.MUTED, false));
       if (!rows(a.state, "runningRuntimes").isEmpty()) {
@@ -903,8 +924,9 @@ final class Controls {
     List<String> labels = new ArrayList<>(), kinds = new ArrayList<>();
     for (JSONObject p : rows(a.state, "availableRuntimes"))
       if (p.optBoolean("ready") && !p.optBoolean("readOnly")) {
-        labels.add(p.optString("title", p.optString("kind")));
-        kinds.add(p.optString("kind"));
+        String kind = p.optString("kind");
+        labels.add(a.pc.agentName(kind));
+        kinds.add(kind);
       }
     select(tr("选择执行者"), labels, i -> cb.accept(kinds.get(i)));
   }
@@ -1010,7 +1032,7 @@ final class Controls {
                                 });
                         };
                     if (mode.equals("full"))
-                      confirm(tr("完全放行？"), tr("执行者可以在工作区之外操作，不再逐步确认。"), apply);
+                      confirm(tr("完全放行？"), tr("执行者可以在项目之外操作，不再逐步确认。"), apply);
                     else apply.run();
                   }));
     row(v, tr("运行方式"), tr("模型、思考强度和上下文"), "", this::settings);

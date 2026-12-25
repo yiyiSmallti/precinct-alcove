@@ -161,7 +161,7 @@ func stoneWash(c color.RGBA, t float32) ui.Color { return ui.RGBA(c.R, c.G, c.B,
 // The ground is 花岗灰 washed toward white, which is how a stone gets its
 // own: the tile shows around the mark instead of the mark filling it, so a
 // logo and a stone standing in one row are the same kind of picture.
-func agentMark(c *ui.Context, id string, size float32) {
+func agentMarkTile(c *ui.Context, size float32) (ui.Element, ui.Color) {
 	// design-value: 代理头像的墨: 松烟, 在浅色的浅底上
 	ink := ui.Hex(lightNeutrals.ink)
 	// design-value: 代理头像的底色: 花岗灰洗到六成二白, 和石头的浅底同一族, 也比侧栏地面深一点看得出瓦片
@@ -174,7 +174,11 @@ func agentMark(c *ui.Context, id string, size float32) {
 		ground = ui.RGBA(stoneface.Colours[0].RGB.R, stoneface.Colours[0].RGB.G, stoneface.Colours[0].RGB.B, 1).Mix(ui.Hex(darkNeutrals.paper), .78)
 	}
 	// design-value: 圆形头像: 半径是边长的一半
-	box := ui.Row(c).Size(size, size).Shrink(0).Radius(size / 2).Clip().Background(ground)
+	return ui.Row(c).Size(size, size).Shrink(0).Radius(size / 2).Clip().Background(ground), ink
+}
+
+func agentMark(c *ui.Context, id string, size float32) {
+	box, ink := agentMarkTile(c, size)
 	if logo := agentInkLogo(id, ink); logo != nil {
 		box.Children(func() {
 			ui.Image(c, logo).Fit(ui.Cover).Size(size, size)
@@ -183,6 +187,15 @@ func agentMark(c *ui.Context, id string, size float32) {
 	}
 	box.AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 		ui.Text(c, initial(termsess.Title(id))).FontSize(size * 0.58).FontWeight(700).TextColor(ink).SingleLine()
+	})
+}
+
+// builtinExecutorMark draws the built-in executor's neutral mark: the
+// generic executor glyph in agentMark's round tile, never Index's face.
+func builtinExecutorMark(c *ui.Context, size float32) {
+	box, ink := agentMarkTile(c, size)
+	box.AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+		ui.Icon(c, icAgent).Size(size*0.58, size*0.58).TextColor(ink)
 	})
 }
 

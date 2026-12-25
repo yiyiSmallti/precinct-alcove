@@ -81,7 +81,7 @@ func (s *Shell) StartTerminal(ctx context.Context, start app.TerminalStart) erro
 		s.launchTerminal(v, tk, false, false, "")
 	})
 	if ts == nil {
-		return errors.New(tx("找不到工作区"))
+		return errors.New(tx("找不到项目"))
 	}
 	s.App.BroadcastTerminalStateChanged("terminal.created")
 	for waits := 0; ; {
@@ -413,7 +413,7 @@ func (s *Shell) ShowSession(ws, id string) error {
 		v := s.localView(ws)
 		switch {
 		case v == nil:
-			err = errors.New(tx("找不到工作区"))
+			err = errors.New(tx("找不到项目"))
 		case id == "":
 			v.current = ""
 			s.focus(ws)

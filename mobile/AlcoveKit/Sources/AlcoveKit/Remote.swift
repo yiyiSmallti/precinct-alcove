@@ -442,6 +442,52 @@ public final class RemoteSession: @unchecked Sendable {
         _ = try await rpc.call(RemoteMethod.botAction, P(botId: botID, messageId: messageID, action: action), as: RPCConnection.Empty.self)
     }
 
+    // MARK: group chats
+
+    /// The group chats on the desktop. A desktop from before them answers
+    /// method-not-found; the caller treats that as "none".
+    public func roomList() async throws -> [RoomSummary] {
+        try await rpc.call(RemoteMethod.roomList, RPCConnection.Empty(), as: RoomListResponse.self).rooms
+    }
+
+    /// The newest messages of a group, oldest first; nil for the default.
+    public func roomHistory(_ room: String, limit: Int? = nil) async throws -> RoomHistoryResponse {
+        struct P: Encodable { var roomId: String; var limit: Int? }
+        return try await rpc.call(RemoteMethod.roomHistory, P(roomId: room, limit: limit), as: RoomHistoryResponse.self)
+    }
+
+    /// Sends the owner's message to a group and starts the members' reply.
+    /// id stays the same when the message is sent again, so it goes in once.
+    public func roomSend(_ room: String, id: String, text: String, ts: Date = Date()) async throws {
+        struct P: Encodable { var roomId: String; var id: String; var text: String; var ts: Date }
+        _ = try await rpc.call(RemoteMethod.roomSend, P(roomId: room, id: id, text: text, ts: ts), as: RPCConnection.Empty.self)
+    }
+
+    /// Stops the members' reply under way.
+    public func roomStop(_ room: String) async throws {
+        struct P: Encodable { var roomId: String }
+        _ = try await rpc.call(RemoteMethod.roomStop, P(roomId: room), as: RPCConnection.Empty.self)
+    }
+
+    /// Pauses or resumes the group by the owner.
+    public func roomSetPaused(_ room: String, paused: Bool) async throws {
+        struct P: Encodable { var roomId: String; var paused: Bool }
+        _ = try await rpc.call(RemoteMethod.roomSetPaused, P(roomId: room, paused: paused), as: RPCConnection.Empty.self)
+    }
+
+    /// 看过了，继续: confirms the key point that waits, or a named one.
+    public func roomConfirmPoint(_ room: String, milestone: String? = nil) async throws {
+        struct P: Encodable { var roomId: String; var milestoneId: String? }
+        _ = try await rpc.call(RemoteMethod.roomConfirmPoint, P(roomId: room, milestoneId: milestone), as: RPCConnection.Empty.self)
+    }
+
+    /// Whether an error is the desktop saying it has no such method: a
+    /// desktop older than the call.
+    public static func isUnsupported(_ error: Error) -> Bool {
+        if case AlcoveError.rpc(let code, _) = error { return code == -32601 }
+        return false
+    }
+
     // MARK: projects and settings
 
     /// The folders in path on the desktop; nil is its home folder.

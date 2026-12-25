@@ -475,7 +475,7 @@ func (s *Shell) computerSettings(c *ui.Context, pal *palette) {
 			}
 			s.ask = &askBox{
 				title: tx("关闭电脑操作？"),
-				body:  tx("关闭后所有工作区都不能让 Agent 看或点别的应用，已经开启的会立即停止。"),
+				body:  tx("关闭后所有项目都不能让 Agent 看或点别的应用，已经开启的会立即停止。"),
 				ok:    tx("停止并关闭"),
 				run:   set,
 			}

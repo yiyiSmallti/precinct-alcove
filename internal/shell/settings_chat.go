@@ -441,7 +441,7 @@ func (s *Shell) chatSettings(c *ui.Context, pal *palette) {
 				on := cur == 1
 				s.setChat(func(o *app.ChatOptions) { o.SteerFollowUps = on })
 			}
-		}).Tooltip(fmt.Sprintf(tx("排队会等这一轮结束再发。插话会马上发出，Index 边做边看，其他执行者会先停下当前这一轮。按 %s 可临时换成另一种。"), other))
+		}).Tooltip(fmt.Sprintf(tx("排队会等这一轮结束再发。插话会马上发出，内置执行者边做边看，其他执行者会先停下当前这一轮。按 %s 可临时换成另一种。"), other))
 		flag(tx("发送后滚到最新"), !p.KeepPlaceOnSend, func(o *app.ChatOptions, on bool) { o.KeepPlaceOnSend = !on })
 		flag(tx("输入时突出 Markdown"), p.MarkdownInput, func(o *app.ChatOptions, on bool) { o.MarkdownInput = on })
 		flag(tx("显示文件夹和分支"), p.ShowPlace, func(o *app.ChatOptions, on bool) { o.ShowPlace = on })

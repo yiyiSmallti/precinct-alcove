@@ -313,7 +313,7 @@ func TestAgentsEndToEnd(t *testing.T) {
 	// Pasted once its screen settles, whole: the catalog gives qwen no Prompt.
 	brief := fakeLog("qwen.input")
 	if err == nil {
-		for _, want := range []string{"你接手一个进行到一半的任务", "给 README 加一节安装说明", "npm 和 brew 两种装法", "我已经加了「安装」标题", "工具 `edit`", "M README.md", "Index", "请先用一两句话说明你对当前进度的理解，然后继续。"} {
+		for _, want := range []string{"你接手一个进行到一半的任务", "给 README 加一节安装说明", "npm 和 brew 两种装法", "我已经加了「安装」标题", "工具 `edit`", "M README.md", "内置执行者", "请先用一两句话说明你对当前进度的理解，然后继续。"} {
 			if !strings.Contains(brief, want) {
 				err = fmt.Errorf("qwen's input lacks %q", want)
 				break

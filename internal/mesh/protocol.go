@@ -57,6 +57,16 @@ const (
 	// MethodBotAction is a click on a card in a bot's conversation (the
 	// coding bot's 开工 / 退回) made on another device than the bot's home.
 	MethodBotAction = "remote.bot.action"
+	// Group chats (rooms) as a phone sees them: the list, one room's recent
+	// messages, a message to its members, and the owner's controls over its
+	// replies and pauses. Every field is omitempty so a phone written before
+	// a later addition still decodes the answer.
+	MethodRoomList         = "remote.room.list"
+	MethodRoomHistory      = "remote.room.history"
+	MethodRoomSend         = "remote.room.send"
+	MethodRoomStop         = "remote.room.stop"
+	MethodRoomSetPaused    = "remote.room.setPaused"
+	MethodRoomConfirmPoint = "remote.room.confirmPoint"
 	// A card's hands on the called device (ADR 0012 design 4): a sandbox
 	// for a bot whose home is the caller, the executors it starts there,
 	// and what the called device holds for the caller's cards. The
@@ -179,7 +189,7 @@ func IsReadOnlyMethod(method string) bool {
 	switch method {
 	case MethodFilesList, MethodFilesRead, MethodFilesSearch, MethodGitStatus, MethodPRList, MethodAutomationList, MethodUsage,
 		MethodSnapshot, MethodTranscriptGet, MethodTerminalWatch, MethodDiffGet, MethodReviewList, MethodBotHistory,
-		MethodTreeRead, MethodActivityList:
+		MethodTreeRead, MethodActivityList, MethodRoomList, MethodRoomHistory:
 		return true
 	default:
 		return false
@@ -451,6 +461,14 @@ type Snapshot struct {
 	// design 2); Cards are the cards kept here (design 3).
 	Bots  []BotSummary `json:"bots,omitempty"`
 	Cards []board.Card `json:"cards,omitempty"`
+	// Assistant reports that this device has Index's assistant conversation
+	// (the daily assistant plugin): a phone may open it as bot "index" with
+	// remote.bot.history, remote.bot.send and remote.bot.action. Older
+	// hosts omit it, and older phones ignore it.
+	Assistant bool `json:"assistant,omitempty"`
+	// AssistantSessions are the runtime sessions of the assistant, so a
+	// phone can show her approvals and questions in her conversation.
+	AssistantSessions []string `json:"assistantSessions,omitempty"`
 	// PanelTasks are the task panel's plugin-pushed rows (Index's tickets,
 	// their runs and questions, the start confirmation), as the window
 	// shows them (ADR 0019 决定 1); their buttons are task.action.
@@ -818,15 +836,111 @@ type BotSendRequest struct {
 	OrgClaim string `json:"orgClaim,omitempty"`
 }
 
+// RoomMember is who is in a group chat, as a phone shows it: the bot's id,
+// its name in the room, and the picture the desktop draws for it (the same
+// avatar string a BotSummary carries, or "index" for the built-in
+// assistant). Uploaded pictures are not sent: a phone draws its own face.
+type RoomMember struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Avatar string `json:"avatar,omitempty"`
+}
+
+// RoomSummary is one group chat in remote.room.list: what a phone needs to
+// show the row and its header without another round trip. Posts are left
+// out; Last is the newest one, clipped.
+type RoomSummary struct {
+	ID      string       `json:"id"`
+	Name    string       `json:"name"`
+	Members []RoomMember `json:"members,omitempty"`
+	Goal    string       `json:"goal,omitempty"`
+	// Last is the newest message: who, what and when.
+	Last *RoomPost `json:"last,omitempty"`
+	// Replying is true while a member is writing an answer to the owner's
+	// last message.
+	Replying bool `json:"replying,omitempty"`
+	// Paused and PauseReason mirror the desktop's pause and its causes.
+	Paused      bool   `json:"paused,omitempty"`
+	PauseReason string `json:"pauseReason,omitempty"`
+	// WaitingPoint is the key point that waits for the owner to confirm,
+	// and WaitingPointID its id: the phone sends that back to confirm the
+	// one it showed, not whichever waits by then.
+	WaitingPoint   string `json:"waitingPoint,omitempty"`
+	WaitingPointID string `json:"waitingPointId,omitempty"`
+	// Counts of the group's cards, as the desktop's group page shows them.
+	ActiveCards int `json:"activeCards,omitempty"`
+	QueuedCards int `json:"queuedCards,omitempty"`
+	DoneCards   int `json:"doneCards,omitempty"`
+	TotalCards  int `json:"totalCards,omitempty"`
+}
+
+// RoomPost is one message of a group chat: the owner ("我") or a member.
+type RoomPost struct {
+	Sender string    `json:"sender"`
+	Text   string    `json:"text"`
+	At     time.Time `json:"at,omitzero"`
+	Failed bool      `json:"failed,omitempty"`
+}
+
+// RoomListResponse is remote.room.list's answer. Rooms is never nil so an
+// older phone reads an empty list, not null.
+type RoomListResponse struct {
+	Rooms []RoomSummary `json:"rooms"`
+}
+
+// RoomRequest names a room; Limit bounds remote.room.history to the newest
+// Limit messages (0: the desktop's default).
+type RoomRequest struct {
+	RoomID string `json:"roomId"`
+	Limit  int    `json:"limit,omitempty"`
+}
+
+// RoomHistoryResponse is one room's messages, oldest first, with the room
+// as it was when they were read so a page can show its header.
+type RoomHistoryResponse struct {
+	RoomID string      `json:"roomId"`
+	Room   RoomSummary `json:"room"`
+	Posts  []RoomPost  `json:"posts"`
+	// Before is how many older messages the desktop still keeps.
+	Before int `json:"before,omitempty"`
+}
+
+// RoomSendRequest is the owner's message to a group; ID is the sender's, so
+// a resend after a cut connection is the same message and not two.
+type RoomSendRequest struct {
+	RoomID string    `json:"roomId"`
+	ID     string    `json:"id"`
+	Text   string    `json:"text"`
+	TS     time.Time `json:"ts,omitzero"`
+}
+
+// RoomPointRequest is remote.room.confirmPoint: the key point the owner
+// looked at and confirmed ("看过了，继续"). An empty MilestoneID confirms
+// whichever point waits.
+type RoomPointRequest struct {
+	RoomID      string `json:"roomId"`
+	MilestoneID string `json:"milestoneId,omitempty"`
+}
+
+// RoomPausedRequest is remote.room.setPaused: Paused false resumes.
+type RoomPausedRequest struct {
+	RoomID string `json:"roomId"`
+	Paused bool   `json:"paused"`
+}
+
 // CardCreateRequest makes a card on the called device, the home of its
 // assignee. ID is the caller's, so a resend makes no second card.
 type CardCreateRequest struct {
 	// At is when the owner made the card: one that waited in an outbox while
 	// its bot was deleted is refused.
-	At          time.Time  `json:"at,omitzero"`
-	ID          string     `json:"id"`
-	Title       string     `json:"title"`
-	Body        string     `json:"body,omitempty"`
+	At        time.Time `json:"at,omitzero"`
+	ID        string    `json:"id"`
+	Title     string    `json:"title"`
+	Body      string    `json:"body,omitempty"`
+	UserWords string    `json:"userWords,omitempty"`
+	// Needs is refused across devices for now, but parsed so the refusal
+	// can say why rather than silently dropping it.
+	Needs       []string   `json:"needs,omitempty"`
 	Assignee    string     `json:"assignee"`
 	Origin      string     `json:"origin"`
 	ParentID    string     `json:"parentId,omitempty"`
@@ -847,15 +961,17 @@ type CardCreateRequest struct {
 // "dispatch" (a proposal goes out), "answer" (Text answers its question,
 // AnswerID the sender's id), "cancel", "stop" (the card's hands stop; it
 // returns to 等你 once the device confirmed) or "switch" (换一台: stop, then
-// reopen on another device, Device if the owner names one).
+// reopen on another device, Device if the owner names one), or "workspace"
+// (换项目: bind WorkspaceID while no executor runs).
 type CardUpdateRequest struct {
-	ID       string `json:"id"`
-	Action   string `json:"action"`
-	Assignee string `json:"assignee,omitempty"`
-	Force    bool   `json:"force,omitempty"`
-	Text     string `json:"text,omitempty"`
-	AnswerID string `json:"answerId,omitempty"`
-	Device   string `json:"device,omitempty"`
+	ID          string `json:"id"`
+	Action      string `json:"action"`
+	Assignee    string `json:"assignee,omitempty"`
+	WorkspaceID string `json:"workspaceId,omitempty"`
+	Force       bool   `json:"force,omitempty"`
+	Text        string `json:"text,omitempty"`
+	AnswerID    string `json:"answerId,omitempty"`
+	Device      string `json:"device,omitempty"`
 	// OrgID is the calling device's organisation (see BotSendRequest).
 	OrgID string `json:"orgId,omitempty"`
 	// OrgClaim is the calling device's member claim (Cloister-signed,

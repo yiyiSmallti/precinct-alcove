@@ -294,7 +294,7 @@ func (s *Shell) selectedArtifact() (artifacts.Artifact, bool) {
 
 func (s *Shell) artifactWorkspaceName(wsID string) string {
 	if wsID == "" {
-		return tx("未关联工作区")
+		return tx("未关联项目")
 	}
 	for _, w := range s.workspaces {
 		if w.ID == wsID {
@@ -304,11 +304,11 @@ func (s *Shell) artifactWorkspaceName(wsID string) string {
 	if wsID == s.scratchID {
 		return tx(scratchName)
 	}
-	return tx("已移除的工作区")
+	return tx("已移除的项目")
 }
 
 func (s *Shell) artifactWorkspaceOptions() (labels []string, values []string) {
-	all := tx("全部工作区")
+	all := tx("全部项目")
 	labels = []string{all}
 	values = []string{""}
 	used := map[string]int{all: 1}
@@ -518,7 +518,7 @@ func (s *Shell) artifactsList(c *ui.Context, pal *palette) {
 			if !foundFilter {
 				st.wsFilter = ""
 			}
-			if ui.Select(c, &wsLabel, labels).Label(tx("工作区")).Changed() {
+			if ui.Select(c, &wsLabel, labels).Label(tx("项目")).Changed() {
 				for i, label := range labels {
 					if label == wsLabel {
 						st.wsFilter = values[i]
@@ -968,7 +968,7 @@ func (s *Shell) artifactMeta(c *ui.Context, pal *palette, a artifacts.Artifact, 
 			}
 			detailText(c, kind)
 		})
-		detailRow(c, pal, tx("工作区"), false, func() { detailText(c, s.artifactWorkspaceName(a.WorkspaceID)) })
+		detailRow(c, pal, tx("项目"), false, func() { detailText(c, s.artifactWorkspaceName(a.WorkspaceID)) })
 		if title := s.artifactTaskLabel(a); a.TaskID != "" && title != "" {
 			detailRow(c, pal, tx("来自任务"), false, func() { detailText(c, title).Tooltip(title) })
 		}

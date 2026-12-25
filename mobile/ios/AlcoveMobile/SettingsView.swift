@@ -49,14 +49,16 @@ struct SettingsView: View {
 }
 
 extension SettingsView {
-    /// Index, and where she is reached from this phone.
+    /// Index, and where she is reached from this phone; on a desktop
+    /// without her conversation, the built-in executor instead.
     private var linkCard: some View {
         let phase: IndexMark.Phase = model.online ? .idle : .stopped
+        let who = model.butlerContact ?? model.contact(for: Permission.indexKind)
         return VStack(spacing: 12) {
-            AgentAvatar(agent: model.contact(for: Permission.indexKind), size: 64)
+            AgentAvatar(agent: who, size: 64)
                 .opacity(phase == .stopped ? 0.6 : 1)
             VStack(spacing: 5) {
-                Text(model.agentName).scaledFont(24, weight: .semibold, design: .serif, relativeTo: .title2).foregroundStyle(Pc.ink)
+                Text(who.title).scaledFont(24, weight: .semibold, design: .serif, relativeTo: .title2).foregroundStyle(Pc.ink)
                 HStack(spacing: 6) {
                     LinkDot()
                     Text(linkLine).font(.footnote).foregroundStyle(Pc.ink2).lineLimit(1)

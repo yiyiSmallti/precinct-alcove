@@ -178,7 +178,7 @@ func (s *Shell) slipButton(c *ui.Context, pal *palette, slip any, label string) 
 func approvalTitle(tool, reason string) string {
 	verb := tx(toolVerb(tool))
 	if strings.Contains(reason, "工作区外") || strings.Contains(reason, "沙盒外") {
-		return tx("要在工作区外") + verb
+		return tx("要在项目外") + verb
 	}
 	return tx("要") + verb
 }
@@ -349,7 +349,7 @@ func placeOf(p, dir string) (name, where string) {
 	if r, ok := pathUnder(dir, abs); ok {
 		return r, ""
 	}
-	return filepath.Base(abs), folderPlace(filepath.Dir(abs)) + " · " + tx("工作区外")
+	return filepath.Base(abs), folderPlace(filepath.Dir(abs)) + " · " + tx("项目外")
 }
 
 // placeText is placeOf in one line: the name, then where it is.

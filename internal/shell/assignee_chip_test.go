@@ -82,11 +82,11 @@ func TestCodexModelAndRuntimeSelection(t *testing.T) {
 		t.Fatal(tt.Texts(), v.draftRuntime)
 	}
 	click("运行时")
-	// The sidebar names Index too: choose in the open menu.
+	// The sidebar names the built-in executor too: choose in the open menu.
 	tt.Key(0, ui.KeyHome)
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if !s.indexTask(v, nil) || !tt.HasText("交给 Index") {
+	if !s.indexTask(v, nil) || !tt.HasText("交给 内置执行者") {
 		t.Fatal(tt.Texts(), v.draftRuntime)
 	}
 	click("运行时")

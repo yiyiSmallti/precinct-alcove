@@ -466,6 +466,9 @@ func (s *Shell) flowDetailPane(c *ui.Context, pal *palette, ct app.Contact, ch *
 func (s *Shell) flowCard(ct app.Contact, id string) *app.BoardItem {
 	for i := range s.bots.board {
 		it := &s.bots.board[i]
+		if isOrchCard(*it) {
+			continue
+		}
 		if it.ID == id && it.Assignee == ct.ID && (it.Home == "" || it.Home == ct.Home) {
 			return it
 		}

@@ -14,6 +14,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/sched"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
 )
@@ -105,6 +106,8 @@ func (a *App) AutomationAction(ctx context.Context, bot, id, cardID string, reru
 type autoDelivery struct {
 	Bot, Results, URLKey string
 	Local                bool
+	// Direct is a local executor run, queued and admitted by the scheduler.
+	Direct bool `json:"direct,omitempty"`
 }
 
 func (a *App) pendingLocked() error {
@@ -164,6 +167,13 @@ func (a *App) pumpAutoResults(ctx context.Context) {
 		c, err := a.Board.Get(id)
 		if err != nil {
 			continue
+		}
+		if d.Direct && !board.Terminal(c.State) {
+			if db := a.savedScheduler(); db != nil {
+				if t, ok := db.Get(cardJob(c)); ok && (t.State == sched.Queued || t.State == sched.Running) {
+					continue // the scheduler owns this run; restart reconciles it
+				}
+			}
 		}
 		interrupted := d.Local && !board.Terminal(c.State) && slices.ContainsFunc(c.Runs, func(run board.Run) bool { return run.Reason == "执行者" || run.Reason == "自动化准备" })
 		if !interrupted && !board.Terminal(c.State) {

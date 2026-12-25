@@ -23,6 +23,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
@@ -59,10 +60,11 @@ func inGroup(texts []string, head, title string, heads []string) bool {
 }
 
 // TestTasksV2GroupsByStatus: four tasks in the four states read off the
-// list in the right group, the groups' heads there, each row naming Index.
+// list in the right group, the groups' heads there, each row naming the built-in executor.
 func TestTasksV2GroupsByStatus(t *testing.T) {
 	s, tt := newShell(t)
 	tt.SetSize(1280, 900)
+	withAssistant(s)
 	v := taskPage(t, s, t.TempDir())
 
 	r := &ev{sid: "chat-run"}
@@ -112,9 +114,14 @@ func TestTasksV2GroupsByStatus(t *testing.T) {
 			t.Errorf("%q is not under %q; texts: %v", c.title, c.head, texts)
 		}
 	}
-	// Each row names the bot that does it.
-	if !tt.HasText("Index") {
-		t.Fatalf("the rows do not name the bot; texts: %v", texts)
+	// Each row names the executor that does it.
+	s.mu.Lock()
+	rows := s.filterTaskRows(s.boardRows())
+	s.mu.Unlock()
+	for _, r := range rows {
+		if r.tk != nil && r.botName != "内置执行者" {
+			t.Fatalf("row %q names %q, not 内置执行者", r.title, r.botName)
+		}
 	}
 	done <- ""
 }
@@ -208,8 +215,8 @@ func TestTasksV2StateFilter(t *testing.T) {
 	}
 }
 
-// TestTasksV2NewTaskMenu: 新任务 offers Index to hand the work out, and
-// picking her starts a new task page.
+// TestTasksV2NewTaskMenu: 新任务 offers the built-in executor to hand the
+// work out, and picking it starts a new task page.
 func TestTasksV2NewTaskMenu(t *testing.T) {
 	s, tt := newShell(t)
 	tt.SetSize(1280, 900)
@@ -227,10 +234,10 @@ func TestTasksV2NewTaskMenu(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("交给 Index") {
-		t.Fatalf("新任务 does not offer Index to hand it out; texts: %v", tt.Texts())
+	if !tt.HasText("交给 内置执行者") {
+		t.Fatalf("新任务 does not offer 内置执行者 to hand it out; texts: %v", tt.Texts())
 	}
-	if err := tt.Click("交给 Index"); err != nil {
+	if err := tt.Click("交给 内置执行者"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -367,5 +374,33 @@ func TestBoardRowClicksAsAWhole(t *testing.T) {
 	defer s.mu.Unlock()
 	if s.page != PageWaiting || s.taskSel != "" {
 		t.Fatalf("去处理 went to %q and selected %q", s.page, s.taskSel)
+	}
+}
+
+// The context-free itemMark (callers with no shell contacts) says 等群里的活
+// for a card waiting on cards it handed on, as the shell's does: under
+// way, never a check's or the organisation review's word.
+func TestItemMarkWaitingOnHandsWithoutShell(t *testing.T) {
+	it := app.BoardItem{Card: board.Card{ID: "card-w", State: board.Waiting, WaitHand: true, Held: []string{"card-b"}, Delivered: true}}
+	it.Review = false
+	m, word := itemMark(it)
+	if m != markRun || word != wordHandWait || word == wordInReview {
+		t.Fatalf("waiting on hands without shell: %v %q", m, word)
+	}
+	// A card waiting for its checker keeps that word; one under the
+	// organisation's review keeps its own.
+	it.WaitHand = false
+	it.Checker, it.Review = "index", true
+	if m, _ := itemMark(it); m != markRun {
+		t.Fatalf("check waiting: %v", m)
+	}
+	it.Checker = ""
+	if m, word := itemMark(it); m != markRun || word != wordInReview {
+		t.Fatalf("organisation review: %v %q", m, word)
+	}
+	// An ordinary waiting card still waits on the user.
+	it.Review = false
+	if m, word := itemMark(it); m != markWait || word != wordWaits {
+		t.Fatalf("ordinary wait: %v %q", m, word)
 	}
 }

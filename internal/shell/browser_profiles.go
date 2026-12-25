@@ -36,7 +36,7 @@ func (s *Shell) webScopes() []webScope {
 	for _, w := range s.ownWorkspaces() {
 		scope := "workspace:" + w.ID
 		if s.profiles[scope] != nil || browser.Saved(root, scope) {
-			out = append(out, webScope{scope: scope, name: tx("工作区 · ") + w.Name})
+			out = append(out, webScope{scope: scope, name: tx("项目 · ") + w.Name})
 		}
 	}
 	return out

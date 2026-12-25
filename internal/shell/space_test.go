@@ -27,7 +27,7 @@ func TestSpaceDragAndSleep(t *testing.T) {
 	s.openPersonalWorkspace(w.ID)
 	s.mu.Unlock()
 	tt.Frame()
-	boardClick(t, tt, "工作区管理")
+	boardClick(t, tt, "项目管理")
 	boardClick(t, tt, spaceStatus)
 	src, ok := tt.Find("拖动 整理记录")
 	if !ok {
@@ -56,7 +56,7 @@ func TestSpaceDragAndSleep(t *testing.T) {
 	if m, _ := s.App.Tasks.Get(w.ID, ref.ID); !m.Placement.Sleeping {
 		t.Fatal("not persisted")
 	}
-	boardClick(t, tt, "工作区管理")
+	boardClick(t, tt, "项目管理")
 	boardClick(t, tt, spaceStatus)
 	boardClick(t, tt, "唤醒 整理记录")
 	s.saves.pending.Wait()
@@ -149,7 +149,7 @@ func TestSpaceNativeFlow(t *testing.T) {
 	s.reload()
 	offSettings(s)
 	tt.Frame()
-	boardClick(t, tt, "工作区管理")
+	boardClick(t, tt, "项目管理")
 	boardClick(t, tt, spaceDisk)
 	until(t, tt, s, func() bool { return s.space.sheet != nil && !s.space.sheet.busy })
 	boardClick(t, tt, "选择干净且已合并")
@@ -173,7 +173,7 @@ func TestSpaceProjectAndRepos(t *testing.T) {
 	offSettings(s)
 	dir := t.TempDir()
 	tt.Frame()
-	boardClick(t, tt, "工作区管理")
+	boardClick(t, tt, "项目管理")
 	boardClick(t, tt, spaceNew)
 	s.mu.Lock()
 	s.space.sheet.parent = dir
@@ -197,7 +197,7 @@ func TestSpaceProjectAndRepos(t *testing.T) {
 	if err = s.App.Tasks.Put(id, tasks.Task{ID: ref.ID, Title: "父任务", Worktree: wt, CreatedAt: time.Now(), UpdatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	boardClick(t, tt, "工作区管理")
+	boardClick(t, tt, "项目管理")
 	boardClick(t, tt, spaceClone)
 	s.mu.Lock()
 	s.space.sheet.source = w.Dir
@@ -241,7 +241,7 @@ func TestSpaceProjectAndRepos(t *testing.T) {
 	if !tt.HasText("确认移除") {
 		t.Fatal(tt.Texts())
 	}
-	boardClick(t, tt, "关闭工作区管理")
+	boardClick(t, tt, "关闭项目管理")
 	if _, err = os.Stat(wt.Path); err != nil {
 		t.Fatal("removed after cancel")
 	}
@@ -289,7 +289,7 @@ func TestSpaceAutomaticRechecksAndCleans(t *testing.T) {
 	}
 	boardClick(t, tt, "确认授权自动清理")
 	until(t, tt, s, func() bool { return s.space.sheet != nil && s.space.sheet.page == spaceDisk && !s.space.sheet.busy })
-	boardClick(t, tt, "关闭工作区管理")
+	boardClick(t, tt, "关闭项目管理")
 	tt.Frame()
 	s.mu.Lock()
 	s.scheduleSpace(time.Millisecond)

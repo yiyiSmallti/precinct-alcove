@@ -220,5 +220,14 @@ func screenBots(t *testing.T, s *Shell, tt *ui.Tester) {
 	s.agents.report = report
 	s.loadContacts()
 	s.mu.Unlock()
-	until(t, tt, s, func() bool { return !s.bots.loading && len(s.otherContacts()) >= 4 })
+	until(t, tt, s, func() bool {
+		if s.bots.loading {
+			return false
+		}
+		seen := map[string]bool{}
+		for _, ct := range s.bots.contacts {
+			seen[ct.ID] = true
+		}
+		return seen["claude"] && seen["codex"]
+	})
 }

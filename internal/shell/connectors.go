@@ -185,8 +185,16 @@ func (s *Shell) chatLinkEditor(c *ui.Context, pal *palette, f *chatLinkForm, ids
 			}
 		})
 	})
-	chatLinkField(c, pal, tx("能做什么"), chatLinkLimits(), func() {
-		ui.Text(c, tx("你的对话能用这个 Bot 的技能，也能读这台电脑的文件。改文件、运行命令和上网，要你在聊天里批准。")).FontSize(13).Grow(1).MinWidth(0)
+	limitsHint := chatLinkLimits()
+	if f.cfg.Bot == bots.IndexID {
+		limitsHint = chatLinkBaseLimits()
+	}
+	chatLinkField(c, pal, tx("能做什么"), limitsHint, func() {
+		limits := tx("你的对话能用这个 Bot 的技能，也能读这台电脑的文件。改文件、运行命令和上网，要你在聊天里批准。")
+		if f.cfg.Bot == bots.IndexID {
+			limits = tx("你的对话能用她的技能，也能读这台电脑的文件、上网查资料。要改文件、运行命令的事，她会派给合适的 Bot 去做。")
+		}
+		ui.Text(c, limits).FontSize(13).Grow(1).MinWidth(0)
 	})
 	ownerHint := tx("留空也可以：保存后在私聊里发一次配对码，就绑定到你。")
 	switch f.cfg.Platform {
@@ -320,9 +328,15 @@ func (s *Shell) chatLinkEditor(c *ui.Context, pal *palette, f *chatLinkForm, ids
 	})
 }
 
+// chatLinkBaseLimits is what a chat cannot do by itself, in every bot's
+// case.
+func chatLinkBaseLimits() string {
+	return tx("它的记忆、待办、日程和编码任务由 Alcove 里的本体来做：你在聊天里批准后派过去，进展和结果发回同一个线程。")
+}
+
 // chatLinkLimits says what a chat with the bot cannot do by itself.
 func chatLinkLimits() string {
-	text := tx("它的记忆、待办、日程和编码任务由 Alcove 里的本体来做：你在聊天里批准后派过去，进展和结果发回同一个线程。")
+	text := chatLinkBaseLimits()
 	if !app.ChatCommands() {
 		text += tx("这台电脑上，聊天里不能运行命令，因为没法保证命令碰不到别的 Bot 的记忆。")
 	}

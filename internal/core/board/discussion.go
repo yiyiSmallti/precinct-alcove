@@ -43,12 +43,20 @@ func (c *Card) Discuss(action, id, text string, at time.Time) error {
 	return nil
 }
 
+const userWordsTitle = "用户原话"
+
 func (c Card) Assignment() Card {
 	if c.DoneMeans != "" {
 		c.Body += "\n\n完成标准\n" + c.DoneMeans
 	}
+	if c.UserWords != "" {
+		c.Body += "\n\n" + userWordsTitle + "\n" + c.UserWords
+	}
 	for _, v := range c.Comments {
 		c.Body += "\n\n评论\n" + v.Text
+	}
+	for _, v := range c.Answers {
+		c.Body += "\n\n回答\n" + v.Text
 	}
 	return c
 }

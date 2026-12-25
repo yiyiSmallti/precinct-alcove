@@ -770,7 +770,7 @@ func (s *Shell) runIssueTask(l *issueLaunch) {
 			}
 			v := s.view(l.ws)
 			if v == nil {
-				l.ws, l.err = "", tx("这个工作区已经不在了，请另选一个")
+				l.ws, l.err = "", tx("这个项目已经不在了，请另选一个")
 				return
 			}
 			s.issues.launch = nil

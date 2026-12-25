@@ -313,7 +313,7 @@ func (s *Shell) skillsList(c *ui.Context, pal *palette) {
 		query: &st.query, search: tx("搜索技能"), err: st.err, loading: loading, n: len(shown),
 		empty: tx("还没有技能"), hint: tx("技能是一个放着 SKILL.md 的文件夹，在对话里用 /名字 调用。"),
 		filters: func() {
-			for i, label := range []string{"全部", "个人", "当前工作区", "插件"} {
+			for i, label := range []string{"全部", "个人", "当前项目", "插件"} {
 				if filterPill(c, pal, fmt.Sprintf("skill-filter:%d", i), tx(label), st.filter == i) {
 					st.filter = i
 				}
@@ -346,7 +346,7 @@ func skillSwitchText(on bool, name string) (label, tip string) {
 func scopeTitleOf(scope string) string {
 	switch scope {
 	case app.SkillWorkspace:
-		return tx("当前工作区")
+		return tx("当前项目")
 	case app.SkillPersonal:
 		return tx("个人")
 	}
@@ -413,7 +413,7 @@ func (s *Shell) skillsDetail(c *ui.Context, pal *palette) {
 		}
 	}
 	if sk == nil {
-		emptyPage(c, tx("选一个技能"), tx("左边列出这个工作区能用的技能；点开一个可以看它的文件，停用它，或删掉它。"), func() {
+		emptyPage(c, tx("选一个技能"), tx("左边列出这个项目能用的技能；点开一个可以看它的文件，停用它，或删掉它。"), func() {
 			if button(c, btnSecondary, tx("新建技能")).Clicked() {
 				st.creating, st.newErr = true, ""
 			}
@@ -674,7 +674,7 @@ func (s *Shell) skillCreateDialog(c *ui.Context, pal *palette) {
 			})
 			ui.Column(c).Gap(4).Children(func() {
 				ui.Text(c, tx("放在")).FontSize(12).TextColor(t.TextMuted)
-				segmentPick(c, pal, "skill-scope", tx("放在哪里"), &st.newScope, tx("当前工作区"), tx("个人"))
+				segmentPick(c, pal, "skill-scope", tx("放在哪里"), &st.newScope, tx("当前项目"), tx("个人"))
 			})
 			if st.newErr != "" {
 				errorNote(c, st.newErr)

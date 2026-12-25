@@ -25,10 +25,11 @@ extension AppModel {
     /// The tier new tasks get on the desktop.
     var defaultPermission: String { settings?.defaultPermission ?? Permission.workspace }
 
-    /// Whether a new conversation of kind ("" the desktop's default) runs on Index.
+    /// Whether a new conversation of kind ("" the desktop's default) runs on
+    /// the built-in executor (Index's runtime kind "index" or legacy "dsh").
     func runsOnIndex(_ kind: String) -> Bool {
         let k = kind.isEmpty ? (settings?.defaultRuntime ?? "") : kind
-        return k.isEmpty || k == Permission.indexKind
+        return Permission.isBuiltinExecutor(k)
     }
 
     /// Changes a task's permission tier or Index mode on the desktop; an
@@ -177,6 +178,12 @@ extension AppModel {
         let desk = activeID
         let id = UUID().uuidString
         let now = Date()
+        // A desktop without the butler's conversation (or an older one)
+        // cannot take a message for her; it is not sent to a nobody.
+        if botID == butlerBotID, !hasButler, active?.isDemo != true {
+            notice = String(localized: "这台电脑还没有 Index 的对话")
+            return false
+        }
         do {
             try await live().botSend(botID: botID, id: id, text: trimmed, ts: now)
             guard desk == activeID else { return false }
@@ -198,6 +205,119 @@ extension AppModel {
         } catch {
             if desk == activeID { report(error) }
         }
+    }
+
+    // MARK: group chats
+
+    func room(id: String) -> RoomSummary? { rooms.first { $0.id == id } }
+
+    /// Reads the group chats; a desktop from before them answers method
+    /// not found, which leaves none and says nothing. Once a desktop proved
+    /// too old its rooms are not asked for again until another is picked.
+    func loadRooms() async {
+        guard let s = session, !roomsLoading, !roomsUnsupported else { return }
+        let desk = activeID
+        roomsLoading = true
+        defer { roomsLoading = false }
+        do {
+            let list = try await s.roomList()
+            guard desk == activeID else { return }
+            rooms = list
+            // The page open keeps its header (pause, who is replying) in step.
+            if let open = roomPageID, let r = list.first(where: { $0.id == open }) { openRoom = r }
+        } catch where RemoteSession.isUnsupported(error) {
+            guard desk == activeID else { return }
+            roomsUnsupported = true
+            rooms = []
+        } catch {
+            if desk == activeID { report(error) }
+        }
+    }
+
+    /// The newest messages of a group, oldest first, into roomPosts.
+    func loadRoomHistory(_ roomID: String) async {
+        guard let s = session, !roomHistoryLoading.contains(roomID) else { return }
+        let desk = activeID
+        roomHistoryLoading.insert(roomID)
+        defer { roomHistoryLoading.remove(roomID) }
+        do {
+            let res = try await s.roomHistory(roomID)
+            guard desk == activeID else { return }
+            roomPosts[roomID] = res.posts
+            openRoom = res.room
+            if let i = rooms.firstIndex(where: { $0.id == roomID }) { rooms[i] = res.room }
+        } catch where RemoteSession.isUnsupported(error) {
+            if desk == activeID { roomsUnsupported = true }
+        } catch {
+            if desk == activeID { report(error) }
+        }
+    }
+
+    /// How a send to a group ended: it went in; the desktop turned it down
+    /// (the words stay in the composer to be fixed); or it failed on the
+    /// way (the words move to a bubble that retries with the same id, so
+    /// the composer is free and the message goes in once).
+    enum RoomSendOutcome { case sent, refused, failed }
+
+    func sendToRoom(_ roomID: String, text: String, id forced: String? = nil) async -> RoomSendOutcome {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .refused }
+        let desk = activeID
+        let id = forced ?? UUID().uuidString
+        do {
+            try await live().roomSend(roomID, id: id, text: trimmed)
+            guard desk == activeID else { return .failed }
+            roomOutbox[roomID]?.removeAll { $0.id == id }
+            await loadRoomHistory(roomID)
+            await loadRooms()
+            return .sent
+        } catch {
+            guard desk == activeID else { return .failed }
+            roomOutbox[roomID]?.removeAll { $0.id == id }
+            let place = RoomRules.afterFailure(refused: RoomChatModel.isRefused(error))
+            if place.bubbleHolds {
+                var list = roomOutbox[roomID] ?? []
+                list.append(RoomOutboxItem(id: id, text: trimmed, at: Date()))
+                roomOutbox[roomID] = list
+            }
+            report(error)
+            return place.composerKeeps ? .refused : .failed
+        }
+    }
+
+    /// Tries a bubble's message again with the id it was given, so it goes
+    /// in once however many times it is tried.
+    func retryRoom(_ item: RoomOutboxItem, in roomID: String) async {
+        _ = await sendToRoom(roomID, text: item.text, id: item.id)
+    }
+
+    func dropRoom(_ item: RoomOutboxItem, in roomID: String) {
+        roomOutbox[roomID]?.removeAll { $0.id == item.id }
+    }
+
+    func stopRoom(_ roomID: String) async {
+        do {
+            try await live().roomStop(roomID)
+            await loadRooms()
+            await loadRoomHistory(roomID)
+        } catch { report(error) }
+    }
+
+    func setRoomPaused(_ roomID: String, paused: Bool) async {
+        do {
+            try await live().roomSetPaused(roomID, paused: paused)
+            await loadRooms()
+        } catch { report(error) }
+    }
+
+    /// 看过了，继续: confirms the point the page showed, by the id the
+    /// desktop listed with it, so one that changed meanwhile is refused.
+    func confirmRoomPoint(_ roomID: String) async {
+        let shown = room(id: roomID).flatMap(RoomRules.pointToConfirm)
+        do {
+            try await live().roomConfirmPoint(roomID, milestone: shown)
+            await loadRooms()
+        } catch { report(error) }
     }
 
     // MARK: projects and desktop settings

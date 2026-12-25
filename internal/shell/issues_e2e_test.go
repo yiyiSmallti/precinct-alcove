@@ -364,7 +364,7 @@ func TestIssueTaskAsksWhereWhenNoCheckoutMatches(t *testing.T) {
 		t.Fatalf("page %q, launch %+v", s.page, s.issues.launch)
 	}
 	s.mu.Unlock()
-	choose(t, tt, "选择工作区", "检出1")
+	choose(t, tt, "选择项目", "检出1")
 	until(t, tt, s, func() bool { return s.page == pageWS+ws[0].ID })
 }
 
@@ -444,7 +444,7 @@ func TestIssueProjects(t *testing.T) {
 	tt.Frame()
 
 	clickOn(t, tt, "从 草稿想法 开任务")
-	choose(t, tt, "选择工作区", "检出1")
+	choose(t, tt, "选择项目", "检出1")
 	until(t, tt, s, func() bool { return s.page == pageWS+ws[0].ID })
 	s.mu.Lock()
 	defer s.mu.Unlock()

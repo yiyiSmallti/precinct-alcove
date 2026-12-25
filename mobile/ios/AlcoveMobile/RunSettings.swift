@@ -303,11 +303,11 @@ struct DesktopSettingsGroup: View {
                     Picker("新会话由谁来做", selection: Binding(
                         get: { s.defaultRuntime.isEmpty ? "index" : s.defaultRuntime },
                         set: { k in Task { await model.changeSettings { $0.withDefaultRuntime(k == "index" ? "" : k) } } })) {
-                        ForEach(model.providers) { p in Text(p.title).tag(p.kind) }
+                        ForEach(model.providers) { p in Text(p.displayTitle).tag(p.kind) }
                     }
                 } label: {
                     ValueRow(title: "新会话由谁来做", icon: "person.crop.circle") {
-                        MenuValue(text: s.defaultRuntime.isEmpty ? model.agentName : model.runtimeTitle(s.defaultRuntime))
+                        MenuValue(text: s.defaultRuntime.isEmpty ? model.runtimeTitle(Permission.indexKind) : model.runtimeTitle(s.defaultRuntime))
                     }
                 }
                 .accessibilityIdentifier("settings-runtime")
