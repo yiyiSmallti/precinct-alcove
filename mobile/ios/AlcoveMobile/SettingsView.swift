@@ -6,6 +6,7 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Binding var path: [Route]
+    @State private var keepsChats = AppModel.shared.keepsChats
 
     var body: some View {
         ScrollView {
@@ -13,6 +14,13 @@ struct SettingsView: View {
                 linkCard.padding(.top, 8)
                 SectionTitle("手机")
                 rows([.appearance, .chat, .alerts, .voice, .terminal, .links])
+                PaperGroup {
+                    ValueRow(title: "离线保存最近的会话", icon: "arrow.down.circle") {
+                        Toggle("离线保存最近的会话", isOn: Binding(get: { keepsChats }, set: { keepsChats = $0; model.keepChats($0) }))
+                            .labelsHidden().tint(Pc.accent).accessibilityIdentifier("settings-offline-chats")
+                    }
+                }
+                SettingsNote("打开过的最近 40 个会话保存在这部手机上，连不上电脑时也能看。锁屏时加密，不进备份；关掉会立即删除已保存的内容。")
                 SectionTitle("电脑")
                 rows([.computer, .projects, .desktops])
                 SectionTitle("更多")
@@ -48,7 +56,7 @@ extension SettingsView {
             AgentAvatar(agent: model.contact(for: Permission.indexKind), size: 64)
                 .opacity(phase == .stopped ? 0.6 : 1)
             VStack(spacing: 5) {
-                Text(model.agentName).font(.system(size: 24, weight: .semibold, design: .serif)).foregroundStyle(Pc.ink)
+                Text(model.agentName).scaledFont(24, weight: .semibold, design: .serif, relativeTo: .title2).foregroundStyle(Pc.ink)
                 HStack(spacing: 6) {
                     LinkDot()
                     Text(linkLine).font(.footnote).foregroundStyle(Pc.ink2).lineLimit(1)
@@ -185,7 +193,7 @@ struct DesktopsSettings: View {
                 forgetting = nil
             }
         } message: {
-            Text("这会删除手机上与这台电脑相关的项目列表、草稿、待发送消息和附件，无法恢复。电脑仍会信任这部手机。")
+            Text("这会删除手机上与这台电脑相关的项目列表、离线会话、草稿、待发送消息和附件，无法恢复。电脑仍会信任这部手机。")
         }
     }
 }

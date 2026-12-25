@@ -3,6 +3,7 @@ package app
 import (
 	"strings"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	alrt "github.com/yiyiSmallti/precinct-alcove/internal/runtime"
 )
 
@@ -64,7 +65,8 @@ func init() {
 		if err := q.a.remote.AnswerApprovalAs(ask.RequestID, alrt.AllowedOnce, "主控"); err != nil {
 			return nil, refuse("approval_not_found", "", "%s", err.Error())
 		}
-		q.a.alertAbout("", d.Job.Session, "主控允许了「"+d.Job.Title+"」的一次操作："+clipText(strings.TrimSpace(q.str("reason")), 300))
+		q.a.sendAlert(mesh.TaskAlert{Session: d.Job.Session, Push: "主控允许了任务的一次操作",
+			Message: "主控允许了「" + d.Job.Title + "」的一次操作：" + clipText(strings.TrimSpace(q.str("reason")), 300)})
 		return map[string]any{"dispatch": d.ID, "request": ask.RequestID, "outcome": "allowed"}, nil
 	})
 	// Saying no keeps nothing from the user, so it needs no setting; the
@@ -89,7 +91,8 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
-		q.a.alertAbout("", d.Job.Session, "主控拒绝了「"+d.Job.Title+"」的一次操作："+clipText(reason, 300))
+		q.a.sendAlert(mesh.TaskAlert{Session: d.Job.Session, Push: "主控拒绝了任务的一次操作",
+			Message: "主控拒绝了「" + d.Job.Title + "」的一次操作：" + clipText(reason, 300)})
 		return map[string]any{"dispatch": d.ID, "request": ask.RequestID, "outcome": "denied"}, nil
 	})
 }

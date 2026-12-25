@@ -77,12 +77,12 @@ struct PairView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("手机名字").font(.footnote).foregroundStyle(Pc.ink2)
                     HStack(spacing: 10) {
-                        Image(systemName: "iphone").font(.system(size: 15)).foregroundStyle(Pc.ink3)
+                        Image(systemName: "iphone").scaledFont(15).foregroundStyle(Pc.ink3).accessibilityHidden(true)
                         TextField("我的 iPhone", text: $name)
                             .submitLabel(.done)
                     }
                     .padding(.horizontal, 12)
-                    .frame(height: 44)
+                    .frame(minHeight: 44)
                     .background(Pc.paper, in: RoundedRectangle(cornerRadius: Pc.rCard, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: Pc.rCard, style: .continuous).strokeBorder(Pc.line, lineWidth: 1))
                 }
@@ -171,6 +171,7 @@ private struct DesktopPath: View {
                 .foregroundStyle(Pc.accent)
                 .frame(width: 32, height: 32)
                 .background(Pc.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: Pc.rControl, style: .continuous))
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text("1 · 在电脑上打开 Alcove").fontWeight(.semibold)
                 Text("设置 › 设备 › 生成配对码")
@@ -204,6 +205,7 @@ private struct SafetyCheck: View {
                     .foregroundStyle(Pc.done)
                     .frame(width: 56, height: 56)
                     .background(Pc.done.opacity(0.12), in: Circle())
+                    .accessibilityHidden(true)
                 Text("已和「\(desk.deviceName)」配对").font(.pcGreeting).foregroundStyle(Pc.ink)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -212,11 +214,13 @@ private struct SafetyCheck: View {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                     ForEach(Array(groups.enumerated()), id: \.offset) { _, g in
                         Text(g)
-                            .font(.system(size: 22, weight: .semibold, design: .monospaced))
+                            .scaledFont(22, weight: .semibold, design: .monospaced, relativeTo: .title2)
+                            .lineLimit(1).minimumScaleFactor(0.5)
                             .foregroundStyle(Pc.ink)
                             .tracking(1.5)
                             .frame(maxWidth: .infinity)
-                            .frame(height: 56)
+                            .padding(.horizontal, 6)
+                            .frame(minHeight: 56)
                             .background(Pc.well, in: RoundedRectangle(cornerRadius: Pc.rCard, style: .continuous))
                     }
                 }
@@ -225,7 +229,7 @@ private struct SafetyCheck: View {
                 .accessibilityIdentifier("pair-safety")
                 if desk.isDemo {
                     HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: "play.display").font(.system(size: 14)).foregroundStyle(Pc.ink3).frame(width: 20)
+                        Image(systemName: "play.display").scaledFont(14, relativeTo: .footnote).foregroundStyle(Pc.ink3).frame(minWidth: 20).accessibilityHidden(true)
                         Text("这是演示电脑：它在手机里模拟，没有连接任何真实电脑，安全码只作展示。不需要时，可以像其他电脑一样在设置里忘记它。")
                             .font(.footnote)
                             .foregroundStyle(Pc.ink2)
@@ -234,14 +238,14 @@ private struct SafetyCheck: View {
                     .accessibilityIdentifier("pair-demo")
                 } else {
                     HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: "desktopcomputer").font(.system(size: 14)).foregroundStyle(Pc.ink3).frame(width: 20)
+                        Image(systemName: "desktopcomputer").scaledFont(14, relativeTo: .footnote).foregroundStyle(Pc.ink3).frame(minWidth: 20).accessibilityHidden(true)
                         Text("电脑：设置 › 设备 › 已信任设备")
                             .font(.footnote)
                             .foregroundStyle(Pc.ink2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: desk.reachableOutside ? "globe" : "wifi").font(.system(size: 14)).foregroundStyle(Pc.ink3).frame(width: 20)
+                        Image(systemName: desk.reachableOutside ? "globe" : "wifi").scaledFont(14, relativeTo: .footnote).foregroundStyle(Pc.ink3).frame(minWidth: 20).accessibilityHidden(true)
                         Text(desk.reachableOutside
                              ? NSLocalizedString(desk.reachNote, comment: "")
                              : String(localized: "这台电脑只开了局域网连接：手机离开这个网络后一般连不上。要在外面也能连，在电脑上打开 设置 › 设备 ›「通过 Alcove 服务从外网连接」，或者设置中继，再重新配对。"))
@@ -262,6 +266,7 @@ private struct SafetyCheck: View {
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(Pc.ink3)
                             .rotationEffect(.degrees(showPrints ? 90 : 0))
+                            .accessibilityHidden(true)
                     }
                     .contentShape(Rectangle())
                 }
@@ -301,7 +306,7 @@ private struct MismatchButton: View {
             .font(.subheadline.weight(.medium))
             .foregroundStyle(Pc.danger)
             .frame(maxWidth: .infinity)
-            .frame(height: 40)
+            .frame(minHeight: 40)
             .confirmationDialog("取消和「\(desk.deviceName)」的配对？", isPresented: $asking, titleVisibility: .visible) {
                 Button("取消配对", role: .destructive, action: cancel)
             } message: {

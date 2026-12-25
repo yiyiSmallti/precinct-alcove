@@ -67,7 +67,7 @@ struct ContactsTab: View {
         let all = model.workspaces.filter { q.isEmpty || model.place($0.id).localizedCaseInsensitiveContains(q) || $0.dir.localizedCaseInsensitiveContains(q) }
         if all.isEmpty, !q.isEmpty {
             VStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").font(.system(size: 24)).foregroundStyle(Pc.ink3)
+                Image(systemName: "magnifyingglass").scaledFont(24, relativeTo: .title2).foregroundStyle(Pc.ink3).accessibilityHidden(true)
                 Text("没有名字或路径含「\(q)」的项目").font(.footnote).foregroundStyle(Pc.ink3)
             }
             .frame(maxWidth: .infinity)
@@ -105,6 +105,7 @@ struct ContactsTab: View {
                         .foregroundStyle(Pc.accent)
                         .frame(width: 46, height: 46)
                         .background(Pc.well, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                        .accessibilityHidden(true)
                 }
             }
             .buttonStyle(RowPress())
@@ -119,19 +120,22 @@ struct ContactRow<Avatar: View, Trailing: View>: View {
     var subtitle: String
     @ViewBuilder var avatar: Avatar
     @ViewBuilder var trailing: Trailing
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
+        let lines = type.isAccessibilitySize ? 3 : 1
         HStack(spacing: 12) {
             avatar
             VStack(alignment: .leading, spacing: 3) {
-                Text(LocalizedStringKey(title)).font(.body.weight(.medium)).foregroundStyle(Pc.ink).lineLimit(1)
+                Text(LocalizedStringKey(title)).font(.body.weight(.medium)).foregroundStyle(Pc.ink).lineLimit(lines)
                 if !subtitle.isEmpty {
-                    Text(LocalizedStringKey(subtitle)).font(.subheadline).foregroundStyle(Pc.ink3).lineLimit(1)
+                    Text(LocalizedStringKey(subtitle)).font(.subheadline).foregroundStyle(Pc.ink3).lineLimit(lines)
                 }
             }
+            .multilineTextAlignment(.leading)
             Spacer(minLength: 4)
             trailing
-            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Pc.lineStrong)
+            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Pc.lineStrong).accessibilityHidden(true)
         }
         .padding(.vertical, 10)
         .contentShape(Rectangle())
@@ -177,6 +181,7 @@ struct ProjectAvatar: View {
                 .foregroundStyle(Pc.ink2)
                 .frame(width: size, height: size)
                 .background(Pc.well, in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+                .accessibilityHidden(true)
         } else {
             WorkspaceAvatar(name: model.place(workspace), size: size)
         }
@@ -215,7 +220,7 @@ private struct ContactPage<Avatar: View, Actions: View>: View {
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(Pc.onAccent)
                                 .padding(.horizontal, 22)
-                                .frame(height: 40)
+                                .frame(minHeight: 40)
                                 .background(Pc.accent, in: Capsule())
                         }
                         .buttonStyle(CardPress())

@@ -15,6 +15,28 @@ async function providerToken(env) {
   return jwt
 }
 
+// What an alert is about, as opaque ids. Anything else is left out, so a
+// newer desktop's alert still arrives.
+const kinds = ['approval', 'question', 'done', 'failed', 'progress', 'other']
+function alertData(raw) {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const data = {}
+  for (const key of ['d', 'w', 's', 'r', 'b']) {
+    if (typeof raw[key] === 'string' && /^[A-Za-z0-9._:@+=-]{1,128}$/.test(raw[key])) data[key] = raw[key]
+  }
+  if (kinds.includes(raw.k)) data.k = raw.k
+  if (Number.isInteger(raw.n) && raw.n > 0) data.n = Math.min(raw.n, 999)
+  return Object.keys(data).length ? data : null
+}
+function payload(message, data) {
+  const aps = { alert: { title: 'AlcoveGO', body: message }, sound: 'default' }
+  if (!data) return { aps }
+  aps.category = 'ALCOVE_' + (data.k ?? 'other').toUpperCase()
+  if (data.s) aps['thread-id'] = data.s
+  aps['mutable-content'] = 1
+  return { aps, alcove: data }
+}
+
 export default {
   async fetch(req, env) {
     if (req.method !== 'POST' || new URL(req.url).pathname !== '/push') return new Response(null, { status: 404 })
@@ -23,15 +45,17 @@ export default {
     if (typeof p?.token !== 'string' || !/^(?:[a-f0-9]{2}){16,128}$/.test(p.token) ||
         typeof p.message !== 'string' || !p.message.length || p.message.length > 100) return new Response(null, { status: 400 })
     const host = env.SANDBOX === 'true' ? 'api.sandbox.push.apple.com' : 'api.push.apple.com'
+    // A request sent again after a lost answer replaces the alert it made.
+    const collapse = typeof p.id === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(p.id) ? { 'apns-collapse-id': p.id } : {}
     const response = await fetch('https://' + host + '/3/device/' + p.token, {
       method: 'POST', redirect: 'manual',
       headers: {
         authorization: 'bearer ' + await providerToken(env),
         'apns-topic': 'com.precinct.alcove.mobile', 'apns-push-type': 'alert',
         'apns-expiration': String(Math.floor(Date.now() / 1000) + 600),
-        'content-type': 'application/json'
+        'content-type': 'application/json', ...collapse
       },
-      body: JSON.stringify({ aps: { alert: { title: 'AlcoveGO', body: p.message }, sound: 'default' } })
+      body: JSON.stringify(payload(p.message, alertData(p.data)))
     })
     if (response.status >= 300 && response.status < 400) return new Response(null, { status: 502 })
     const headers = {}

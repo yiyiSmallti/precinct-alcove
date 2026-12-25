@@ -216,6 +216,32 @@ final class Remote implements Closeable {
     return r;
   }
 
+  // A second connection for the picture alone, over the relay the computer offered for it. The
+  // chat keeps its own. Where the relay is stays out of the log.
+  static Remote connectScreen(JSONObject offer, JSONObject desktop, JSONObject local, String name)
+      throws Exception {
+    return overScreenRelay(
+        ScreenRelay.dial(ScreenRelay.address(offer), offer.getString("ticket")),
+        desktop,
+        local,
+        name);
+  }
+
+  static Remote overScreenRelay(Socket socket, JSONObject desktop, JSONObject local, String name)
+      throws Exception {
+    try {
+      socket.setSoTimeout(4000);
+      Remote r = new Remote(socket, desktop, local, name, null, SCREEN_RELAY);
+      socket.setSoTimeout(0);
+      return r;
+    } catch (Exception e) {
+      socket.close();
+      throw e;
+    }
+  }
+
+  static final String SCREEN_RELAY = "screen-relay";
+
   boolean relayed() {
     return transport.equals("relay") || transport.equals("alcove-relay");
   }

@@ -25,10 +25,10 @@ func TestTaskAlertPushRegistration(t *testing.T) {
 		t.Fatal("accepted plaintext transport")
 	}
 	t.Setenv("ALCOVE_PUSH_URL", "https://example.invalid/push")
-	if register(`{"token":"bad"}`) == nil || register(valid) != nil || a.alerts.targets["phone"].publicKey != "key" {
+	if register(`{"token":"bad"}`) == nil || register(valid) != nil || a.alerts.push.targets["phone"].PublicKey != "key" {
 		t.Fatal("registration")
 	}
-	if register(`{"token":""}`) != nil || len(a.alerts.targets) != 0 {
+	if register(`{"token":""}`) != nil || len(a.alerts.push.targets) != 0 {
 		t.Fatal("unsubscribe")
 	}
 }
@@ -52,22 +52,22 @@ func TestTaskAlertPushDelivery(t *testing.T) {
 	if err := store.Upsert(p); err != nil {
 		t.Fatal(err)
 	}
-	register := func() pushTarget {
+	register := func() {
 		if _, err := a.registerPush(p, json.RawMessage(`{"token":"ab34567812345678123456781234567812345678123456781234567812345678"}`)); err != nil {
 			t.Fatal(err)
 		}
-		return a.alerts.targets[p.DeviceID]
 	}
-	a.sendPush(p.DeviceID, register(), "有操作等你审批", srv.Client().Transport)
-	if sent.Load() != 1 || len(a.alerts.targets) != 0 {
+	job := pushJob{device: p.DeviceID, category: pushNeedsYou, body: pushBody{Message: "有操作等你审批"}, at: a.now()}
+	send := func() bool { return a.sendPush(job, srv.Client().Transport) }
+	register()
+	if send() || sent.Load() != 1 || len(a.alerts.push.targets) != 0 {
 		t.Fatal("expired token not removed")
 	}
-	target := register()
+	register()
 	if err := store.MarkRevoked(p.DeviceID); err != nil {
 		t.Fatal(err)
 	}
-	a.sendPush(p.DeviceID, target, "有操作等你审批", srv.Client().Transport)
-	if sent.Load() != 1 {
+	if send() || sent.Load() != 1 {
 		t.Fatal("sent after revocation")
 	}
 }

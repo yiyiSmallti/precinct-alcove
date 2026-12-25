@@ -23,6 +23,43 @@ type ScreenListResponse struct {
 	Displays    []ScreenDisplay   `json:"displays"`
 	Permissions ScreenPermissions `json:"permissions"`
 	Reason      string            `json:"reason,omitempty"`
+	// Clipboard says MethodScreenClipboardGet and Set are answered.
+	Clipboard bool `json:"clipboard,omitempty"`
+	// Windows says MethodScreenWindows is answered and that a start may
+	// name a WindowID; PhoneDisplay, that it may ask for the phone's shape.
+	Windows      bool `json:"windows,omitempty"`
+	PhoneDisplay bool `json:"phoneDisplay,omitempty"`
+}
+
+// ScreenWindow is one window on the host's screen.
+type ScreenWindow struct {
+	ID     uint32 `json:"id"`
+	App    string `json:"app"`
+	Title  string `json:"title,omitempty"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+}
+
+// ScreenWindowsResponse answers MethodScreenWindows, front to back.
+type ScreenWindowsResponse struct {
+	Windows []ScreenWindow `json:"windows"`
+}
+
+// ScreenSource is what the picture shows. The size is in the host's points.
+type ScreenSource struct {
+	DisplayID    uint32 `json:"displayId"`
+	WindowID     uint32 `json:"windowId,omitempty"`
+	PhoneDisplay bool   `json:"phoneDisplay,omitempty"`
+	Width        int    `json:"width"`
+	Height       int    `json:"height"`
+}
+
+// ScreenPulse goes to the viewer every second while its picture runs, so
+// it can tell a still screen from a picture that got stuck.
+type ScreenPulse struct {
+	// Seq is the last video frame sent before this.
+	Seq    uint64 `json:"seq"`
+	Asleep bool   `json:"asleep,omitempty"` // the display is
 }
 
 // ScreenStartRequest is sent to MethodScreenStart.
@@ -34,6 +71,17 @@ type ScreenStartRequest struct {
 	BitrateKbps   int    `json:"bitrateKbps,omitempty"`
 	Audio         bool   `json:"audio"`
 	LocalCursor   bool   `json:"localCursor,omitempty"` // viewer can draw its own pointer
+	// MaxKbps is as high as the bitrate may go, however clear the link. 0:
+	// no such limit.
+	MaxKbps int `json:"maxKbps,omitempty"`
+	// WindowID shows one window alone.
+	WindowID uint32 `json:"windowId,omitempty"`
+	// FitWidth and FitHeight are the viewer's room for the picture, in
+	// points. With them the window takes that shape for as long as it is
+	// watched; without a window, a display of that shape is made for it.
+	FitWidth  int  `json:"fitWidth,omitempty"`
+	FitHeight int  `json:"fitHeight,omitempty"`
+	Pulse     bool `json:"pulse,omitempty"` // send ScreenPulse
 }
 
 // ScreenStartResponse is returned by MethodScreenStart.
@@ -49,6 +97,22 @@ type ScreenStartResponse struct {
 	SampleRate   int               `json:"sampleRate,omitempty"`
 	Channels     int               `json:"channels,omitempty"`
 	Permissions  ScreenPermissions `json:"permissions"`
+	Clipboard    bool              `json:"clipboard,omitempty"` // as in ScreenListResponse
+	Source       *ScreenSource     `json:"source,omitempty"`
+	Note         string            `json:"note,omitempty"` // for the person: why Source is not what was asked for
+}
+
+// MaxScreenClipboard bounds the clipboard text sent either way, in bytes.
+const MaxScreenClipboard = 256 << 10
+
+// ScreenClipboard is the host's clipboard as plain text, answering
+// MethodScreenClipboardGet, and with Text alone the parameter of
+// MethodScreenClipboardSet. It goes over only when the viewer asks.
+type ScreenClipboard struct {
+	Text      string `json:"text"`
+	Truncated bool   `json:"truncated,omitempty"`
+	// Concealed: a password manager marked it, so it is not told.
+	Concealed bool `json:"concealed,omitempty"`
 }
 
 // ScreenInputRequest is sent to MethodScreenInput.
@@ -91,10 +155,13 @@ type ScreenAudioPush struct {
 }
 
 // ScreenStatePush notifies the viewer of stream status changes or errors.
+// Running with a Source: the picture goes on, but of something else.
 type ScreenStatePush struct {
 	Running     bool              `json:"running"`
 	Error       string            `json:"error,omitempty"`
 	Permissions ScreenPermissions `json:"permissions,omitempty"`
+	Source      *ScreenSource     `json:"source,omitempty"`
+	Note        string            `json:"note,omitempty"`
 }
 
 // ScreenRoute binds media to the requesting connection. A phone may have a

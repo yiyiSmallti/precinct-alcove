@@ -126,7 +126,7 @@ extension MobileSafetyTests {
             XCTAssertFalse(value.isEmpty)
             XCTAssertNotEqual(value, key)
         }
-        let warning = try XCTUnwrap(english["这会删除手机上与这台电脑相关的项目列表、草稿、待发送消息和附件，无法恢复。电脑仍会信任这部手机。"])
-        for term in ["project list", "drafts", "queued messages", "attachments", "trust"] { XCTAssertTrue(warning.contains(term)) }
+        let warning = try XCTUnwrap(english["这会删除手机上与这台电脑相关的项目列表、离线会话、草稿、待发送消息和附件，无法恢复。电脑仍会信任这部手机。"])
+        for term in ["project list", "offline conversations", "drafts", "queued messages", "attachments", "trust"] { XCTAssertTrue(warning.contains(term)) }
     }
 }

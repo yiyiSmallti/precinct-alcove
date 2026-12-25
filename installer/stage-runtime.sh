@@ -166,7 +166,7 @@ case $plat in
       swift_arch=$cpu
       [ "$swift_arch" = x64 ] && swift_arch=x86_64
       swiftc -O -target "${swift_arch}-apple-macos13.0" \
-        "$root/macos-helper/alcove-screen-helper/main.swift" \
+        "$root"/macos-helper/alcove-screen-helper/*.swift \
         -o "$out/alcove-screen-helper"
       chmod +x "$out/alcove-screen-helper"
       swiftc -O -target "${swift_arch}-apple-macos13.0" \

@@ -472,6 +472,12 @@ public struct ScreenInputPacer: Sendable {
 public enum MacKey {
     public static let returnKey: UInt16 = 36, tab: UInt16 = 48, delete: UInt16 = 51, escape: UInt16 = 53
     public static let left: UInt16 = 123, right: UInt16 = 124, down: UInt16 = 125, up: UInt16 = 126
+    public static let forwardDelete: UInt16 = 117, home: UInt16 = 115, end: UInt16 = 119
+    public static let pageUp: UInt16 = 116, pageDown: UInt16 = 121
+    /// F1 to F12, which are not in order on a Mac.
+    public static let function: [UInt16] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111]
+    public static let shift: UInt32 = 1, control: UInt32 = 2, option: UInt32 = 4, command: UInt32 = 8
+    private static let commandKey: UInt16 = 55
 
     private static let codes: [Character: UInt16] = [
         "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12,
@@ -482,6 +488,62 @@ public enum MacKey {
     ]
 
     public static func code(for c: Character) -> UInt16? { codes[Character(c.lowercased())] }
+
+    /// Presses and lets go of a key. The app switcher stays up until ⌘
+    /// itself is let go of, so there ⌘ is pressed as a key of its own.
+    public static func press(_ code: UInt16, modifiers: UInt32 = 0) -> [ScreenInputRequest] {
+        func key(_ kind: String, _ code: UInt16, _ held: UInt32) -> ScreenInputRequest {
+            ScreenInputRequest(kind: kind, keyCode: code, modifiers: held)
+        }
+        let stroke = [key("keyDown", code, modifiers), key("keyUp", code, modifiers)]
+        guard code == tab, modifiers & command != 0 else { return stroke }
+        return [key("keyDown", commandKey, modifiers)] + stroke + [key("keyUp", commandKey, modifiers & ~command)]
+    }
+}
+
+/// The shortcuts offered by name, the same on both phones.
+public enum MacShortcut: CaseIterable, Sendable {
+    case copy, paste, undo, selectAll, switchApp, spotlight, closeWindow, screenshot
+
+    public var key: (code: UInt16, modifiers: UInt32) {
+        let c = MacKey.command
+        switch self {
+        case .copy: return (8, c)
+        case .paste: return (9, c)
+        case .undo: return (6, c)
+        case .selectAll: return (0, c)
+        case .switchApp: return (MacKey.tab, c)
+        case .spotlight: return (49, c)
+        case .closeWindow: return (13, c)
+        case .screenshot: return (20, c | MacKey.shift)
+        }
+    }
+
+    public var title: String {
+        switch self {
+        case .copy: return String(localized: "复制")
+        case .paste: return String(localized: "粘贴")
+        case .undo: return String(localized: "撤销")
+        case .selectAll: return String(localized: "全选")
+        case .switchApp: return String(localized: "切换应用")
+        case .spotlight: return String(localized: "聚焦搜索")
+        case .closeWindow: return String(localized: "关闭窗口")
+        case .screenshot: return String(localized: "截图")
+        }
+    }
+
+    public var keys: String {
+        switch self {
+        case .copy: return "⌘C"
+        case .paste: return "⌘V"
+        case .undo: return "⌘Z"
+        case .selectAll: return "⌘A"
+        case .switchApp: return "⌘Tab"
+        case .spotlight: return "⌘␣"
+        case .closeWindow: return "⌘W"
+        case .screenshot: return "⇧⌘3"
+        }
+    }
 }
 
 public extension RemoteSession {

@@ -130,7 +130,6 @@ final class Strings {
     put("停止当前任务？", "Stop current task?");
     put("已停止", "Stopped");
     put("当前没有运行中的任务", "Nothing is running");
-    put("发送消息以新建会话", "Send a message to start a chat");
     put("暂无已保存的对话，稍后刷新查看。", "No saved messages yet. Refresh in a moment.");
     put("加载更早的消息", "Load earlier messages");
     put("当前会话仅供查看", "This chat is read-only");
@@ -185,10 +184,6 @@ final class Strings {
     put("查找同账号电脑", "Find computers on same account");
     put("请连接真实电脑后开启提醒", "Connect to a real computer to turn on alerts");
     put("接收任务提醒", "Receive task alerts");
-    put(
-        "保持与电脑的加密连接，并在后台显示通知。断开连接或强制退出应用后停止提醒。",
-        "Keeps the encrypted connection open and shows notifications in the background. Alerts stop"
-            + " when you disconnect or force quit the app.");
     put("电脑", "Computers");
     put("正在使用", "Active");
     put("演示电脑仅使用本机数据", "The demo computer only uses data on this phone");
@@ -259,10 +254,6 @@ final class Strings {
     put(" 个在运行", " running");
     put("通知", "Alerts");
     put("后台提醒", "Background alerts");
-    put(
-        "保持与电脑的连接以接收提醒。断开连接或结束应用进程后停止提醒。",
-        "Keeps the connection open to receive alerts. They stop when you disconnect or the app is"
-            + " closed.");
     put("电脑上的设置", "Desktop settings");
     put("改动同步到电脑，对后续任务生效。", "Changes sync to your computer for future tasks.");
     put("自动", "Auto");
@@ -559,7 +550,6 @@ final class Strings {
     put(
         "手机上还有 %d 条待发送消息和 %d 份草稿，会一并删除。",
         "%d waiting messages and %d drafts on this phone will be deleted too.");
-    put("共享已结束", "Sharing ended");
     put("在当前终端执行？", "Run in this terminal?");
     put("缩小字号", "Smaller text");
     put("放大字号", "Larger text");
@@ -568,22 +558,11 @@ final class Strings {
     put("继续运行", "Resume");
     put("已请求继续", "Resume requested");
     put("输入内容，回车单独发送", "Type input; tap Enter separately");
-    put("远程桌面需局域网或跨网直连", "Remote desktop needs a direct connection");
-    put("此电脑不支持远程桌面", "This computer does not support remote desktop");
-    put("选择屏幕", "Choose a screen");
-    put("播放方式", "Playback");
-    put("屏幕和声音", "Screen and sound");
-    put("仅屏幕", "Screen only");
     put("键盘", "Keyboard");
-    put("向电脑输入文字", "Type on the computer");
     put("文字", "Text");
     put("右键", "Right click");
-    put("触控板切换", "Trackpad on/off");
     put("触控板模式", "Trackpad mode");
     put("直触模式", "Direct touch mode");
-    put("整屏/放大", "Fit/Zoom");
-    put("电脑未开启辅助功能，仅可查看", "Accessibility is off on the computer, so you can only watch");
-    put("设备无法解码当前共享内容", "This phone cannot decode the shared screen");
     put("还没有自动化，可在电脑上新建", "No automations yet. Create one on the computer.");
     put("已启用", "Turned on");
     put("已暂停", "Paused");
@@ -915,5 +894,215 @@ final class Strings {
         "Chats appear once the computer is connected. You can start a new one now and it sends"
             + " then.");
     put("连上电脑后才能看到待办。", "The inbox appears once the computer is connected.");
+    put("回答", "Answer");
+    put("没有发出：", "Not sent: ");
+    put("没有完成，点按打开会话处理", "That did not work. Tap to open the chat.");
+    put("后台提醒已停止", "Background alerts stopped");
+    put(
+        "保持与电脑的加密连接，关掉应用界面后也会显示通知，断线会自动重连。断开连接或强制停止应用后不再提醒。",
+        "Keeps the encrypted connection and shows notifications after you close the app, reconnecting by itself. Alerts stop when you disconnect or force stop the app.");
+    put(
+        "关掉应用界面后仍保持与电脑的连接，断线会自动重连。断开连接、强制停止应用或手机重启后不再提醒，打开应用即恢复。",
+        "Stays connected after you close the app and reconnects by itself. Alerts stop when you disconnect, force stop the app or restart the phone, until you open the app again.");
+    put(
+        "通知里会写会话名称和要批准的命令，锁屏时不显示内容。批准、拒绝和回复需要先解锁手机。",
+        "Notifications name the chat and the command to approve, and hide both on the lock screen. Approving, declining and replying need the phone unlocked.");
+    put(
+        "这个会话没有保存在手机上，连上电脑后才会显示。",
+        "This chat is not saved on the phone. It appears once the computer is connected.");
+    put("离线数据 · %s保存在手机上，只有最近的内容", "Offline copy · saved on this phone %s, recent messages only");
+    put(
+        "这里只有保存在手机上的最近会话。现在也可以写新消息，连上后自动发送。",
+        "Only recent chats saved on this phone are listed. You can write messages now and they send once connected.");
+    put(
+        "发送时连接断了，连上后自动重发，不会重复",
+        "The connection dropped while sending. It is sent again once connected, never twice.");
+    put("没有连上电脑", "The computer could not be reached");
+    put(
+        "连接断开，电脑可能已经收到，请打开会话确认",
+        "The connection dropped. The computer may have received it. Open the chat to check.");
+    put("AlcoveGO 正在重新连接", "AlcoveGO is reconnecting");
+    put(
+        "电脑暂时连不上，连上后继续接收提醒",
+        "The computer cannot be reached right now. Alerts go on once it is back.");
+    put(
+        "带附件的草稿太多，这份的附件没有保存到手机",
+        "Too many drafts have attachments. These were not saved on the phone.");
+    put("这台电脑的配对已从手机移除", "This computer's pairing was removed from the phone");
+    put("已展开", "Expanded");
+    put("已收起", "Collapsed");
+    put(
+        "这里没有显示完整的命令，请先在电脑上核对。",
+        "The full command is not shown here. Check it on the computer first.");
+    put("离线时查看最近的会话", "Read recent chats offline");
+    put(
+        "在手机上加密保存最近 20 个会话的最新内容。关掉会删除已保存的内容。",
+        "Keeps the newest messages of the last 20 chats encrypted on this phone. Turning it off deletes them.");
+    put("电脑画面", "Computer screen");
+    put("画面卡住", "Stuck");
+    put("看哪个窗口", "Which window to show");
+    put("整个屏幕", "Whole screen");
+    put("电脑上现在没有打开的窗口", "No windows are open on the computer");
+    put("看单个窗口…", "Show one window…");
+    put("换个窗口或看整个屏幕…", "Another window or the whole screen…");
+    put("适配手机屏幕", "Fit to phone screen");
+    put("电脑的屏幕休眠了，轻点画面唤醒它", "The computer's display is asleep. Tap the picture to wake it");
+    put("这个窗口已经关闭，正在显示整个屏幕", "That window was closed. Showing the whole screen");
+    put("这个窗口已经收起，正在显示整个屏幕", "That window was hidden. Showing the whole screen");
+    put("这个窗口不能改变大小", "This window can't be resized");
+    put("电脑还没授予「辅助功能」权限，不能改变窗口大小", "Accessibility isn't granted on the computer, so the window can't be resized");
+    put("电脑还没授予「辅助功能」权限，不能把窗口放到手机屏幕上", "Accessibility isn't granted on the computer, so windows can't be moved to the phone screen");
+    put("这个显示器已经断开，正在显示主显示器", "That display was disconnected. Showing the main display");
+    put("手机屏幕被 macOS 收回了，正在显示电脑的屏幕", "macOS took the phone display away. Showing the computer's own screen");
+    put("没能适配手机屏幕：", "Couldn't fit to the phone screen: ");
+    put("这个版本的 macOS 不支持虚拟显示器", "this version of macOS has no virtual displays");
+    put("macOS 没有建出虚拟显示器", "macOS didn't create the virtual display");
+    put("macOS 没有接受手机的屏幕尺寸", "macOS didn't accept the phone's screen size");
+    put("macOS 没有换到手机的屏幕尺寸", "macOS didn't switch to the phone's screen size");
+    put("macOS 总把手机屏幕设成主显示器，已撤掉", "macOS kept making it the main display, so it was removed");
+    put("建立虚拟显示器超时", "creating the virtual display timed out");
+    put("找不到屏幕共享组件", "the screen sharing component is missing");
+    put("没有拿到电脑上的窗口：%s", "Couldn't list the computer's windows: %s");
+    put("关闭远程桌面", "Close remote desktop");
+    put("快捷键", "Shortcuts");
+    put("正在重新连接", "Reconnecting");
+    put("画面停在断开前", "The picture is from before the connection dropped");
+    put("现在就试", "Try now");
+    put("正在连接远程桌面…", "Connecting to remote desktop…");
+    put("正在连接「%s」…", "Connecting to “%s”…");
+    put(
+        "还没有画面。电脑可能在休眠，轻点屏幕唤醒它",
+        "No picture yet. The computer may be asleep. Tap the screen to wake it.");
+    put(
+        "电脑还没授予「辅助功能」权限，现在只能看，不能操作",
+        "The computer has not granted Accessibility, so you can watch but not control it");
+    put("这部手机只有查看权限", "This phone may only watch");
+    put("关闭", "Close");
+    put("换成省流量画质", "Switch to Data saver");
+    put("较慢", "Slow");
+    put("流畅", "Smooth");
+    put("连接状态", "Connection status");
+    put("显示工具", "Show tools");
+    put("正在等待画面…", "Waiting for the picture…");
+    put("重连中", "Reconnecting");
+    put("关闭连接信息", "Close connection details");
+    put("排查用的细节", "Troubleshooting details");
+    put("放大铺满", "Fill the screen");
+    put("显示整个屏幕", "Show the whole screen");
+    put("F1 到 F12", "F1 to F12");
+    put("左", "Left");
+    put("上", "Up");
+    put("下", "Down");
+    put("右", "Right");
+    put("向前删除", "Forward delete");
+    put("已选", "Selected");
+    put("显示器", "Display");
+    put("声音", "Sound");
+    put("声音正被通话或其他应用占用", "A call or another app is using the speaker");
+    put("已打开", "On");
+    put("画质", "Quality");
+    put("复制电脑剪贴板", "Copy the computer's clipboard");
+    put("粘贴到电脑", "Paste to the computer");
+    put("连接信息", "Connection info");
+    put("手势说明", "Gestures");
+    put("网络跟不上画面，操作会有延迟。", "The network cannot keep up, so control will lag.");
+    put("轻点", "Tap");
+    put("在指针处单击，连点两下是双击", "Clicks at the pointer. Tap twice to double-click.");
+    put("单击，连点两下是双击", "Clicks. Tap twice to double-click.");
+    put("单指滑动", "One finger");
+    put("移动指针", "Moves the pointer");
+    put("滚动页面；画面放大后左右移动画面", "Scrolls the page. Moves an enlarged picture sideways.");
+    put("双指滑动", "Two fingers");
+    put("滚动页面", "Scrolls the page");
+    put("双指捏合", "Pinch");
+    put("放大、缩小画面", "Zooms the picture");
+    put("长按", "Hold");
+    put("右键，按住再移动是拖拽", "Right-click. Hold and move to drag.");
+    put("双指轻点", "Two-finger tap");
+    put("控制按钮", "Controls");
+    put(
+        "几秒后淡出，点角上的状态图标或按返回键再显示",
+        "Fade after a few seconds. Tap the status icon in the corner or press Back to show them.");
+    put("知道了", "Got it");
+    put(
+        "演示里没有远程桌面，连上自己的电脑后可用",
+        "The demo has no remote desktop. Connect your own computer to use it.");
+    put("电脑没有可以显示的屏幕", "The computer has no display to show");
+    put(
+        "电脑没有回应。macOS 可能在问是否允许读取剪贴板，请在电脑上点允许后再试",
+        "No answer. macOS may be asking whether the clipboard can be read. Allow it on the computer and try again.");
+    put(
+        "电脑剪贴板里是密码管理器标记的内容，没有复制",
+        "The computer's clipboard holds something a password manager marked. It was not copied.");
+    put("电脑剪贴板里没有文字", "The computer's clipboard has no text");
+    put("手机没有接受这段文字", "The phone did not take this text");
+    put("内容太长，只复制了前 256 KB", "The text is long. Only the first 256 KB were copied.");
+    put("已复制到手机", "Copied to the phone");
+    put("手机剪贴板里没有文字", "The phone's clipboard has no text");
+    put("内容太长，一次最多 256 KB", "The text is too long. 256 KB at most.");
+    put("已放进电脑剪贴板，按 ⌘V 粘贴", "On the computer's clipboard. Press ⌘V to paste.");
+    put("连接方式", "Connection");
+    put("往返延迟", "Round trip");
+    put("%d 毫秒", "%d ms");
+    put("流畅度", "Frame rate");
+    put("画面静止", "Still picture");
+    put("每秒 %d 帧", "%d fps");
+    put("已用流量", "Data used");
+    put("实时码率", "Bitrate");
+    put("丢弃的帧", "Dropped frames");
+    put("辅助功能", "Accessibility");
+    put("已授权", "Granted");
+    put("未授权", "Not granted");
+    put("高速中继", "Fast relay");
+    put("撤销", "Undo");
+    put("全选", "Select all");
+    put("切换应用", "Switch apps");
+    put("聚焦搜索", "Spotlight");
+    put("关闭窗口", "Close window");
+    put("截图", "Screenshot");
+    put("清晰", "Sharp");
+    put("省流量", "Data saver");
+    put("按显示器原本的清晰度，每秒 30 帧", "The display's own resolution, 30 fps");
+    put("画面较小，每秒 20 帧，最多约 0.7 GB/小时", "Smaller picture, 20 fps, about 0.7 GB an hour at most");
+    put("跟着网络调整，最高每秒 60 帧", "Follows the network, up to 60 fps");
+    put("回到手机，点重试", "Come back to the phone and tap Retry");
+    put("手机没有网络", "The phone is offline");
+    put("网络恢复后会自动重新连接。", "It reconnects by itself once the network is back.");
+    put("检查 Wi-Fi 或蜂窝数据", "Check Wi-Fi or mobile data");
+    put("连不上电脑", "Cannot reach the computer");
+    put("电脑可能在睡眠、关机，或者没有联网。", "It may be asleep, off or without a network.");
+    put("唤醒电脑，确认它能上网", "Wake the computer and check that it is online");
+    put("确认电脑上的 Alcove 开着", "Check that Alcove is open on the computer");
+    put("手机和电脑连不成直连", "No direct connection to the computer");
+    put(
+        "聊天可以走中继，远程桌面的画面需要两边直接互连。",
+        "Chats can go over a relay. The remote desktop picture needs a direct connection.");
+    put("让手机和电脑连同一个 Wi-Fi", "Put the phone and the computer on the same Wi-Fi");
+    put("手机开着 VPN 的话，先关掉", "Turn off a VPN on the phone");
+    put("常在外面用，可以在电脑上配置高速中继", "If you are often away, set up the fast relay on the computer");
+    put("电脑没有允许录屏", "The computer does not allow screen recording");
+    put(
+        "macOS 需要你允许 Alcove 录制屏幕，手机才看得到画面。",
+        "macOS has to allow Alcove to record the screen before the phone can show it.");
+    put("在电脑上打开 Alcove 的「设置 › 设备」", "On the computer, open Settings › Devices in Alcove");
+    put("在「远程桌面权限」里给「屏幕录制」添加权限", "Under remote desktop permissions, grant Screen Recording");
+    put("电脑上的 Alcove 需要更新", "Alcove on the computer needs an update");
+    put("这个版本还没有远程桌面要用的功能。", "This version lacks what remote desktop needs.");
+    put("在电脑上把 Alcove 更新到最新版", "Update Alcove on the computer");
+    put("这台电脑不支持远程桌面", "This computer does not support remote desktop");
+    put("远程桌面需要 macOS 13 或更新版本的 Mac。", "Remote desktop needs a Mac with macOS 13 or later.");
+    put("电脑不允许这部手机操作", "The computer does not let this phone take control");
+    put(
+        "可以在电脑上 Alcove 的「设置 › 设备」里修改。",
+        "Change it on the computer in Alcove, under Settings › Devices.");
+    put("手机解不开这路画面", "This phone cannot decode the picture");
+    put("画面对这部手机来说可能太大了。", "It may be too large for this phone.");
+    put("把画质换成「省流量」再试", "Switch the quality to Data saver and try again");
+    put("无法建立远程桌面连接", "Cannot start remote desktop");
+    put("电脑上的屏幕共享没有启动起来。", "Screen sharing did not start on the computer.");
+    put("点重试", "Tap Retry");
+    put("还是不行，就在电脑上重新打开 Alcove", "If that does not help, reopen Alcove on the computer");
+    put("正常", "OK");
+    put("有问题", "Problem");
   }
 }

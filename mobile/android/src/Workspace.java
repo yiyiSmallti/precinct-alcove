@@ -17,8 +17,6 @@ final class Workspace {
   String runtime, permission;
   boolean recent;
   int group;
-  String liveId = "", partial = "";
-  TextView stream;
   String openBot;
   LinearLayout botBody;
 
@@ -79,9 +77,7 @@ final class Workspace {
     searching = false;
     editing = null;
     runtime = permission = openBot = null;
-    stream = null;
     botBody = null;
-    liveId = partial = "";
     group = 0;
   }
 
@@ -409,8 +405,12 @@ final class Workspace {
   void results(LinearLayout box, List<JSONObject> ts) {
     if (a.cached()) {
       a.gap(box, 8);
-      a.label(box, tr("会话要连上电脑后才会显示。现在可以先写新会话，连上后自动发送。"));
-      return;
+      a.label(
+          box,
+          ts.isEmpty()
+              ? tr("会话要连上电脑后才会显示。现在可以先写新会话，连上后自动发送。")
+              : tr("这里只有保存在手机上的最近会话。现在也可以写新消息，连上后自动发送。"));
+      if (ts.isEmpty()) return;
     }
     a.pc.section(box, tr("会话  ") + ts.size());
     for (JSONObject t : ts.subList(0, Math.min(a.limit, ts.size()))) item(box, t);
@@ -713,57 +713,10 @@ final class Workspace {
 
   void event(JSONObject push) {
     if (openBot != null && openBot.equals(push.optString("botId"))) history(openBot);
-    if (a.session == null || !a.project.equals(push.optString("workspaceId"))) return;
-    JSONObject ev = push.optJSONObject("event"), p = ev == null ? null : ev.optJSONObject("Params");
-    if (p == null || !a.session.equals(p.optString("sessionId"))) return;
-    JSONObject e = p.optJSONObject("event");
-    if (e == null) return;
-    String type = e.optString("type");
-    if (!liveId.equals(a.session)) {
-      partial = "";
-      liveId = a.session;
-    }
-    if (type.equals("assistant/live-chunk")) {
-      JSONObject data = e.optJSONObject("data"),
-          chunk = data == null ? null : data.optJSONObject("chunk");
-      if (chunk != null
-          && chunk.optString("type").equals("text-delta")
-          && partial.length() < 128000) partial += chunk.optString("text");
-    } else if (type.equals("assistant/message") || type.equals("turn/end")) partial = "";
-    if (stream != null) {
-      stream.setText(partial);
-      stream.setVisibility(partial.isEmpty() ? View.GONE : View.VISIBLE);
-    }
   }
 
-  void synced() {
-    if (a.session == null || !a.session.equals(liveId)) {
-      partial = "";
-      stream = null;
-    }
-  }
-
-  void live(LinearLayout v, List<JSONObject> entries) {
-    stream = a.text(partial, a.prefs.chatSize(), a.INK, false);
-    stream.setLineSpacing(a.dp(a.prefs.lineGap(5)), 1);
-    if (partial.isEmpty()) stream.setVisibility(View.GONE);
-    a.fill(v, stream);
-    if (a.running(a.session) && !needs(a.session)) {
-      LinearLayout now = a.row();
-      now.addView(new Orb(a, Orb.now(entries), a.dark), a.dp(20), a.dp(20));
-      a.pc.gap(now, 8);
-      a.label(now, tr("正在执行…"));
-      a.fill(v, now);
-    }
-  }
-
-  void stats(LinearLayout v, List<JSONObject> all) {
-    List<JSONObject> steps = new ArrayList<>();
-    for (JSONObject e : all) {
-      if ("user".equals(e.optString("kind"))) steps.clear();
-      if ("tool".equals(e.optString("kind"))) steps.add(e);
-    }
-    if (steps.isEmpty()) return;
+  // What the last turn did, in numbers.
+  void steps(LinearLayout v, List<JSONObject> steps) {
     int errors = 0, pending = 0;
     for (JSONObject e : steps)
       if (e.optBoolean("isError")) errors++;

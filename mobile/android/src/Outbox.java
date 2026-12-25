@@ -9,7 +9,8 @@ import org.json.*;
 // Drafts and messages written while the computer was away. A message goes only
 // to the computer key it was written for, with the permission shown at the time.
 // One that failed, or that this run did not write, waits for a tap: the computer
-// may already have it.
+// may already have it. Only a computer that takes a message once, by its id, is
+// sent it again without asking.
 final class Outbox {
   static final int MAX_QUEUE = 50, MAX_DRAFTS = 200, MAX_TEXT = 100_000;
   // Reasons an item waits, kept as codes so they follow the display language.
@@ -19,7 +20,8 @@ final class Outbox {
     final String id, computer, pub, workspace, session, runtime, permission, text;
     final JSONArray files; // names only, the contents are in their own file
     final long at;
-    boolean paused, saving;
+    // once: the first try went to a computer that knows a repeat by its id.
+    boolean paused, saving, once;
     String problem = "";
 
     Item(
@@ -46,7 +48,8 @@ final class Outbox {
     }
 
     JSONObject params(JSONArray attachments) {
-      JSONObject p = obj("workspaceId", workspace, "text", text, "mode", "queue");
+      JSONObject p =
+          obj("workspaceId", workspace, "text", text, "mode", "queue", "messageId", id);
       try {
         if (!session.isEmpty()) p.put("sessionId", session);
         else p.put("runtimeKind", runtime).put("permission", permission);
@@ -59,6 +62,8 @@ final class Outbox {
   }
 
   private final LinkedHashMap<String, String> drafts = new LinkedHashMap<>();
+  // The files that hold the attachments of a draft, by its key.
+  final LinkedHashMap<String, String> attached = new LinkedHashMap<>();
   final List<Item> queue = new ArrayList<>();
 
   static String key(String computer, String workspace, String session) {
@@ -118,8 +123,10 @@ final class Outbox {
   }
 
   int draftCount(String computer) {
+    Set<String> all = new HashSet<>(drafts.keySet());
+    all.addAll(attached.keySet());
     int n = 0;
-    for (String k : drafts.keySet()) if (k.startsWith(computer + "|")) n++;
+    for (String k : all) if (k.startsWith(computer + "|")) n++;
     return n;
   }
 
@@ -132,12 +139,31 @@ final class Outbox {
 
   // Mark the message before sending: if the app dies mid-request, the next run
   // must ask before sending it again.
-  void uncertain(String id) {
+  void uncertain(String id, boolean once) {
     pause(id, UNSURE);
+    Item i = find(id);
+    if (i != null) i.once = once;
+  }
+
+  // Messages cut off on their way to a computer that takes each once go again.
+  boolean again(String computer, String pub) {
+    boolean any = false;
+    for (Item i : queue)
+      if (i.paused
+          && i.once
+          && i.problem.equals(UNSURE)
+          && i.computer.equals(computer)
+          && i.pub.equals(pub)) {
+        i.paused = false;
+        i.problem = "";
+        any = true;
+      }
+    return any;
   }
 
   void clear() {
     drafts.clear();
+    attached.clear();
     queue.clear();
   }
 
@@ -157,6 +183,9 @@ final class Outbox {
     for (Item i : queue) if (i.computer.equals(computer)) gone.add(i.id);
     queue.removeIf(i -> i.computer.equals(computer));
     drafts.keySet().removeIf(k -> k.startsWith(computer + "|"));
+    for (Map.Entry<String, String> f : attached.entrySet())
+      if (f.getKey().startsWith(computer + "|")) gone.add(f.getValue());
+    attached.keySet().removeIf(k -> k.startsWith(computer + "|"));
     return gone;
   }
 
@@ -176,8 +205,10 @@ final class Outbox {
               "files", i.files,
               "at", i.at,
               "paused", i.paused,
+              "once", i.once,
               "problem", i.problem));
-    return obj("drafts", new JSONObject(drafts), "queue", list);
+    return obj(
+        "drafts", new JSONObject(drafts), "attached", new JSONObject(attached), "queue", list);
   }
 
   void restore(JSONObject saved) throws JSONException {
@@ -186,6 +217,12 @@ final class Outbox {
       String k = it.next();
       drafts.put(k, d.getString(k));
     }
+    JSONObject files = saved.optJSONObject("attached");
+    if (files != null)
+      for (Iterator<String> it = files.keys(); it.hasNext(); ) {
+        String k = it.next();
+        attached.put(k, files.getString(k));
+      }
     for (JSONObject o : Rules.rows(saved, "queue")) {
       Item i =
           new Item(
@@ -200,6 +237,7 @@ final class Outbox {
               o.getJSONArray("files"),
               o.getLong("at"));
       i.paused = true;
+      i.once = o.optBoolean("once");
       i.problem = o.optBoolean("paused") ? o.optString("problem") : RESTARTED;
       queue.add(i);
     }

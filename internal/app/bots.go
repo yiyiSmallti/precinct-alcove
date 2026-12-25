@@ -1848,7 +1848,15 @@ func (a *App) cardSay(c board.Card, text, kind string) {
 		if c.Project != nil {
 			issue = c.Project.IssueID
 		}
-		a.alertIssue(kind, TaskSessionID(BoardPlugin, c.ID), issue, mesh.IssueCard, text)
+		push := "任务交付了，等组织评审"
+		if kind == mesh.AlertFollowUp {
+			push = "任务收到修改意见，接着改"
+		}
+		al := mesh.TaskAlert{Message: text, Push: push, Kind: kind, Session: TaskSessionID(BoardPlugin, c.ID)}
+		if issue != "" {
+			al.Issue, al.IssueStep = issue, mesh.IssueCard
+		}
+		a.sendAlert(al)
 	}
 }
 

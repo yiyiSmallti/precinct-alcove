@@ -53,8 +53,11 @@ enum Pc {
     static func installAppearance() {
         let a = UINavigationBarAppearance()
         a.configureWithDefaultBackground()
-        a.largeTitleTextAttributes = [.font: serif(30, .semibold), .foregroundColor: inkUI]
-        a.titleTextAttributes = [.font: serif(17, .semibold), .foregroundColor: inkUI]
+        a.largeTitleTextAttributes = [.font: UIFontMetrics(forTextStyle: .largeTitle).scaledFont(for: serif(30, .semibold), maximumPointSize: 44),
+                                      .foregroundColor: inkUI]
+        // The bar keeps its height, so its title grows only a little.
+        a.titleTextAttributes = [.font: UIFontMetrics(forTextStyle: .headline).scaledFont(for: serif(17, .semibold), maximumPointSize: 22),
+                                 .foregroundColor: inkUI]
         let bar = UINavigationBar.appearance()
         bar.standardAppearance = a
         bar.compactAppearance = a
@@ -84,10 +87,8 @@ private extension UIColor {
 }
 
 extension Font {
-    /// The agent's question on a new conversation: serif, 28.
-    static let pcDisplay = Font.system(size: 28, weight: .semibold, design: .serif)
-    /// The agent's greeting on the new page: serif, 30.
-    static let pcGreeting = Font.system(size: 30, weight: .semibold, design: .serif)
+    /// The heads of the pairing pages: serif, 28.
+    static let pcGreeting = Font.system(.title, design: .serif).weight(.semibold)
     /// Page heads and dialog titles: serif.
     static let pcTitle = Font.system(.title2, design: .serif).weight(.semibold)
     /// Empty states and sheet heads (19).
@@ -96,6 +97,52 @@ extension Font {
     static let pcLabel = Font.subheadline.weight(.semibold)
     static let pcMono = Font.system(.footnote, design: .monospaced)
     static let pcMonoSmall = Font.system(.caption, design: .monospaced)
+}
+
+private struct ScaledFont: ViewModifier {
+    @ScaledMetric var size: CGFloat
+    var weight: Font.Weight
+    var design: Font.Design
+
+    init(_ size: CGFloat, _ weight: Font.Weight, _ design: Font.Design, _ style: Font.TextStyle) {
+        _size = ScaledMetric(wrappedValue: size, relativeTo: style)
+        self.weight = weight
+        self.design = design
+    }
+
+    func body(content: Content) -> some View { content.font(.system(size: size, weight: weight, design: design)) }
+}
+
+extension View {
+    /// A size no text style has, following the system's text size.
+    func scaledFont(_ size: CGFloat, weight: Font.Weight = .regular, design: Font.Design = .default,
+                    relativeTo style: Font.TextStyle = .body) -> some View {
+        modifier(ScaledFont(size, weight, design, style))
+    }
+
+    /// For a round button that keeps its size: held at the largest text
+    /// sizes, it shows large in the middle of the screen, as bar buttons do.
+    func largeSymbol(_ title: LocalizedStringKey, _ symbol: String) -> some View {
+        accessibilityShowsLargeContentViewer { Label(title, systemImage: symbol) }
+    }
+}
+
+/// A row whose parts go under one another at the accessibility text sizes,
+/// where side by side they would leave each other no width.
+struct FlexRow<Content: View>: View {
+    var spacing: CGFloat = 12
+    @ViewBuilder var content: Content
+    @Environment(\.dynamicTypeSize) private var type
+
+    var body: some View {
+        if type.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 6) { content }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            HStack(spacing: spacing) { content }
+        }
+    }
 }
 
 // MARK: - Status
@@ -273,7 +320,8 @@ struct Banner<Actions: View>: View {
                 }
             }
             .font(.subheadline)
-            .frame(width: 16)
+            .frame(minWidth: 16)
+            .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(text).font(.subheadline).foregroundStyle(Pc.ink).fixedSize(horizontal: false, vertical: true)
@@ -305,8 +353,9 @@ struct EmptyState<Action: View>: View {
     var body: some View {
         VStack(spacing: 10) {
             Image(systemName: symbol)
-                .font(.system(size: 34, weight: .light))
+                .scaledFont(34, weight: .light, relativeTo: .title)
                 .foregroundStyle(Pc.ink3)
+                .accessibilityHidden(true)
                 .padding(.bottom, 4)
             Text(LocalizedStringKey(title)).font(.pcEmptyTitle).foregroundStyle(Pc.ink)
             Text(LocalizedStringKey(text))
@@ -434,11 +483,11 @@ struct IndexMark: View {
     enum Phase { case idle, working, waiting, done, stopped }
     var phase: Phase
     var size: CGFloat = 16
-    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.effectsEnabled) private var motion
 
     var body: some View {
         Group {
-            if still || phase == .idle || phase == .done || phase == .stopped {
+            if !motion || phase == .idle || phase == .done || phase == .stopped {
                 Canvas { ctx, sz in draw(ctx, sz, t: 2.4) }
             } else {
                 TimelineView(.animation) { tl in

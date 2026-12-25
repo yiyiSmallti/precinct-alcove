@@ -79,6 +79,7 @@ struct WorkspaceAvatar: View {
             .foregroundStyle(Pc.ink2)
             .frame(width: size, height: size)
             .background(surface, in: RoundedRectangle(cornerRadius: Pc.rControl, style: .continuous))
+            .accessibilityHidden(true)
     }
 }
 
@@ -88,12 +89,12 @@ struct RuntimeRow: View {
     @State private var confirming = false
 
     var body: some View {
-        HStack(spacing: 12) {
+        FlexRow {
             AgentAvatar(agent: model.contact(for: AppModel.agentKey(kind: runtime.key.Kind)), size: 32)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     Text(model.runtimeTitle(runtime.key.Kind)).font(.body.weight(.medium)).foregroundStyle(Pc.ink)
-                    if runtime.pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Pc.ink3) }
+                    if runtime.pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Pc.ink3).accessibilityLabel("已固定") }
                 }
                 Text([model.workspace(of: runtime)?.name ?? runtime.key.Cwd, runtime.busy ? String(localized: "运行中") : String(localized: "空闲")].joined(separator: " · "))
                     .font(.footnote).foregroundStyle(Pc.ink3).lineLimit(1).truncationMode(.middle)
@@ -167,7 +168,7 @@ struct ApprovalCard: View {
                     Button(action: openTask) {
                         HStack(spacing: 2) {
                             Text(model.workspace(approval.workspaceId)?.name ?? String(localized: "任务")).lineLimit(1)
-                            Image(systemName: "chevron.right")
+                            Image(systemName: "chevron.right").accessibilityHidden(true)
                         }
                         .font(.caption)
                         .foregroundStyle(Pc.ink3)
@@ -387,6 +388,7 @@ struct QuestionSheet: View {
         return HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: on ? (multi ? "checkmark.square.fill" : "largecircle.fill.circle") : (multi ? "square" : "circle"))
                 .foregroundStyle(on ? Pc.accent : Pc.ink3)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(opt.label).foregroundStyle(Pc.ink)
                 if let d = opt.description, !d.isEmpty { Text(d).font(.footnote).foregroundStyle(Pc.ink3) }
@@ -435,7 +437,7 @@ private struct NoticeBanner: ViewModifier {
         content.overlay(alignment: .top) {
             if let n = model.notice {
                 HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "exclamationmark.triangle").foregroundStyle(Pc.danger)
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(Pc.danger).accessibilityHidden(true)
                     Text(n).font(.subheadline).foregroundStyle(Pc.ink).frame(maxWidth: .infinity, alignment: .leading)
                     Button {
                         withAnimation(.easeIn(duration: 0.1)) { model.notice = nil }
@@ -582,14 +584,14 @@ struct ReviewPage: View {
     private func fileCard(_ f: DiffFile) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Image(systemName: "doc.text").font(.caption).foregroundStyle(Pc.ink3)
+                Image(systemName: "doc.text").font(.caption).foregroundStyle(Pc.ink3).accessibilityHidden(true)
                 Text(f.path).font(.pcMonoSmall.weight(.medium)).foregroundStyle(Pc.ink).lineLimit(1).truncationMode(.head)
                 Spacer(minLength: 4)
                 if f.added > 0 { Text("+\(f.added)").font(.caption.monospacedDigit()).foregroundStyle(Pc.done) }
                 if f.removed > 0 { Text("−\(f.removed)").font(.caption.monospacedDigit()).foregroundStyle(Pc.danger) }
             }
             .padding(.horizontal, 12)
-            .frame(height: 38)
+            .frame(minHeight: 38)
             Rectangle().fill(Pc.line).frame(height: 1 / UIScreen.main.scale)
             if f.binary == true || f.tooBig == true {
                 Text(f.binary == true ? "二进制文件，不显示内容" : "改动太大，请在电脑上查看")
@@ -617,13 +619,13 @@ struct ReviewPage: View {
             let on = picked(path, r.number)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(r.number > 0 ? "\(r.number)" : "")
-                    .font(.system(size: 11, design: .monospaced))
+                    .scaledFont(11, design: .monospaced, relativeTo: .caption)
                     .foregroundStyle(Pc.ink3)
-                    .frame(width: 30, alignment: .trailing)
+                    .frame(minWidth: 30, alignment: .trailing)
                 Text(hunk ? t : (add ? "+" : del ? "−" : " "))
                     .font(.pcMonoSmall)
                     .foregroundStyle(add ? Pc.done : del ? Pc.danger : Pc.ink3)
-                    .frame(width: hunk ? nil : 10, alignment: .leading)
+                    .frame(minWidth: hunk ? nil : 10, alignment: .leading)
                     .lineLimit(hunk ? 1 : nil)
                 if !hunk {
                     Text(t.isEmpty ? " " : String(t.dropFirst()))
@@ -650,8 +652,9 @@ struct ReviewPage: View {
         let draft = c.sentAt == nil
         return HStack(alignment: .top, spacing: 10) {
             Image(systemName: draft ? "text.bubble" : "checkmark.bubble")
-                .font(.system(size: 14)).foregroundStyle(draft ? Pc.accent : Pc.ink3)
-                .frame(width: 18)
+                .scaledFont(14, relativeTo: .subheadline).foregroundStyle(draft ? Pc.accent : Pc.ink3)
+                .frame(minWidth: 18)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(location(c)).font(.pcMonoSmall).foregroundStyle(Pc.ink3).lineLimit(1).truncationMode(.head)
@@ -710,6 +713,7 @@ struct ReviewPage: View {
                 .buttonStyle(.plain)
                 .disabled(empty)
                 .accessibilityLabel("添加评论")
+                .largeSymbol("添加评论", "plus")
             }
         }
         .padding(.horizontal, 16)
@@ -803,7 +807,7 @@ private struct EmptyHint: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            Image(systemName: icon).font(.system(size: 24)).foregroundStyle(Pc.ink3)
+            Image(systemName: icon).scaledFont(24, relativeTo: .title2).foregroundStyle(Pc.ink3).accessibilityHidden(true)
             Text(text).font(.footnote).foregroundStyle(Pc.ink3)
         }
         .frame(maxWidth: .infinity)

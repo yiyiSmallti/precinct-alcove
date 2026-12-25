@@ -120,6 +120,60 @@ final class Mailbox {
         });
   }
 
+  // Attachments of a draft, under a name of their own so that a crash between
+  // the two writes leaves the ones before.
+  void attach(String key, List<Attachments.Item> files) {
+    if (broken || a.demo()) return;
+    String old = box.attached.get(key), name = files.isEmpty() ? null : "draft-" + UUID.randomUUID();
+    if (old == null && name == null) return;
+    if (old == null && box.attached.size() >= MAX_ATTACHED) {
+      a.toast(tr("带附件的草稿太多，这份的附件没有保存到手机"));
+      return;
+    }
+    if (name == null) box.attached.remove(key);
+    else box.attached.put(key, name);
+    byte[] data = snapshot();
+    a.disk.execute(
+        () -> {
+          try {
+            if (name != null) write(name, pack(files));
+            write("list", data);
+            if (old != null) new File(dir, old).delete();
+          } catch (Exception e) {
+            a.ui.post(() -> a.toast(tr("草稿没有保存，请检查手机存储空间")));
+          }
+        });
+  }
+
+  private static final int MAX_ATTACHED = 8;
+
+  // The attachments of this computer's drafts, by draft.
+  void attached(String computer, Consumer<Map<String, List<Attachments.Item>>> found) {
+    if (broken) return;
+    Map<String, String> names = new LinkedHashMap<>();
+    for (Map.Entry<String, String> f : box.attached.entrySet())
+      if (f.getKey().startsWith(computer + "|")) names.put(f.getKey(), f.getValue());
+    if (names.isEmpty()) return;
+    a.disk.execute(
+        () -> {
+          Map<String, List<Attachments.Item>> all = new LinkedHashMap<>();
+          for (Map.Entry<String, String> f : names.entrySet())
+            try {
+              byte[] raw = vault.open(Files.readAllBytes(new File(dir, f.getValue()).toPath()));
+              List<Attachments.Item> items = new ArrayList<>();
+              JSONArray list = unpack(raw);
+              for (JSONObject o : Rules.rows(obj("files", list), "files"))
+                items.add(
+                    Attachments.item(
+                        o.optString("name"), Base64.getDecoder().decode(o.optString("data"))));
+              all.put(f.getKey(), items);
+            } catch (Exception ignored) {
+              // The text of the draft is still there.
+            }
+          a.ui.post(() -> found.accept(all));
+        });
+  }
+
   static byte[] pack(List<Attachments.Item> files) throws IOException {
     ByteArrayOutputStream raw = new ByteArrayOutputStream();
     DataOutputStream out = new DataOutputStream(raw);
@@ -133,9 +187,12 @@ final class Mailbox {
   }
 
   private JSONArray unpack(Outbox.Item item) throws Exception {
+    if (item.files.length() == 0) return new JSONArray();
+    return unpack(vault.open(Files.readAllBytes(new File(dir, item.id).toPath())));
+  }
+
+  private static JSONArray unpack(byte[] raw) throws IOException {
     JSONArray list = new JSONArray();
-    if (item.files.length() == 0) return list;
-    byte[] raw = vault.open(Files.readAllBytes(new File(dir, item.id).toPath()));
     DataInputStream in = new DataInputStream(new ByteArrayInputStream(raw));
     for (int n = in.readInt(); n > 0; n--) {
       String name = in.readUTF();
@@ -182,7 +239,10 @@ final class Mailbox {
   void drain() {
     Remote r = a.remote;
     if (sending != null || r == null || !r.alive() || a.demo() || !a.synced() || !a.full()) return;
-    Outbox.Item item = box.next(a.computer(), a.desktop.optString("pub"));
+    String pub = a.desktop.optString("pub");
+    boolean once = a.state.optBoolean("sendOnce");
+    if (once) box.again(a.computer(), pub);
+    Outbox.Item item = box.next(a.computer(), pub);
     if (item == null) return;
     String refused = a.unavailable(item);
     if (refused != null) {
@@ -193,7 +253,7 @@ final class Mailbox {
       return;
     }
     sending = item.id;
-    box.uncertain(item.id);
+    box.uncertain(item.id, once);
     byte[] saved = snapshot();
     render();
     a.disk.execute(
@@ -231,6 +291,7 @@ final class Mailbox {
                 a.ui.post(
                     () -> {
                       sending = null;
+                      boolean cut = Outbox.UNSURE.equals(failed);
                       if (failed == null) {
                         drop(item.id);
                         if (a.remote == r) a.refresh(false);
@@ -239,7 +300,8 @@ final class Mailbox {
                         flush();
                         render();
                       }
-                      drain();
+                      // Not over the connection that just failed it.
+                      if (!cut || r.alive()) drain();
                     });
               });
         });
@@ -281,6 +343,7 @@ final class Mailbox {
     if (i.saving) return tr("正在保存…");
     if (!i.paused) return tr("连上电脑后自动发送");
     if (i.problem.equals(Outbox.RESTARTED)) return tr("应用重启过，点「发送」后才会发出");
+    if (i.problem.equals(Outbox.UNSURE) && i.once) return tr("发送时连接断了，连上后自动重发，不会重复");
     if (i.problem.equals(Outbox.UNSURE)) return tr("发送时连接断了，电脑可能已经收到。请先看一眼会话");
     return i.problem;
   }
@@ -335,7 +398,7 @@ final class Mailbox {
       text.setMaxLines(6);
       a.fill(card, text);
     }
-    for (int n = 0; n < i.files.length(); n++) a.label(card, "⌁ " + i.files.optString(n));
+    for (int n = 0; n < i.files.length(); n++) a.label(card, tr("附件") + " · " + i.files.optString(n));
     a.label(card, problem(i));
     LinearLayout actions = a.row();
     boolean busy = i.saving || i.id.equals(sending);
@@ -354,7 +417,7 @@ final class Mailbox {
                       render();
                       drain();
                     };
-                if (i.problem.equals(Outbox.UNSURE))
+                if (i.problem.equals(Outbox.UNSURE) && !i.once)
                   a.controls.confirm(tr("再发一次？"), tr("电脑可能已经收到这条消息，再发会重复。"), go);
                 else go.run();
               }));

@@ -23,7 +23,7 @@ final class MobileEffects {
     a.pad(row, 6, 5);
     input.setBackground(null);
     a.pad(input, 4, 5);
-    input.setMinHeight(a.dp(42));
+    input.setMinHeight(a.dp(48));
     input.setHintTextColor(a.subtle);
     input.setOnFocusChangeListener(
         (v, focus) -> row.setForeground(focus ? new FocusBeam(a, row) : null));

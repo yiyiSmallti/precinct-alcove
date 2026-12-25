@@ -6,6 +6,7 @@ final class MobileMail {
     private(set) var store = MessageOutbox()
     private(set) var sending: UUID?
     private var timer: Task<Void, Never>?
+    private var again: Task<Void, Never>?
     private let archive = MailArchive(url: URL.applicationSupportDirectory.appending(path: "MobileMail/messages.plist"))
     private(set) var storageError: String?
     private(set) var ready = false
@@ -65,22 +66,30 @@ final class MobileMail {
         }
     }
 
-    func flush() {
+    func flush() { Task { await persist() } }
+
+    /// Returns once the messages are saved, or could not be.
+    func persist() async {
         guard ready else { return }
         timer?.cancel()
         revision += 1
         let version = revision
         let snapshot = store
         let background = UIApplication.shared.beginBackgroundTask(withName: "Save messages")
-        Task {
-            defer { if background != .invalid { UIApplication.shared.endBackgroundTask(background) } }
-            do {
-                try await archive.write(snapshot, revision: version)
-                if revision == version { storageError = nil }
-            } catch {
-                if revision == version { storageError = error.localizedDescription }
-            }
+        defer { if background != .invalid { UIApplication.shared.endBackgroundTask(background) } }
+        do {
+            try await archive.write(snapshot, revision: version)
+            if revision == version { storageError = nil }
+        } catch {
+            if revision == version { storageError = error.localizedDescription }
         }
+    }
+
+    /// Waits a moment for the saved messages to be read.
+    func becomeReady() async -> Bool {
+        load()
+        for _ in 0..<30 where !ready { try? await Task.sleep(for: .milliseconds(100)) }
+        return ready
     }
 
     func forget(_ id: String) {
@@ -92,10 +101,23 @@ final class MobileMail {
         flush()
     }
 
-    func enqueue(_ draft: ChatDraft, at address: ChatAddress, defaultPermission: String) {
+    /// failure: the message was tried under id already, attempt says where,
+    /// and got that error.
+    func enqueue(_ draft: ChatDraft, at address: ChatAddress, defaultPermission: String, id: UUID = UUID(),
+                 attempt: SendAttempt = .waiting, failure: Error? = nil) {
         guard ready else { return }
-        store.enqueue(draft, at: address, defaultPermission: defaultPermission)
+        store.enqueue(draft, at: address, defaultPermission: defaultPermission, id: id, attempt: attempt)
+        if let failure, attempt != .waiting { store.failed(id, refused: MessageOutbox.refused(failure)) }
         flush()
+    }
+
+    /// Tries again shortly, for a send cut off while still connected.
+    private func drainSoon(_ model: AppModel) {
+        again?.cancel()
+        again = Task {
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled { drain(model) }
+        }
     }
 
     func resolve(_ item: OutgoingMessage, retry: Bool, model: AppModel) {
@@ -111,12 +133,16 @@ final class MobileMail {
 
     func drain(_ model: AppModel) {
         guard sending == nil, let host = model.active, !model.pairingReview.holds(host.id), model.synced, !model.readOnly,
-              let item = store.next(for: host.id, publicKey: host.publicKey),
+              let item = store.next(for: host.id, publicKey: host.publicKey, sendOnce: model.snapshot?.sendOnce == true),
               let address = item.destination else { return }
         let id = host.id
         sending = item.id
         Task {
-            defer { sending = nil; drain(model) }
+            var cutOff = false
+            defer {
+                sending = nil
+                if cutOff { drainSoon(model) } else { drain(model) }
+            }
             guard model.activeID == id, model.active?.publicKey == address.publicKey,
                   model.synced, !model.readOnly, store.queue.contains(where: { $0.id == item.id }) else { return }
             do {
@@ -124,14 +150,19 @@ final class MobileMail {
                     guard let task = model.task(address.workspace, sid), !task.isHandedOff, task.terminal == nil
                     else { throw AlcoveError.refused(String(localized: "会话已不可用")) }
                 }
-                _ = try await model.live().deliver(item.draft, to: address, queued: true)
+                let session = try model.live()
+                // Known on disk before it leaves, should the app end meanwhile.
+                store.sending(item.id, once: model.snapshot?.sendOnce == true)
+                await persist()
+                _ = try await session.deliver(item.draft, to: address, queued: true, messageID: item.id)
                 store.remove(item.id)
                 flush()
                 if model.activeID == id { await model.refresh() }
             } catch {
-                store.pause(item.id, true)
+                store.failed(item.id, refused: MessageOutbox.refused(error))
                 flush()
-                model.report(error)
+                cutOff = store.queue.contains { $0.id == item.id && !$0.paused }
+                if !cutOff { model.report(error) }
             }
         }
     }
@@ -272,6 +303,7 @@ extension Composer {
             return
         }
         sending = true
+        let id = UUID()
         Task {
             defer { sending = false }
             guard model.activeID == address.desktop, model.active?.publicKey == address.publicKey else { return }
@@ -279,9 +311,9 @@ extension Composer {
                 let sid: String
                 if message.files.isEmpty {
                     sid = try await model.send(workspace: address.workspace, session: address.session, text: message.text,
-                                               runtimeKind: address.runtime, permission: address.permission)
+                                               runtimeKind: address.runtime, permission: address.permission, messageID: id)
                 } else {
-                    sid = try await model.live().deliver(message, to: address, queued: false).sessionId
+                    sid = try await model.live().deliver(message, to: address, queued: false, messageID: id).sessionId
                     await model.refresh()
                 }
                 guard destination == address else { return }
@@ -292,7 +324,19 @@ extension Composer {
                 if supportsMail { model.mail.save(ChatDraft(draft), at: address) }
                 if address.session == nil && draft.isEmpty { focused.wrappedValue = false }
                 sent(address.workspace, sid)
-            } catch { model.report(error) }
+            } catch {
+                // Cut off: whether it arrived is unknown. A computer that
+                // drops repeats gets it again by itself, under the same id.
+                if !MessageOutbox.refused(error), canQueue, model.sendsOnce(address.desktop) {
+                    model.mail.enqueue(message, at: address, defaultPermission: model.defaultPermission, id: id, attempt: .once, failure: error)
+                    if destination == address {
+                        if draft.hasPrefix(submitted) { draft = String(draft.dropFirst(submitted.count).drop { $0.isWhitespace }) }
+                        attachments = []
+                    }
+                    model.notice = String(localized: "发送中断，已放进待发送，连上后会自动重试，不会重复。")
+                    model.mail.drain(model)
+                } else { model.report(error) }
+            }
         }
     }
 }

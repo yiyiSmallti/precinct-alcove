@@ -210,6 +210,7 @@ private struct TerminalWaitRow: View {
                 .foregroundStyle(Pc.termInk)
                 .frame(width: 46, height: 46)
                 .background(Pc.term, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title.isEmpty ? info.programTitle : title).font(.body.weight(.medium)).foregroundStyle(Pc.ink).lineLimit(1)
                 Text([info.programTitle, model.place(info.workspaceId), info.why ?? String(localized: "等你按键")].filter { !$0.isEmpty }.joined(separator: " · "))

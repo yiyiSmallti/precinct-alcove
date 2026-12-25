@@ -87,8 +87,21 @@ func fakeRuntime() {
 			}
 			var p struct {
 				SessionID string `json:"sessionId"`
+				MessageID string `json:"messageId"`
 			}
 			json.Unmarshal(req.Params, &p)
+			// FAKE_PROMPT_LOG gets a line for each prompt; while the file
+			// FAKE_PROMPT_LOG.fail exists they are refused.
+			if f := os.Getenv("FAKE_PROMPT_LOG"); f != "" {
+				if _, err := os.Stat(f + ".fail"); err == nil {
+					send(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32000, "message": "refused"}})
+					continue
+				}
+				if fh, err := os.OpenFile(f, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+					fmt.Fprintf(fh, "%s\t%s\n", p.SessionID, p.MessageID)
+					fh.Close()
+				}
+			}
 			notify := func(method, key, value string) {
 				send(map[string]any{"jsonrpc": "2.0", "method": method, "params": map[string]string{"sessionId": p.SessionID, key: value}})
 			}

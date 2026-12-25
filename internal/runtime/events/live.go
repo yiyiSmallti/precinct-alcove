@@ -82,6 +82,67 @@ func (snap Snapshot) AllEntries() []Entry {
 	return all
 }
 
+// Page is the snapshot with only the entries from place start up to end of
+// AllEntries, the streaming ones placed anew among them. It shares the
+// entries with snap and changes nothing of it. The usage log, which has no
+// place in the conversation, is left out.
+func (snap Snapshot) Page(start, end int) Snapshot {
+	out := snap
+	out.UsageLog, out.Live = nil, nil
+	var live []LiveEntry
+	if snap.Live != nil {
+		live = snap.Live.Entries
+	}
+	from, to, liveFrom, liveTo := 0, 0, 0, 0
+	for n, i, l := 0, 0, 0; n <= end; n++ {
+		if n == start {
+			from, liveFrom = i, l
+		}
+		to, liveTo = i, l
+		switch { // as eachEntry orders them
+		case l < len(live) && (live[l].At <= n || i == len(snap.Entries)):
+			l++
+		case i < len(snap.Entries):
+			i++
+		}
+	}
+	out.Entries = slices.Clone(snap.Entries[from:to])
+	if out.Entries == nil {
+		out.Entries = []Entry{}
+	}
+	if snap.Live == nil {
+		return out
+	}
+	state := *snap.Live
+	state.Entries, state.Outputs = slices.Clone(live[liveFrom:liveTo]), nil
+	keep := func(call string) {
+		if text, ok := snap.Live.Outputs[call]; ok {
+			if state.Outputs == nil {
+				state.Outputs = map[string]string{}
+			}
+			state.Outputs[call] = text
+		}
+	}
+	for i := range state.Entries {
+		state.Entries[i].At = max(state.Entries[i].At-start, 0)
+		keep(state.Entries[i].Entry.CallID)
+	}
+	for i := range out.Entries {
+		keep(out.Entries[i].CallID)
+	}
+	out.Live = &state
+	return out
+}
+
+// Len is how many entries AllEntries has.
+func (snap Snapshot) Len() int {
+	n := len(snap.Entries)
+	if snap.Live != nil {
+		n += len(snap.Live.Entries)
+	}
+	return n
+}
+
 func (snap Snapshot) eachEntry(f func(Entry, *LiveEntry)) {
 	var live []LiveEntry
 	outputs := map[string]string{}

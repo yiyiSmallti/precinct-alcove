@@ -89,9 +89,13 @@ struct ActivityOrb: View {
     @Environment(\.effectsEnabled) private var motion
     var size: CGFloat
     var state: OrbState = .working
+    /// Off screen, or under another page, it holds still.
+    @State private var hidden = false
 
     var body: some View {
-        ThinkingOrb(state: state, size: .px20, paused: !motion, displaySize: size)
+        ThinkingOrb(state: state, size: .px20, paused: !motion || hidden, displaySize: size)
+            .onAppear { hidden = false }
+            .onDisappear { hidden = true }
             .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
@@ -183,6 +187,7 @@ struct PairEmblem: View {
 struct ConversationFilter: View {
     @Environment(\.effectsEnabled) private var motion
     @Environment(\.layoutDirection) private var direction
+    @Environment(\.dynamicTypeSize) private var type
     @Binding var recent: Bool
 
     var body: some View {
@@ -205,10 +210,14 @@ struct ConversationFilter: View {
 
     private func option(_ value: Bool, _ title: LocalizedStringKey, _ icon: String) -> some View {
         Button { recent = value } label: {
-            Label(title, systemImage: icon)
+            Group {
+                // Half the width holds the words alone at the largest sizes.
+                if type.isAccessibilitySize { Text(title).lineLimit(1).minimumScaleFactor(0.5) } else { Label(title, systemImage: icon) }
+            }
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(recent == value ? Pc.accent : Pc.ink2)
-                .padding(.vertical, 8).frame(maxWidth: .infinity, minHeight: 44)
+                .padding(.vertical, 8).padding(.horizontal, type.isAccessibilitySize ? 10 : 0)
+                .frame(maxWidth: .infinity, minHeight: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

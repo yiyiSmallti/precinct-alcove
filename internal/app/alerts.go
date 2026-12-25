@@ -19,9 +19,8 @@ type taskAlerts struct {
 	sync.Mutex
 	local   func(mesh.TaskAlert)
 	history []mesh.TaskAlert
-	targets map[string]pushTarget
 	issues  map[string]issueTold // by Issue id (issuenotice.go)
-	slots   chan struct{}
+	push    pushState
 }
 
 func (a *App) SetTaskAlertHandler(f func(mesh.TaskAlert)) {
@@ -42,6 +41,44 @@ func (a *App) alertAbout(kind, session, message string) {
 	a.sendAlert(mesh.TaskAlert{Message: message, Kind: kind, Session: session})
 }
 
+// alertIn is alertAbout for a session whose workspace is known.
+func (a *App) alertIn(ws, kind, session, message string) {
+	a.sendAlert(mesh.TaskAlert{Message: message, Kind: kind, Session: session, Workspace: ws})
+}
+
+// alertAsk is alertIn for an approval or question that waits for an answer.
+func (a *App) alertAsk(ws, kind, session, request, message string) {
+	a.sendAlert(mesh.TaskAlert{Message: message, Kind: kind, Session: session, Workspace: ws, Request: request})
+}
+
+// alertWorkspace finds the workspace of a session: the one its plugin was
+// let into, else the only one that lists it. "" when neither tells.
+func (a *App) alertWorkspace(session string) string {
+	if session == "" || a.Workspaces == nil || a.Tasks == nil {
+		return ""
+	}
+	a.loadGrants()
+	a.grantsMu.Lock()
+	for _, g := range a.grants {
+		if g.Session == session {
+			a.grantsMu.Unlock()
+			return g.Workspace
+		}
+	}
+	a.grantsMu.Unlock()
+	all, _ := a.Workspaces.All()
+	found := ""
+	for _, w := range all {
+		if _, ok := a.Tasks.Get(w.ID, session); ok {
+			if found != "" {
+				return ""
+			}
+			found = w.ID
+		}
+	}
+	return found
+}
+
 // alertIssue is alertAbout telling a step of the organisation's Issue
 // (issuenotice.go); issue "" for a task that is none.
 func (a *App) alertIssue(kind, session, issue, step, message string) {
@@ -57,6 +94,9 @@ func (a *App) sendAlert(item mesh.TaskAlert) {
 		return
 	}
 	item.ID, item.At = rand.Text(), a.now().UnixMilli()
+	if item.Workspace == "" {
+		item.Workspace = a.alertWorkspace(item.Session)
+	}
 	a.IssueTold(item.Issue, item.IssueStep)
 	a.alerts.Lock()
 	a.alerts.history = append([]mesh.TaskAlert{item}, a.alerts.history...)
@@ -178,27 +218,27 @@ func (a *App) alertEvent(id string, e alrt.Event) {
 		}
 		switch {
 		case followUp && index:
-			a.alertAbout(mesh.AlertFollowUp, sid, "Index：收到补充，接着处理。")
+			a.alertIn(ws, mesh.AlertFollowUp, sid, "Index：收到补充，接着处理。")
 		case followUp:
-			a.alertAbout(mesh.AlertFollowUp, sid, "任务收到补充")
+			a.alertIn(ws, mesh.AlertFollowUp, sid, "任务收到补充")
 		case index:
-			a.alertAbout(mesh.AlertStarted, sid, "Index：已收到任务，我开始处理了。")
+			a.alertIn(ws, mesh.AlertStarted, sid, "Index：已收到任务，我开始处理了。")
 		default:
-			a.alertAbout(mesh.AlertStarted, sid, "已收到新任务")
+			a.alertIn(ws, mesh.AlertStarted, sid, "已收到新任务")
 		}
 		return
 	}
 	switch ev.Data.Reason.Kind {
 	case "completed":
 		if index {
-			a.alertAbout(mesh.AlertDone, sid, "Index：这轮处理完了。")
+			a.alertIn(ws, mesh.AlertDone, sid, "Index：这轮处理完了。")
 		} else {
-			a.alertAbout(mesh.AlertDone, sid, "本轮处理已结束")
+			a.alertIn(ws, mesh.AlertDone, sid, "本轮处理已结束")
 		}
 	case "error":
-		a.alertAbout(mesh.AlertFailed, sid, "任务执行失败，打开任务查看原因")
+		a.alertIn(ws, mesh.AlertFailed, sid, "任务执行失败，打开任务查看原因")
 	case "aborted":
-		a.alertAbout(mesh.AlertStopped, sid, "任务已停止")
+		a.alertIn(ws, mesh.AlertStopped, sid, "任务已停止")
 	}
 }
 

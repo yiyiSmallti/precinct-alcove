@@ -33,6 +33,7 @@ public enum RemoteMethod {
     public static let screenStop = "remote.screen.stop"
     public static let screenKeyframe = "remote.screen.keyframe"
     public static let screenInput = "remote.screen.input"
+    public static let screenWindows = "remote.screen.windows"
 
     public static let notifyEvent = "remote.event"
     public static let notifyRuntimeExit = "remote.runtimeExit"
@@ -47,6 +48,7 @@ public enum RemoteMethod {
     public static let notifyScreenVideo = "remote.screen.video"
     public static let notifyScreenAudio = "remote.screen.audio"
     public static let notifyScreenState = "remote.screen.state"
+    public static let notifyScreenPulse = "remote.screen.pulse"
 }
 
 public struct DeviceInfo: Codable, Sendable, Equatable {
@@ -522,6 +524,8 @@ public struct TaskAlert: Codable, Sendable, Equatable, Identifiable {
     public var kind: String?
     /// It waits on the user although it has no kind.
     public var needsUser: Bool?
+    /// Where it happened, and the approval or question it asks for.
+    public var workspace, session, request, bot: String?
 }
 
 /// Mirrored state of the desktop (mesh.Snapshot).
@@ -547,6 +551,9 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
     public var terminalSessions: [TerminalSessionInfo]?
     public var pushAvailable: Bool = false
     public var taskAlerts: [TaskAlert] = []
+    /// The desktop sends a message it is given twice (the same messageId)
+    /// only once, so one whose send was cut off can go again by itself.
+    public var sendOnce = false
     public var capturedAt: Date?
 
     public var readOnly: Bool { role == "readonly" }
@@ -585,7 +592,7 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case device, role, scratchId, workspaces, tasks, pendingApprovals, pendingQuestions
-        case runningRuntimes, availableRuntimes, soul, credentials, models, settings, panelTasks, bots, terminalSessions, pushAvailable, taskAlerts, capturedAt
+        case runningRuntimes, availableRuntimes, soul, credentials, models, settings, panelTasks, bots, terminalSessions, pushAvailable, taskAlerts, sendOnce, capturedAt
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -608,6 +615,7 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
         try c.encodeIfPresent(terminalSessions, forKey: .terminalSessions)
         try c.encode(pushAvailable, forKey: .pushAvailable)
         try c.encode(taskAlerts, forKey: .taskAlerts)
+        try c.encode(sendOnce, forKey: .sendOnce)
         try c.encodeIfPresent(capturedAt, forKey: .capturedAt)
     }
 
@@ -634,14 +642,18 @@ public struct RemoteSnapshot: Codable, Sendable, Equatable {
         terminalSessions = try? c.decodeIfPresent([TerminalSessionInfo].self, forKey: .terminalSessions)
         pushAvailable = try c.decodeIfPresent(Bool.self, forKey: .pushAvailable) ?? false
         taskAlerts = try c.decodeIfPresent([TaskAlert].self, forKey: .taskAlerts) ?? []
+        sendOnce = try c.decodeIfPresent(Bool.self, forKey: .sendOnce) ?? false
         capturedAt = try c.decodeIfPresent(Date.self, forKey: .capturedAt)
     }
 }
 
 /// One entry of a saved transcript (events.Entry).
 public struct TranscriptEntryData: Codable, Sendable, Equatable {
+    /// Stays with the entry when its place in the conversation changes.
+    public var uid: String?
     public var kind: String
     public var text: String?
+    public var callId: String?
     public var toolName: String?
     public var args: String?
     public var result: String?
@@ -671,6 +683,19 @@ public struct TranscriptSnapshot: Codable, Sendable, Equatable {
 public struct TranscriptResponse: Codable, Sendable {
     public var snapshot: TranscriptSnapshot
     public var found: Bool
+    /// The desktop knows pages: start is where the entries sent begin among
+    /// the total. Without it everything was sent.
+    public var paged: Bool?
+    public var start, total: Int?
+    public var etag: String?
+    /// The entries of the etag asked with still hold; snapshot is empty.
+    public var unchanged: Bool?
+
+    /// The entries asked for by default, and how many come at a time.
+    public static let page = 60
+
+    /// The place of the first entry sent; 0 from a desktop without pages.
+    public var first: Int { paged == true ? max(0, start ?? 0) : 0 }
 }
 
 public struct TaskSendResponse: Codable, Sendable, Equatable {
@@ -717,6 +742,7 @@ public enum RemoteNotification: Sendable {
     case screenVideo(ScreenVideoPush)
     case screenAudio(ScreenAudioPush)
     case screenState(ScreenStatePush)
+    case screenPulse(ScreenPulse)
 
     /// Decodes one JSON-RPC notification line from the desktop.
     static func decode(method: String, line: Data) -> RemoteNotification? {
@@ -758,6 +784,8 @@ public enum RemoteNotification: Sendable {
             return params(ScreenAudioPush.self).map { .screenAudio($0) }
         case RemoteMethod.notifyScreenState:
             return params(ScreenStatePush.self).map { .screenState($0) }
+        case RemoteMethod.notifyScreenPulse:
+            return params(ScreenPulse.self).map { .screenPulse($0) }
         default:
             return nil
         }

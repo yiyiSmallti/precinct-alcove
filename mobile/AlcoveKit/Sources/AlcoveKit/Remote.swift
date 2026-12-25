@@ -318,19 +318,25 @@ public final class RemoteSession: @unchecked Sendable {
         try await rpc.call(RemoteMethod.snapshot, Optional<RPCConnection.Empty>.none, as: RemoteSnapshot.self)
     }
 
-    public func transcript(workspaceID: String, taskID: String) async throws -> TranscriptResponse {
-        struct P: Encodable { var workspaceId: String; var taskId: String }
-        return try await rpc.call(RemoteMethod.transcriptGet, P(workspaceId: workspaceID, taskId: taskID), as: TranscriptResponse.self)
+    /// A conversation: all of it, or its newest limit entries (those just
+    /// before entry before). etag is the one last received for the same
+    /// limit. A desktop without pages always answers with everything.
+    public func transcript(workspaceID: String, taskID: String, limit: Int? = nil, before: Int? = nil, etag: String? = nil) async throws -> TranscriptResponse {
+        struct P: Encodable { var workspaceId: String; var taskId: String; var limit, before: Int?; var etag: String? }
+        return try await rpc.call(RemoteMethod.transcriptGet, P(workspaceId: workspaceID, taskId: taskID, limit: limit, before: before, etag: etag),
+                                  as: TranscriptResponse.self)
     }
 
     /// Starts a task (sessionID nil) or continues one with a message.
     /// permission is a new task's tier (Permission.tiers); nil is the
-    /// desktop's default. A task continued keeps its own.
-    public func send(workspaceID: String, sessionID: String?, text: String, runtimeKind: String? = nil, permission: String? = nil) async throws -> TaskSendResponse {
-        struct P: Encodable { var workspaceId: String; var sessionId: String?; var text: String; var runtimeKind: String?; var permission: String? }
+    /// desktop's default. A task continued keeps its own. messageID stays the
+    /// same when the message is sent again (RemoteSnapshot.sendOnce).
+    public func send(workspaceID: String, sessionID: String?, text: String, runtimeKind: String? = nil, permission: String? = nil,
+                     messageID: UUID = UUID()) async throws -> TaskSendResponse {
+        struct P: Encodable { var workspaceId: String; var sessionId: String?; var text: String; var runtimeKind: String?; var permission: String?; var messageId: String }
         // Starting a runtime can take a while on a cold desktop.
         return try await rpc.call(RemoteMethod.taskSend,
-                                  P(workspaceId: workspaceID, sessionId: sessionID, text: text, runtimeKind: runtimeKind, permission: permission),
+                                  P(workspaceId: workspaceID, sessionId: sessionID, text: text, runtimeKind: runtimeKind, permission: permission, messageId: messageID.uuidString),
                                   as: TaskSendResponse.self, timeout: 120)
     }
 

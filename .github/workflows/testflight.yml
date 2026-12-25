@@ -12,7 +12,8 @@ name: testflight
 # Run by hand (workflow_dispatch) it builds and signs the same way but
 # uploads nothing: a dry run of a change to the build or to this workflow.
 # On a pull request that changes the app it only archives, with no key: a
-# check that the runner's Xcode still builds it.
+# check that the runner's Xcode still builds it, after AlcoveKit's
+# unit tests, which read the app's sources too (EnglishCoverageTests).
 #
 # Secrets, an App Store Connect API key (Users and Access › Integrations ›
 # Team Keys) with the Admin role, which signing with Apple's cloud managed
@@ -59,6 +60,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Use Xcode 27.2
         run: sudo xcode-select -s /Applications/Xcode_27.2.app && xcodebuild -version
+      - name: AlcoveKit unit tests
+        if: github.event_name == 'pull_request'
+        run: swift test --package-path mobile/AlcoveKit
       - name: Ensure Metal shaders can compile
         run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
       - name: Write the API key
@@ -100,7 +104,7 @@ jobs:
           set -euo pipefail
           push_args=(CODE_SIGNING_ALLOWED=NO)
           if [[ "$PUSH" == true ]]; then
-            push_args+=(CODE_SIGN_ENTITLEMENTS=Push.entitlements ALCOVE_APNS_ENVIRONMENT=production)
+            push_args+=(ALCOVE_APP_ENTITLEMENTS=Push.entitlements ALCOVE_APNS_ENVIRONMENT=production)
           fi
           xcodebuild "${push_args[@]}" -project mobile/ios/AlcoveMobile.xcodeproj -scheme AlcoveMobile -configuration Release \
             -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/AlcoveMobile.xcarchive" \
@@ -108,16 +112,27 @@ jobs:
             archive -quiet
       # An unsigned archive has no embedded entitlements for cloud signing
       # to preserve. Seed the app signature locally, without a developer cert.
-      - name: Embed push entitlement before distribution signing
-        if: github.event_name != 'pull_request' && vars.ALCOVE_APNS_ENABLED == 'true'
+      # The extensions come first: the app's signature covers theirs.
+      - name: Embed entitlements before distribution signing
+        if: github.event_name != 'pull_request'
+        env:
+          PUSH: ${{ vars.ALCOVE_APNS_ENABLED }}
         run: |
           set -euo pipefail
           app=( "$RUNNER_TEMP/AlcoveMobile.xcarchive/Products/Applications/"*.app )
-          ent="$RUNNER_TEMP/push.plist"
-          cp mobile/ios/Push.entitlements "$ent"
-          plutil -replace aps-environment -string production "$ent"
+          group=mobile/ios/Group.entitlements
+          for x in "${app[0]}"/PlugIns/*.appex; do
+            codesign --force --sign - --entitlements "$group" "$x"
+          done
+          ent="$RUNNER_TEMP/app.plist"
+          if [[ "$PUSH" == true ]]; then
+            cp mobile/ios/Push.entitlements "$ent"
+            plutil -replace aps-environment -string production "$ent"
+          else
+            cp "$group" "$ent"
+          fi
           codesign --force --sign - --entitlements "$ent" "${app[0]}"
-          codesign -d --entitlements - --xml "${app[0]}" | plutil -extract aps-environment raw -
+          codesign --verify --deep --strict "${app[0]}"
       - name: Sign${{ github.event_name == 'push' && ' and upload' || '' }}
         if: github.event_name != 'pull_request'
         run: |
@@ -146,6 +161,10 @@ jobs:
           codesign -d --entitlements - --xml "${app[0]}" > "$RUNNER_TEMP/signed.plist"
           test "$(plutil -extract aps-environment raw "$RUNNER_TEMP/signed.plist")" = production
           test "$(plutil -extract application-identifier raw "$RUNNER_TEMP/signed.plist")" = "$TEAM_ID.$BUNDLE_ID"
+          for x in "${app[0]}" "${app[0]}"/PlugIns/*.appex; do
+            codesign -d --entitlements - --xml "$x" | grep -q "<string>group.$BUNDLE_ID</string>" ||
+              { echo "::error::${x##*/} is signed without the App Group"; exit 1; }
+          done
       - name: Send it to the testers
         if: github.event_name == 'push'
         env:

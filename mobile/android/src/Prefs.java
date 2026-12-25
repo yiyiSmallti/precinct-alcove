@@ -114,6 +114,11 @@ final class Prefs {
     return terminalFirst() && terminal && connected;
   }
 
+  // Recent conversations are kept on this phone, for reading without the computer.
+  boolean keepsChats() {
+    return store.getBoolean("keepChats", true);
+  }
+
   boolean enterSends() {
     return store.getBoolean("enterSends", false);
   }

@@ -6,6 +6,9 @@ public actor MailArchive {
     private struct Index: Codable {
         var messages: [UUID] = []
         var drafts: [ChatAddress: UUID] = [:]
+        /// How far each message got. Kept here: the records, with their
+        /// attachments, are written once.
+        var attempts: [UUID: SendAttempt]?
     }
 
     private let url: URL
@@ -63,9 +66,12 @@ public actor MailArchive {
         if let data = try read(url) {
             if let manifest = try? PropertyListDecoder().decode(Index.self, from: data) {
                 for id in manifest.messages {
-                    guard let message = try restore(OutgoingMessage.self, id) else { continue }
+                    guard var message = try restore(OutgoingMessage.self, id) else { continue }
+                    message.attempt = manifest.attempts?[id]
                     messages.append(message)
                     kept.messages.append(id)
+                    kept.attempts = kept.attempts ?? [:]
+                    kept.attempts?[id] = message.attempt
                 }
                 for (address, id) in manifest.drafts {
                     guard let draft = try restore(ChatDraft.self, id) else { continue }
@@ -86,7 +92,8 @@ public actor MailArchive {
                 let records = files(in: url.deletingLastPathComponent()).filter { $0.pathExtension == "mail" }
                 for file in records.sorted(by: { modified($0) < modified($1) }) {
                     guard let data = try read(file) else { continue }
-                    if let message = try? PropertyListDecoder().decode(OutgoingMessage.self, from: data), record(message.id).lastPathComponent == file.lastPathComponent {
+                    if var message = try? PropertyListDecoder().decode(OutgoingMessage.self, from: data), record(message.id).lastPathComponent == file.lastPathComponent {
+                        message.attempt = nil // The manifest knew.
                         messages.append(message)
                         kept.messages.append(message.id)
                     } else { try setAside(file) }
@@ -125,9 +132,10 @@ public actor MailArchive {
         var manifest = Index()
         let ids = Set(index.messages)
         for item in box.queue {
-            // A restored message is always paused, so retry state is memory-only.
+            // A restored message is always paused; how far it got is in the manifest.
             if !ids.contains(item.id) { try store(item, to: record(item.id)) }
             manifest.messages.append(item.id)
+            if let attempt = item.attempt { manifest.attempts = (manifest.attempts ?? [:]).merging([item.id: attempt]) { $1 } }
         }
         for (address, draft) in box.drafts {
             if let id = index.drafts[address], previous.drafts[address] == draft {

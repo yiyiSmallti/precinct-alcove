@@ -1,0 +1,6 @@
+"等你处理" = "Waiting for you";
+"显示电脑上等你确认和回答的件数。" = "Shows how many approvals and questions on your computers wait for you.";
+"打开 AlcoveGO 后显示" = "Open AlcoveGO to see it";
+"没有等你处理的事" = "Nothing waiting";
+"%lld 件等你处理" = "%lld waiting for you";
+"更新于 %@" = "Updated %@";

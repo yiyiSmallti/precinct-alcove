@@ -77,18 +77,19 @@ private struct Conversation: View {
     /// Set by sending: the list keeps up with the reply until you scroll.
     @State private var following = false
     @State private var resuming = false
+    @State private var outline = ConversationOutline()
     @FocusState private var focused: Bool
 
     var body: some View {
+        let running = transcript.running
+        let _ = outline.update(transcript.rows, running: running)
         let approvals = model.approvals.filter { $0.request.sessionId == transcript.sessionID }
         let questions = model.questions.filter { $0.request.sessionId == transcript.sessionID }
         let termInfo = isTerminal ? model.terminalInfo(transcript.sessionID) : nil
         let taskMeta = model.task(transcript.workspaceID, transcript.sessionID)
         let termAlive = termInfo?.alive ?? (taskMeta?.terminal?.exited != true)
-        let items = ConversationItem.build(transcript.rows)
-        let lastHeader = items.last { if case .header = $0 { return true } else { return false } }?.id
-        let ends = ConversationItem.turnEnds(transcript.rows, running: transcript.running)
-        let phase: IndexMark.Phase = !approvals.isEmpty || !questions.isEmpty || termInfo?.needsTerminal == true ? .waiting : transcript.running ? .working : .done
+        let phase: IndexMark.Phase = !approvals.isEmpty || !questions.isEmpty || termInfo?.needsTerminal == true ? .waiting : running ? .working : .done
+        let waitText = !approvals.isEmpty ? String(localized: "等你确认") : !questions.isEmpty ? String(localized: "等你回答") : String(localized: "等你按键")
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
@@ -109,22 +110,34 @@ private struct Conversation: View {
                         }
                     }
                     if !transcript.loading, transcript.rows.isEmpty, transcript.loadError == nil {
-                        Text(transcript.running ? "电脑正在处理…" : isTerminal ? "这是你自己的 \(agent) 终端会话，发消息就像在终端里打字一样。" : "这个会话还没有内容")
+                        Text(running ? "电脑正在处理…" : isTerminal ? "这是你自己的 \(agent) 终端会话，发消息就像在终端里打字一样。" : "这个会话还没有内容")
                             .font(.subheadline).foregroundStyle(Pc.ink3)
                             .multilineTextAlignment(.center)
                             .frame(maxWidth: .infinity).padding(.top, 40)
                     }
-                    ForEach(items) { item in
-                        ConversationItemView(item: item, agent: agent, phase: item.id == lastHeader ? phase : .done,
-                                             waitText: !approvals.isEmpty ? String(localized: "等你确认") : !questions.isEmpty ? String(localized: "等你回答") : String(localized: "等你按键"), actions: {
-                            if case .row(let r) = item { return ends.contains(r.id) }
+                    if transcript.hasEarlier {
+                        EarlierMessages(loading: transcript.loadingEarlier) { showEarlier(proxy) }
+                    }
+                    ForEach(outline.items) { item in
+                        ConversationItemView(item: item, agent: agent, phase: item.id == outline.lastHeader ? phase : .done,
+                                             waitText: waitText, actions: {
+                            if case .row(let r) = item { return outline.ends.contains(r.id) }
                             return false
                         }())
+                        .equatable()
                         .environment(\.visualDraft, model.readOnly || isTerminal ? nil : $draft)
                     }
-                    TurnProgress(activity: TurnActivity(rows: transcript.rows))
-                    if transcript.running, approvals.isEmpty, questions.isEmpty {
-                        LiveLine(rows: transcript.rows, agent: agent)
+                    // At the end, where the conversation opens.
+                    if let at = transcript.offlineCopyAt, !transcript.rows.isEmpty {
+                        Label("这是手机上保存的内容，保存于 \(at.formatted(date: .abbreviated, time: .shortened))。连上电脑后更新。", systemImage: "iphone")
+                            .font(.footnote).foregroundStyle(Pc.ink3)
+                            .frame(maxWidth: .infinity)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("offline-copy")
+                    }
+                    TurnProgress(activity: outline.activity)
+                    if running, approvals.isEmpty, questions.isEmpty {
+                        LiveLine(busy: outline.busy, calls: outline.activity.steps.count, last: transcript.rows.last, agent: agent)
                     }
                     if isTerminal, termInfo?.needsTerminal == true {
                         let detail = (termInfo?.why ?? "").isEmpty ? nil : termInfo?.why
@@ -194,7 +207,7 @@ private struct Conversation: View {
                 // without the list.
                 DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) }
             }
-            .onChange(of: transcript.running) { _, now in if !now { following = false } }
+            .onChange(of: running) { _, now in if !now { following = false } }
             .modifier(StopFollowing(following: $following))
             // Writing a reply: keep the end of the conversation in view
             // above the keyboard.
@@ -221,6 +234,7 @@ private struct Conversation: View {
                             }
                             .buttonStyle(CardPress())
                             .accessibilityLabel("回到最新")
+                            .largeSymbol("回到最新", "arrow.down")
                             .offset(y: -34)
                             .transition(.opacity.combined(with: .scale(scale: 0.8)))
                         }
@@ -230,10 +244,45 @@ private struct Conversation: View {
         }
     }
 
-    /// Changes whenever the end of the conversation grows.
+    /// Changes whenever the end of the conversation grows; not when earlier
+    /// messages come in above.
     private func tailKey(_ pending: Int) -> [Int] {
         let last = transcript.rows.last
-        return [transcript.rows.count, last?.text.count ?? 0, last?.output.count ?? 0, last?.done == true ? 1 : 0, pending]
+        return [last?.id ?? 0, last?.text.utf8.count ?? 0, last?.output.utf8.count ?? 0, last?.done == true ? 1 : 0, pending]
+    }
+
+    /// Puts the earlier messages above and what was first back at the top,
+    /// where it was being read.
+    private func showEarlier(_ proxy: ScrollViewProxy) {
+        guard let first = transcript.rows.first?.id else { return }
+        following = false
+        Task {
+            await transcript.loadEarlier()
+            guard transcript.rows.first?.id != first else { return }
+            outline.update(transcript.rows, running: transcript.running)
+            guard let item = outline.items.first(where: { $0.holds(first) })?.id else { return }
+            DispatchQueue.main.async { proxy.scrollTo(item, anchor: .top) }
+        }
+    }
+}
+
+/// Above the first message shown, while the computer has older ones.
+private struct EarlierMessages: View {
+    var loading: Bool
+    var load: () -> Void
+
+    var body: some View {
+        Button(action: load) {
+            HStack(spacing: 6) {
+                if loading { Spinner(size: 14).accessibilityHidden(true) }
+                Text(loading ? "正在加载更早的消息…" : "加载更早的消息")
+            }
+            .font(.footnote.weight(.medium)).foregroundStyle(Pc.accent)
+            .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(loading)
+        .accessibilityIdentifier("load-earlier")
     }
 }
 
@@ -253,9 +302,8 @@ extension OrbState {
 
     /// While she thinks: each stretch takes the next of the states no tool
     /// has, counted by the turn's calls before it, as the desktop counts.
-    static func thinking(after rows: [TranscriptRow]) -> OrbState {
+    static func thinking(after calls: Int) -> OrbState {
         let states: [OrbState] = [.breathing, .weaving, .shaping, .listening]
-        let calls = rows.reversed().prefix { $0.kind != .user }.filter { $0.kind == .tool }.count
         return states[calls % states.count]
     }
 }
@@ -264,28 +312,30 @@ extension OrbState {
 private struct LiveLine: View {
     @Environment(AppModel.self) private var model
     @Environment(\.chatAgent) private var chatAgent
-    var rows: [TranscriptRow]
+    /// The call that runs, and how many the turn has made.
+    var busy: TranscriptRow?
+    var calls: Int
+    var last: TranscriptRow?
     var agent: String
 
     var body: some View {
-        let busy = rows.last { $0.busy }
-        let streaming = rows.last?.streaming == true && rows.last?.kind == .assistant
+        let streaming = last?.streaming == true && last?.kind == .assistant
         if !streaming {
             HStack(spacing: 8) {
                 AgentAvatar(agent: chatAgent ?? model.contact(for: Permission.indexKind), size: 20)
                 // The words beside it say what she is doing; the orb only
                 // shows it, so VoiceOver reads the words alone.
-                ActivityOrb(size: 20, state: busy.map(OrbState.running) ?? .thinking(after: rows))
+                ActivityOrb(size: 20, state: busy.map(OrbState.running) ?? .thinking(after: calls))
                     .accessibilityHidden(true)
-                Text(line(busy)).font(.footnote).foregroundStyle(Pc.ink3).lineLimit(1).truncationMode(.middle)
+                Text(line).font(.footnote).foregroundStyle(Pc.ink3).lineLimit(1).truncationMode(.middle)
             }
             .transition(.opacity)
         }
     }
 
-    private func line(_ busy: TranscriptRow?) -> String {
+    private var line: String {
         guard let b = busy else {
-            return rows.last?.kind == .reasoning ? String(localized: "\(agent) 在想…") : String(localized: "\(agent) 在处理…")
+            return last?.kind == .reasoning ? String(localized: "\(agent) 在想…") : String(localized: "\(agent) 在处理…")
         }
         if !b.agent.isEmpty { return String(localized: "子代理 \(b.agent) 在做事…") }
         let v = ToolVerb.of(b.toolName)
@@ -437,6 +487,7 @@ struct Composer: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("停止这一轮")
+            .largeSymbol("停止这一轮", "stop.fill")
             .accessibilityIdentifier("composer-stop")
         } else {
             let canSend = canWrite && !sending && !empty
@@ -446,6 +497,7 @@ struct Composer: View {
             .buttonStyle(.plain)
             .disabled(!canSend)
             .accessibilityLabel("发送")
+            .largeSymbol("发送", "arrow.up")
             .accessibilityIdentifier("composer-send")
         }
     }
@@ -612,14 +664,14 @@ struct ChipLabel: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Image(systemName: icon).font(.caption)
+            Image(systemName: icon).font(.caption).accessibilityHidden(true)
             Text(text).lineLimit(1)
-            Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+            Image(systemName: "chevron.down").scaledFont(9, weight: .semibold, relativeTo: .footnote).accessibilityHidden(true)
         }
         .font(.footnote.weight(.medium))
         .foregroundStyle(danger ? Pc.danger : Pc.ink2)
         .padding(.horizontal, 11)
-        .frame(height: 32)
+        .frame(minHeight: 32)
         .background(danger ? Pc.danger.opacity(0.12) : Pc.btn, in: Capsule())
     }
 }

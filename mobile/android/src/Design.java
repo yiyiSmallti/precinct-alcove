@@ -53,8 +53,24 @@ final class Design {
     box.addView(new Space(a), dp(n), 1);
   }
 
+  // For a screen reader: a title to jump to, what a control is at, and what is
+  // only there to be seen.
+  void heading(TextView v) {
+    if (android.os.Build.VERSION.SDK_INT >= 28) v.setAccessibilityHeading(true);
+  }
+
+  void state(TextView v, String state) {
+    if (android.os.Build.VERSION.SDK_INT >= 30) v.setStateDescription(state);
+    else v.setContentDescription(v.getText() + ", " + state);
+  }
+
+  <T extends View> T quiet(T v) {
+    v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+    return v;
+  }
+
   void rule(LinearLayout box, int start) {
-    View line = new View(a);
+    View line = quiet(new View(a));
     line.setBackgroundColor(a.line);
     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, 1);
     lp.leftMargin = dp(start);
@@ -75,7 +91,7 @@ final class Design {
   }
 
   ImageView icon(int id, int size, int color) {
-    ImageView v = new ImageView(a);
+    ImageView v = quiet(new ImageView(a));
     v.setImageResource(id);
     v.setColorFilter(color);
     v.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -84,8 +100,9 @@ final class Design {
   }
 
   ImageView control(int id, String label, int color, Runnable action) {
-    ImageView v = icon(id, 44, color);
-    a.pad(v, 11, 11);
+    ImageView v = icon(id, 48, color);
+    a.pad(v, 13, 13);
+    v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
     v.setContentDescription(label);
     v.setAccessibilityDelegate(
         new View.AccessibilityDelegate() {
@@ -156,7 +173,7 @@ final class Design {
       }
     }
     v.setLayoutParams(new LinearLayout.LayoutParams(dp(size), dp(size)));
-    return v;
+    return quiet(v);
   }
 
   View project(String wid, String agent) {
@@ -174,7 +191,7 @@ final class Design {
           avatar(agent, 18),
           new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.END | Gravity.BOTTOM));
     f.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48)));
-    return f;
+    return quiet(f);
   }
 
   String time(String date) {
@@ -218,7 +235,7 @@ final class Design {
       backdrop.addView(highlight, new LinearLayout.LayoutParams(0, -1, 1));
       TextView label = center(value ? tr("最近会话") : tr("按助手"), 14, selected ? a.BLUE : a.INK, true);
       label.setSelected(selected);
-      label.setMinHeight(dp(44));
+      label.setMinHeight(dp(48));
       a.action(label, Color.TRANSPARENT, () -> { if (!selected) change.accept(value); });
       a.grow(controls, label);
     }
@@ -232,7 +249,7 @@ final class Design {
     for (int i = 0; i < names.length; i++) {
       int j = i;
       TextView t = center(names[i], 13, a.INK, i == selected);
-      t.setMinHeight(dp(31));
+      t.setMinHeight(dp(48));
       a.action(t, Color.TRANSPARENT, () -> onSelect.accept(j));
       if (i == selected) t.setBackground(a.shape(a.dark ? 0xff424b51 : Color.WHITE, 20));
       t.setSelected(i == selected);
@@ -256,7 +273,8 @@ final class Design {
       b.setGravity(Gravity.CENTER);
       b.addView(icon(icons[i], 26, color));
       b.addView(center(tr(TABS[i]), 11, color, true));
-      cell.addView(b, -1, -1);
+      a.pad(b, 0, 5);
+      cell.addView(b, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
       if (i == 2 && pending > 0) {
         TextView count = center(pending > 99 ? "99+" : "" + pending, 12, Color.WHITE, true);
         count.setMinWidth(dp(20));
@@ -277,7 +295,8 @@ final class Design {
       cell.setSelected(selected);
       if (selected) cell.setBackground(a.shape(a.dark ? a.line : 0xffeaebec, 32));
       cell.setContentDescription(tr(TABS[i]) + (i == 2 && pending > 0 ? " " + pending : ""));
-      nav.addView(cell, new LinearLayout.LayoutParams(0, dp(52), 1));
+      cell.setMinimumHeight(dp(52));
+      nav.addView(cell, new LinearLayout.LayoutParams(0, -2, 1));
     }
     FrameLayout outer = new FrameLayout(a);
     FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(272), -2, Gravity.CENTER);
@@ -310,6 +329,7 @@ final class Design {
 
   TextView badge(String label) {
     TextView t = line("◆  " + label, 11, a.waitColor, true);
+    t.setContentDescription(label);
     a.pad(t, 8, 3);
     t.setBackground(a.shape(tint(a.waitColor), 14));
     return t;
@@ -318,6 +338,7 @@ final class Design {
   void section(LinearLayout v, String label) {
     TextView title = line(label, 13, a.subtle, true);
     title.setPadding(0, dp(18), 0, dp(8));
+    heading(title);
     a.fill(v, title);
   }
 
@@ -343,8 +364,10 @@ final class Design {
     gap(row, 6);
     LinearLayout end = a.column();
     end.setGravity(Gravity.END);
-    if (running || !time.isEmpty())
-      end.addView(line(running ? tr("进行中") : time, 12, running ? a.BLUE : a.subtle, false), -2, -2);
+    if (running || !time.isEmpty()) {
+      TextView when = line(running ? tr("进行中") : time, 12, running ? a.BLUE : a.subtle, false);
+      end.addView(time.contains("〉") && !running ? quiet(when) : when, -2, -2);
+    }
     if (running && badge.isEmpty()) {
       a.gap(end, 4);
       end.addView(new Orb(a, Orb.WORKING, a.dark), dp(16), dp(16));
@@ -404,6 +427,7 @@ final class Design {
       band.setBackground(a.shape(colors[i], 5));
       track.addView(band, new LinearLayout.LayoutParams(0, dp(7), amounts[i]));
       TextView t = line("● " + names[i] + " " + amounts[i], 12, colors[i], false);
+      t.setContentDescription(names[i] + " " + amounts[i]);
       t.setBackground(a.shape(tint(colors[i]), 20));
       a.pad(t, 8, 6);
       legend.addView(t);
@@ -435,7 +459,9 @@ final class Design {
     top.setGravity(Gravity.CENTER);
     top.addView(avatar(kind, 19));
     gap(top, 5);
-    top.addView(line(agentName(kind), 16, a.INK, true));
+    TextView name = line(agentName(kind), 16, a.INK, true);
+    heading(name);
+    top.addView(name);
     top.addView(icon(R.drawable.ic_expand, 16, a.subtle));
     a.fill(title, top);
     a.gap(title, 1);
@@ -443,7 +469,7 @@ final class Design {
         title, center((sid.isEmpty() ? "" : caption + " · ") + a.name(wid), 12, a.subtle, false));
     a.action(title, Color.TRANSPARENT, a.controls::chatOptions);
     a.grow(a.header, title);
-    if (sid.isEmpty()) a.header.addView(new Space(a), dp(44), 1);
+    if (sid.isEmpty()) a.header.addView(new Space(a), dp(48), 1);
     else a.header.addView(circle(R.drawable.ic_options, tr("会话信息"), a.controls::chatOptions));
   }
 

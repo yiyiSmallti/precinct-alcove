@@ -68,7 +68,7 @@ func TestDedicatedScreenRelay(t *testing.T) {
 			defer sc.Close()
 			rpc := jsonrpc.New(sc, sc, nil)
 			go rpc.Serve(ctx)
-			for _, method := range []string{MethodPing, MethodScreenInput} {
+			for _, method := range []string{MethodPing, MethodScreenInput, MethodScreenWindows, MethodScreenClipboardGet, MethodScreenClipboardSet} {
 				if err := rpc.Call(ctx, method, nil, nil); err != nil {
 					t.Fatal(err)
 				}
@@ -78,7 +78,7 @@ func TestDedicatedScreenRelay(t *testing.T) {
 					t.Fatal("allowed", method)
 				}
 			}
-			if len(handler.Calls()) != 1 {
+			if len(handler.Calls()) != 4 {
 				t.Fatal(handler.Calls())
 			}
 			host.mu.Lock()

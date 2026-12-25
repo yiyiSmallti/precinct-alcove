@@ -193,6 +193,7 @@ struct TerminalMirrorView: View {
             Circle()
                 .fill(liveOnline ? Pc.done : Pc.ink3)
                 .frame(width: 7, height: 7)
+                .accessibilityHidden(true)
             Text(LocalizedStringKey(!model.online ? "连接已断开，重连后将自动刷新画面" : mirror?.alive == true ? (model.readOnly ? "终端原样画面（只读）" : program == "shell" ? "终端" : "终端原样画面（只看）") : "程序已退出，显示最后的终端内容"))
                 .font(.caption)
                 .foregroundStyle(Self.surfaceFg.opacity(0.75))
@@ -459,7 +460,9 @@ struct KeyCap: View {
 
     var body: some View {
         Text(title)
-            .font(.system(size: 13, weight: .medium, design: .monospaced))
+            .scaledFont(13, weight: .medium, design: .monospaced, relativeTo: .footnote)
+            // Rows of keys over the keyboard: past this they hide the screen.
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             .foregroundStyle(on ? Color.black : ShellKeyboard.fg)
             .padding(.horizontal, 10)
             .frame(minWidth: 36, minHeight: 32)

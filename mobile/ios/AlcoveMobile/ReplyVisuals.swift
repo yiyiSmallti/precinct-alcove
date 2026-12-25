@@ -27,10 +27,10 @@ struct ReplyVisual: View {
     var body: some View {
         if let figure = ReplyFigure.parse(language: language, code: code) {
             VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Image(systemName: symbol(figure)).foregroundStyle(Pc.accent)
+                FlexRow(spacing: 8) {
+                    Image(systemName: symbol(figure)).foregroundStyle(Pc.accent).accessibilityHidden(true)
                     Text(title(figure)).font(.subheadline.weight(.semibold)).foregroundStyle(Pc.ink)
-                    Spacer()
+                    Spacer(minLength: 0)
                     if !source, let draft {
                         Button("追问") {
                             draft.wrappedValue += (draft.wrappedValue.isEmpty ? "" : "\n\n") + question(figure)
@@ -261,7 +261,7 @@ private struct SeriesView: View {
                         Text(series.labels[i])
                         Spacer()
                         Text(series.values[i].formatted()).fontWeight(.medium)
-                        Text(portion(i)).foregroundStyle(Pc.ink2).frame(width: 62, alignment: .trailing)
+                        Text(portion(i)).foregroundStyle(Pc.ink2).frame(minWidth: 62, alignment: .trailing)
                     }
                     .font(.footnote.monospacedDigit()).foregroundStyle(Pc.ink)
                     .padding(.horizontal, 8).frame(minHeight: 36)
@@ -351,6 +351,8 @@ private struct FlowView: View {
                     ForEach(graph.names.indices, id: \.self) { i in node(i) }
                 }
                 .frame(width: graph.size.width, height: graph.size.height)
+                // Nodes have fixed places and sizes.
+                .dynamicTypeSize(...DynamicTypeSize.xLarge)
                 .frame(minWidth: geo.size.width)
             }
         }
@@ -438,9 +440,11 @@ struct VisualMenu: View {
             }
         } label: {
             Image(systemName: "chart.bar").font(.body.weight(.medium)).foregroundStyle(Pc.ink2)
+                .dynamicTypeSize(...DynamicTypeSize.xLarge)
                 .frame(width: 34, height: 34).contentShape(Rectangle())
         }
         .accessibilityLabel("可视化回复")
+        .largeSymbol("可视化回复", "chart.bar")
         .accessibilityIdentifier("visual-menu")
     }
 
