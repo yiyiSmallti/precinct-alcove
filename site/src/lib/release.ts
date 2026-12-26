@@ -1,25 +1,15 @@
 // 构建时读取 Alcove 的最新发布。
 // 用 Releases 里的更新清单和 SHA256SUMS，不走 GitHub API，避开匿名调用的限额。
-// 任何一项读不到或对不上就让构建失败：Cloudflare Pages 会继续提供上一次成功的版本。
+// 任何一项读不到或对不上就让构建失败：Cloudflare 会继续提供上一次成功的版本。
+
+import { createHash } from 'node:crypto';
 
 const REPO = 'yiyiSmallti/precinct-alcove';
 const LATEST = `https://github.com/${REPO}/releases/latest/download`;
 
 export const REPO_URL = `https://github.com/${REPO}`;
 export const RELEASES_URL = `${REPO_URL}/releases`;
-// Android has its own tag. Keep the desktop updater on releases/latest.
-const androidVersion = '0.1.291';
-const androidTag = `alcovego-android-v${androidVersion}`;
-const androidFile = `AlcoveGO-${androidVersion}-official.apk`;
-export const android = {
-  version: androidVersion,
-  file: androidFile,
-  size: 19265362,
-  sha256: 'fe9b3487974351f62a93dfaf83e5a8744a183d17c7fd848857c6c05d1c8ba317',
-  certificate: '67056a5aa0295b93340e3f65ea92622c052647cfaaf5694d6aaacebee950786f',
-  url: `${RELEASES_URL}/download/${androidTag}/${androidFile}`,
-  notes: `${RELEASES_URL}/tag/${androidTag}`,
-};
+const ANDROID_CERTIFICATE = '67056a5aa0295b93340e3f65ea92622c052647cfaaf5694d6aaacebee950786f';
 
 export const INSTALL_MAC = `curl -fsSL ${LATEST}/install.sh | sh`;
 export const INSTALL_WIN = `irm ${LATEST}/install.ps1 | iex`;
@@ -44,6 +34,7 @@ export interface Release {
   pageUrl: string;
   checksumsUrl: string;
   downloads: Download[];
+  android: Awaited<ReturnType<typeof officialAndroid>>;
 }
 
 interface Manifest {
@@ -65,16 +56,45 @@ async function sizeOf(url: string): Promise<number> {
   return size;
 }
 
+async function checksums(url: string): Promise<Map<string, string>> {
+  const sums = new Map<string, string>();
+  for (const line of (await (await get(url)).text()).split('\n')) {
+    const m = line.trim().match(/^([0-9a-f]{64})\s+\*?(.+)$/);
+    if (!m) continue;
+    if (sums.has(m[2])) throw new Error(`${url} 重复列出 ${m[2]}`);
+    sums.set(m[2], m[1]);
+  }
+  return sums;
+}
+
+async function officialAndroid(version: string) {
+  // The desktop tag holds the incompatible preview APK. Never fall back to it.
+  const tag = `alcovego-android-v${version}`;
+  const base = `${RELEASES_URL}/download/${tag}`;
+  const file = `AlcoveGO-${version}-official.apk`;
+  const url = `${base}/${file}`;
+  const sha256 = (await checksums(`${base}/SHA256SUMS`)).get(file);
+  if (!sha256) throw new Error(`${tag} 的 SHA256SUMS 里没有 ${file}`);
+  const apk = await (await get(url)).arrayBuffer();
+  if (!apk.byteLength || createHash('sha256').update(new Uint8Array(apk)).digest('hex') !== sha256) {
+    throw new Error(`${file} 与 SHA256SUMS 不符`);
+  }
+  return {
+    version, file, url, sha256,
+    size: apk.byteLength,
+    certificate: ANDROID_CERTIFICATE,
+    notes: `${RELEASES_URL}/tag/${tag}`,
+  };
+}
+
 async function load(): Promise<Release> {
   const manifest = (await (await get(`${LATEST}/update-darwin-arm64.json`)).json()) as Manifest;
   const v = manifest.version;
   if (!/^\d+\.\d+\.\d+$/.test(v)) throw new Error(`更新清单里的版本号不是正式版：${v}`);
 
-  const sums = new Map<string, string>();
-  for (const line of (await (await get(`${LATEST}/SHA256SUMS`)).text()).split('\n')) {
-    const m = line.trim().match(/^([0-9a-f]{64})\s+\*?(.+)$/);
-    if (m) sums.set(m[2], m[1]);
-  }
+  // Pin every remaining read to one release, even if latest changes mid-build.
+  const checksumsUrl = `${RELEASES_URL}/download/v${v}/SHA256SUMS`;
+  const [sums, android] = await Promise.all([checksums(checksumsUrl), officialAndroid(v)]);
 
   const wanted: Array<Omit<Download, 'url' | 'size' | 'sha256'>> = [
     { platform: 'mac-arm64', os: 'mac', label: 'macOS', detail: 'Apple 芯片', file: `alcove-${v}-arm64.dmg` },
@@ -101,7 +121,8 @@ async function load(): Promise<Release> {
     publishedAt: new Date(manifest.date),
     notes,
     pageUrl: `${RELEASES_URL}/tag/v${v}`,
-    checksumsUrl: `${RELEASES_URL}/download/v${v}/SHA256SUMS`,
+    checksumsUrl,
+    android,
     downloads,
   };
 }

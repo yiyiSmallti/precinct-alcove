@@ -9,11 +9,11 @@ Alcove 的官网 <https://alcove.precinct.cloud>：首页、下载页、插件�
 | 内容 | 来源 | 代码 |
 | --- | --- | --- |
 | 最新版本、发布日期、更新说明 | 本仓库 Releases 的 `update-darwin-arm64.json` | `src/lib/release.ts` |
-| 安装包文件名与 SHA-256 | 同一版本的 `SHA256SUMS` | `src/lib/release.ts` |
-| 安装包大小 | 对下载地址发 HEAD 请求 | `src/lib/release.ts` |
+| 电脑安装包与 SHA-256 | 清单中版本对应的 `v<版本>/SHA256SUMS`，用 HEAD 查询文件大小 | `src/lib/release.ts` |
+| Android 正式版 | 同版 `alcovego-android-v<版本>/SHA256SUMS` 中的 `AlcoveGO-<版本>-official.apk`，构建时下载核对 SHA-256 并计算大小 | `src/lib/release.ts` |
 | 插件列表 | 插件市场正式签名索引 `plugins/index.json`（与 `internal/app/market.go` 同一地址） | `src/lib/market.ts` |
 
-都走 Releases 的下载地址，不调用 GitHub API。任何一项读不到或对不上，构建直接失败，线上继续是上一次成功发布的版本。安装包改名时，要同步改 `src/lib/release.ts` 里的文件名规则。
+构建只用一次 latest 确定版本，再按具体标签读取下载地址和版本说明，不调用 GitHub API。无需手动修改版本号、文件大小或摘要。Android 正式包缺失或校验失败时，构建会中止，线上继续使用上一次成功部署的页面，不会切换到签名不同的预览包。安装包改名时，要同步改 `src/lib/release.ts` 里的文件名规则。
 
 插件的中文名、标识和分组在 `src/lib/market.ts` 的 `DISPLAY` 里。索引里新出现、这里没写的插件会显示在「其它」组。
 
@@ -28,6 +28,7 @@ Alcove 的官网 <https://alcove.precinct.cloud>：首页、下载页、插件�
 ```sh
 cd site
 npm install
+npm test         # 版本一致性、正式渠道、缺包和摘要校验
 npm run dev      # http://localhost:4321
 npm run build    # 产物在 dist/
 ```
