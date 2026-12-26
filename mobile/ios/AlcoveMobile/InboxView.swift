@@ -156,7 +156,7 @@ struct InboxTab: View {
 
     @ViewBuilder
     private var ended: some View {
-        let convs = model.recentConversations(limit: 60).filter { !model.isRunning($0.task.id) && !model.waiting($0.task.id) }
+        let convs = model.recentConversations(limit: 60).filter { !model.isRunning($0.task.id) && !model.waiting($0.task.id, in: $0.workspace) }
         let panel = (model.snapshot?.panelTasks ?? []).filter { ["done", "failed", "cancelled"].contains($0.state) }
         if convs.isEmpty, panel.isEmpty {
             EmptyState(symbol: "tray", title: "还没有结束的任务", text: "做完、停止或退出的会话会按时间列在这里。") {}

@@ -149,8 +149,7 @@ func (a *App) roomSummary(r bots.Room) mesh.RoomSummary {
 
 // roomMemberFace is a member with the picture the desktop draws for it:
 // the avatar string a BotSummary carries, or "index" for the assistant.
-// A picture the owner uploaded stays on the desktop; the phone draws its
-// own face when the string is empty.
+// The phone reuses any uploaded thumbnail from the bot in the snapshot.
 func (a *App) roomMemberFace(m bots.Member) mesh.RoomMember {
 	out := mesh.RoomMember{ID: m.ID, Name: m.Name}
 	if m.ID == bots.IndexID {

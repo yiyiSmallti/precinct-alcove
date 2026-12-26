@@ -24,6 +24,7 @@ public class Units {
     rules();
     log();
     names();
+    contactFaces();
     rooms();
     keys();
     updates();
@@ -36,6 +37,42 @@ public class Units {
     screenTouch();
     ChatUnits.run();
     ScreenUnits.main(args);
+  }
+
+  private static void contactFaces() throws Exception {
+    JSONObject index = new JSONObject(Files.readString(Paths.get("../../ios/AlcoveMobile/ContactFaces.json")));
+    JSONObject cli = obj("id", "claude", "source", "local-agent", "avatar", "agent:claude");
+    same("claude", ContactFaces.agent(cli));
+    same(index.getInt("plush:ochre"), ContactFaces.portrait(index, cli, false));
+    cli.put("avatar", "flat:drop/jade");
+    same(index.getInt("dark:flat:drop/jade"), ContactFaces.portrait(index, cli, true));
+    same("claude", ContactFaces.agent(cli));
+    same(index.getInt("plush:amber"), ContactFaces.portrait(index, obj("id", "index"), true));
+    same(index.getInt("plush:amethyst"), ContactFaces.portrait(index, obj("id", "org:maker"), true));
+    same(index.getInt("plush:rose"), ContactFaces.portrait(index, obj("avatar", "stone:drop/rose"), true));
+    same(index.getInt("plush:granite"), ContactFaces.portrait(index, obj("avatar", "mason"), false));
+    same(index.getInt("plush:aqua"), ContactFaces.portrait(index, obj("id", "daily-helper", "avatar", "columns"), false));
+    same("", ContactFaces.agent(obj("avatar", "agent:claude")));
+    JSONObject photo = obj("id", "helper", "home", "desktop", "avatarTag", "first", "avatarPNG", "AQID");
+    JSONObject device = obj("deviceId", "desktop");
+    JSONObject old = obj("device", device, "bots", new JSONArray().put(photo));
+    ContactFaces.Photos saved = new ContactFaces.Photos(old, "desktop");
+    same("first", saved.request().getJSONObject("avatarTags").getString("helper"));
+    same(0, new ContactFaces.Photos(old, "another").request().getJSONObject("avatarTags").length());
+    JSONObject next = obj("id", "helper", "home", "desktop", "avatarTag", "first");
+    JSONObject fresh = obj("device", device, "bots", new JSONArray().put(next));
+    saved.restore(fresh);
+    same("AQID", next.remove("avatarPNG"));
+    next.put("avatarTag", "second");
+    saved.restore(fresh);
+    same(false, next.has("avatarPNG"));
+    next.remove("avatarTag");
+    saved.restore(fresh);
+    same(false, next.has("avatarPNG"));
+    next.put("avatarTag", "first");
+    fresh.put("device", obj("deviceId", "another"));
+    saved.restore(fresh);
+    same(false, next.has("avatarPNG"));
   }
 
   private static void capabilities() throws Exception {
@@ -555,6 +592,12 @@ public class Units {
         new JSONArray()
             .put(obj("kind", "claude-code", "title", "Claude Code", "ready", true))
             .put(obj("kind", "codex", "title", "Codex", "ready", false));
+    JSONObject cli = obj("id", "claude", "source", "local-agent", "avatar", "flat:drop/rose");
+    same("", RuntimeNames.directAgent(cli, runtimes));
+    same("claude", RuntimeNames.directAgent(cli, new JSONArray()));
+    same("claude", RuntimeNames.directAgent(cli,
+        new JSONArray().put(obj("kind", "claude-code", "ready", true, "readOnly", true))));
+    same("", RuntimeNames.directAgent(obj("id", "claude", "source", "self"), new JSONArray()));
     same(
         true,
         RuntimeNames.hideLocalAgentBot(obj("id", "claude", "source", "local-agent"), runtimes));

@@ -928,6 +928,9 @@ public struct BotSummary: Codable, Sendable, Equatable, Identifiable {
     public var name: String
     public var signature: String?
     public var avatar: String?
+    /// Kept in memory with this desktop's snapshot.
+    public var avatarTag: String?
+    public var avatarPNG: String?
     public var source: String
     public var home: String
     public var homeName: String?

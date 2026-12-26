@@ -13,11 +13,5 @@ for lib in @xterm/xterm marked dompurify chart.js mermaid; do
 done >> "$dest/THIRD_PARTY_NOTICES.txt"
 cp ../../internal/iui/IntelligentUI/{index.html,core.js} "$dest/"
 
-# Brand portraits are shared with the iOS client.
-icons=../ios/AlcoveMobile/Assets.xcassets
-mkdir -p "$dest/agents"
-cp "$icons"/index-avatar.imageset/*.png "$dest/agents/index.png"
-for icon in "$icons"/agent-*.imageset/*.png; do
-    name=${icon##*/}
-    cp "$icon" "$dest/agents/${name#agent-}"
-done
+# Same desktop artwork and name-to-tile mapping on both phones.
+cp ../ios/AlcoveMobile/ContactFaces.{json,png} "$dest/"

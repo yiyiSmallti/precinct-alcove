@@ -1106,11 +1106,7 @@ func (a *App) snapshotRequest(p mesh.TrustedPeer) any {
 // of this member in this organisation (orgCaller); any other device gets
 // none, whatever it says. The answer carries this device's claim, which the
 // requester checks in turn.
-func (a *App) withOrg(snap *mesh.Snapshot, peer mesh.TrustedPeer, params json.RawMessage) {
-	var req mesh.SnapshotRequest
-	if len(params) > 0 {
-		_ = json.Unmarshal(params, &req)
-	}
+func (a *App) withOrg(snap *mesh.Snapshot, peer mesh.TrustedPeer, req mesh.SnapshotRequest) {
 	if !a.orgCaller(peer.DeviceID, req.OrgClaim) {
 		return
 	}

@@ -48,6 +48,10 @@ final class Prefs {
     store.edit().putBoolean(key, on).apply();
   }
 
+  boolean recentChats() {
+    return store.getBoolean("messages.recent", false);
+  }
+
   // Look.
 
   String theme() {

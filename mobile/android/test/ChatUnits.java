@@ -15,6 +15,13 @@ final class ChatUnits {
   }
 
   static void run() throws Exception {
+    same("读取文件", Turns.toolLabel("read_file"));
+    same("修改文件", Turns.toolLabel("apply_patch"));
+    same("提交计划", Turns.toolLabel("exit_plan_mode"));
+    same("my.call", Turns.toolLabel("my.call"));
+    same("要选哪个？", RuntimeNames.lineOf(obj("from", "bot", "card", obj("question", "要选哪个？"))));
+    botRequests();
+    preferredChat();
     rows();
     blocks();
     turns();
@@ -26,6 +33,29 @@ final class ChatUnits {
     missed();
     chats();
     once();
+  }
+
+  private static void preferredChat() {
+    JSONObject recent = obj("id", "recent"), active = obj("id", "active"), older = obj("id", "older");
+    List<JSONObject> chats = Arrays.asList(recent, active, older);
+    same(null, RuntimeNames.preferredChat(Collections.emptyList(), t -> true, t -> true));
+    same(recent, RuntimeNames.preferredChat(chats, t -> false, t -> false));
+    same(active, RuntimeNames.preferredChat(chats, t -> false, t -> t != recent));
+    same(older, RuntimeNames.preferredChat(chats, t -> t == older, t -> t == active));
+    same(active, RuntimeNames.preferredChat(chats, t -> true, t -> t != recent));
+  }
+
+  private static void botRequests() {
+    JSONObject req = obj("workspaceId", "one", "request", obj("sessionId", "s"));
+    JSONObject state = obj("assistant", true, "assistantSessions", new JSONArray().put("mine"),
+        "tasks", obj("one", new JSONArray().put(obj("id", "s", "botId", "helper")),
+            "two", new JSONArray().put(obj("id", "s", "botId", "other"))));
+    same(true, RuntimeNames.ownsRequest(state, "helper", req));
+    same(false, RuntimeNames.ownsRequest(state, "other", req));
+    same(false, RuntimeNames.ownsRequest(state, "index", req));
+    same(false, RuntimeNames.ownsRequest(state, "", req));
+    same(true, RuntimeNames.ownsRequest(state, "index", obj("request", obj("sessionId", "mine"))));
+    same(false, RuntimeNames.ownsRequest(state, "helper", obj("request", obj("sessionId", "mine"))));
   }
 
   private static void rows() {
@@ -103,19 +133,19 @@ final class ChatUnits {
                 step("read", true),
                 step("edit", false),
                 said("assistant", "Working")));
-    List<Turns.Row> busy = Turns.of(chat, true, false);
-    same("" + Turns.USER + Turns.HEAD + Turns.TOOLS + Turns.REPLY, types(busy));
-    same(true, busy.get(2).live);
-    List<Turns.Row> done = Turns.of(chat, false, false);
-    same("" + Turns.USER + Turns.HEAD + Turns.TOOLS + Turns.REPLY + Turns.ACTIONS, types(done));
+    List<Turns.Row> busy = Turns.of(chat, true);
+    same("" + Turns.USER + Turns.TOOLS + Turns.REPLY, types(busy));
+    same(true, busy.get(1).live);
+    List<Turns.Row> done = Turns.of(chat, false);
+    same("" + Turns.USER + Turns.TOOLS + Turns.REPLY + Turns.ACTIONS, types(done));
 
     // A row changes its print with what it shows, and only then.
-    List<Turns.Row> again = Turns.of(chat, true, false);
+    List<Turns.Row> again = Turns.of(chat, true);
     for (int i = 0; i < busy.size(); i++) same(busy.get(i).print, again.get(i).print);
     chat.set(2, step("edit", true));
-    List<Turns.Row> later = Turns.of(chat, true, false);
+    List<Turns.Row> later = Turns.of(chat, true);
     same(busy.get(0).print, later.get(0).print);
-    same(false, busy.get(2).print.equals(later.get(2).print));
+    same(false, busy.get(1).print.equals(later.get(1).print));
     same(2, Turns.steps(chat).size());
     chat.add(said("user", "next"));
     same(0, Turns.steps(chat).size());

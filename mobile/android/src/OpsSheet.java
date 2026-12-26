@@ -152,7 +152,7 @@ final class OpsSheet {
     for (JSONObject b : list) {
       a.pc.listRow(
           box,
-          MobileEffects.portrait(a, b, 40),
+          MobileEffects.portrait(a, a.workspace.contact(b.optString("id"), b), 40),
           b.optString("name"),
           b.optString("signature"),
           "",

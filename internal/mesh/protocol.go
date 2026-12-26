@@ -487,10 +487,12 @@ type Snapshot struct {
 	CapturedAt    time.Time   `json:"capturedAt"`
 }
 
-// SnapshotRequest is remote.snapshot's optional parameter: the
-// organisation the calling device is a member of.
+// SnapshotRequest holds optional scope and cache validators for remote.snapshot.
 type SnapshotRequest struct {
-	OrgID string `json:"orgId,omitempty"`
+	// A non-nil map requests uploaded contact thumbnails. The keys are
+	// local bot IDs already seen on this desktop, never file paths.
+	AvatarTags map[string]string `json:"avatarTags,omitzero"`
+	OrgID      string            `json:"orgId,omitempty"`
 	// OrgClaim is the calling device's member claim (Cloister-signed,
 	// Charter ADR 0012 design 8): the organisation's bots take requests
 	// only from a device whose claim checks out.
@@ -789,6 +791,10 @@ type TaskPermissionRequest struct {
 
 // BotSummary is a contact as other devices see it.
 type BotSummary struct {
+	// Set only when the caller requests contact thumbnails. A matching
+	// tag omits the PNG. No tag means there's no longer an upload.
+	AvatarTag string `json:"avatarTag,omitempty"`
+	AvatarPNG []byte `json:"avatarPNG,omitempty"`
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	Signature string `json:"signature,omitempty"`
@@ -839,7 +845,7 @@ type BotSendRequest struct {
 // RoomMember is who is in a group chat, as a phone shows it: the bot's id,
 // its name in the room, and the picture the desktop draws for it (the same
 // avatar string a BotSummary carries, or "index" for the built-in
-// assistant). Uploaded pictures are not sent: a phone draws its own face.
+// assistant). Uploaded pictures come from the matching BotSummary.
 type RoomMember struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`

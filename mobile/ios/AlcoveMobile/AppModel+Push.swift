@@ -67,7 +67,7 @@ extension AppModel {
     /// Whether a push that arrived with the app open shows.
     func showsPush(_ message: String, about target: AlertTarget?) -> Bool {
         // One of another computer never came over this link.
-        foregroundAlerts.showPush(message, about: target?.desktop == activeID ? target : nil, quiet: quietInApp)
+        foregroundAlerts.showPush(message, about: target?.desktop == activeID ? target : nil, quiet: quietInApp || visibleInChat(target))
     }
 
     /// Something new waits on the user.

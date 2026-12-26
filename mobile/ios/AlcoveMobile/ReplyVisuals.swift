@@ -441,7 +441,7 @@ struct VisualMenu: View {
         } label: {
             Image(systemName: "chart.bar").font(.body.weight(.medium)).foregroundStyle(Pc.ink2)
                 .dynamicTypeSize(...DynamicTypeSize.xLarge)
-                .frame(width: 34, height: 34).contentShape(Rectangle())
+                .frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .accessibilityLabel("可视化回复")
         .largeSymbol("可视化回复", "chart.bar")

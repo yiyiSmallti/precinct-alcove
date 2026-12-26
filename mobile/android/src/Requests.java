@@ -42,17 +42,24 @@ final class Requests {
   }
 
   void show(LinearLayout target) {
+    show(target, null);
+  }
+
+  void show(LinearLayout target, String bot) {
     for (String field : FIELDS) {
       boolean approval = field.equals(FIELDS[0]);
       List<JSONObject> list = rows(a.state, field);
-      if (a.session == null && !list.isEmpty())
+      if (bot == null && a.session == null && !list.isEmpty())
         a.pc.section(target, (approval ? tr("审批  ") : tr("要你回答  ")) + list.size());
       for (JSONObject pending : list) {
         JSONObject req = pending.optJSONObject("request");
-        if (req == null || a.session != null && !of(pending, a.project, a.session)) continue;
+        if (req == null) continue;
+        if (bot != null) {
+          if (!RuntimeNames.ownsRequest(a.state, bot, pending)) continue;
+        } else if (a.session != null && !of(pending, a.project, a.session)) continue;
         LinearLayout box = a.card(target);
         box.setBackground(a.shape(a.pc.tint(a.waitColor), 18));
-        head(box, pending.optString("workspaceId"), req, approval);
+        head(box, pending.optString("workspaceId"), req, approval, bot);
         a.gap(box, 7);
         if (approval) approval(box, req);
         else question(box, req);
@@ -60,13 +67,15 @@ final class Requests {
     }
   }
 
-  private void head(LinearLayout box, String wid, JSONObject req, boolean approval) {
+  private void head(LinearLayout box, String wid, JSONObject req, boolean approval, String bot) {
     String sid = req.optString("sessionId"), tool = req.optString("toolName", tr("操作"));
     LinearLayout head = a.row();
     String verb = tool.equals("bash") || tool.equals("shell") ? tr("运行命令") : tr("执行 ") + tool;
+    boolean butler = RuntimeNames.BUTLER_BOT.equals(bot);
+    String agent = butler ? a.pc.indexName() : a.pc.agentName(a.pc.agent(wid, sid));
     TextView title =
         a.text(
-            approval ? tr("等你确认 · %s 想%s", a.pc.agentName(a.pc.agent(wid, sid)), verb) : tr("等你回答"),
+            approval ? tr("等你确认 · %s 想%s", agent, verb) : tr("等你回答"),
             15,
             a.INK,
             true);
@@ -74,7 +83,7 @@ final class Requests {
     a.pc.gap(head, 6);
     a.pc.heading(title);
     a.grow(head, title);
-    if (a.session == null) {
+    if (a.session == null && !butler) {
       String name = a.name(wid), caption = name;
       for (JSONObject task : a.tasks(wid))
         if (sid.equals(task.optString("id"))) caption = task.optString("title", name);
@@ -84,7 +93,10 @@ final class Requests {
       which.setMaxWidth(a.dp(94));
       head.addView(which);
       head.setMinimumHeight(a.dp(48));
-      a.action(head, 0, () -> a.openSession(wid, sid, opened));
+      a.action(head, 0, () -> {
+        if (bot != null) a.controls.close();
+        a.openSession(wid, sid, opened);
+      });
     }
     a.fill(box, head);
   }

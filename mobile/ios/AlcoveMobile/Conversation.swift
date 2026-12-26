@@ -85,165 +85,160 @@ private struct Conversation: View {
     var body: some View {
         let running = transcript.running
         let _ = outline.update(transcript.rows, running: running)
-        let approvals = model.approvals.filter { $0.request.sessionId == transcript.sessionID }
-        let questions = model.questions.filter { $0.request.sessionId == transcript.sessionID }
+        let approvals = model.approvals.filter { $0.workspaceId == transcript.workspaceID && $0.request.sessionId == transcript.sessionID }
+        let questions = model.questions.filter { $0.workspaceId == transcript.workspaceID && $0.request.sessionId == transcript.sessionID }
         let termInfo = isTerminal ? model.terminalInfo(transcript.sessionID) : nil
         let taskMeta = model.task(transcript.workspaceID, transcript.sessionID)
         let termAlive = termInfo?.alive ?? (taskMeta?.terminal?.exited != true)
-        let phase: IndexMark.Phase = !approvals.isEmpty || !questions.isEmpty || termInfo?.needsTerminal == true ? .waiting : running ? .working : .done
-        let waitText = !approvals.isEmpty ? String(localized: "等你确认") : !questions.isEmpty ? String(localized: "等你回答") : String(localized: "等你按键")
         ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
-                    LinkStatus(onRepair: onRepair)
-                    if transcript.loading, transcript.rows.isEmpty {
-                        if model.stale {
-                            Text("会话内容没有保存在手机上，连上电脑后显示。")
+            VStack(spacing: 0) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 10) {
+                        LinkStatus(onRepair: onRepair)
+                        if transcript.loading, transcript.rows.isEmpty {
+                            if model.stale {
+                                Text("会话内容没有保存在手机上，连上电脑后显示。")
+                                    .font(.subheadline).foregroundStyle(Pc.ink3)
+                                    .multilineTextAlignment(.center)
+                                    .frame(maxWidth: .infinity).padding(.top, 40)
+                            } else {
+                                Spinner(size: 22).frame(maxWidth: .infinity).padding(.top, 40)
+                            }
+                        }
+                        if let e = transcript.loadError {
+                            Banner(tone: .failed, text: String(localized: "读取对话失败：\(e)")) {
+                                Button("重试") { Task { await model.load(transcript) } }.buttonStyle(.pc(.secondary))
+                            }
+                        }
+                        if !transcript.loading, transcript.rows.isEmpty, transcript.loadError == nil {
+                            Text(running ? "电脑正在处理…" : isTerminal ? "这是你自己的 \(agent) 终端会话，发消息就像在终端里打字一样。" : "这个会话还没有内容")
                                 .font(.subheadline).foregroundStyle(Pc.ink3)
                                 .multilineTextAlignment(.center)
                                 .frame(maxWidth: .infinity).padding(.top, 40)
-                        } else {
-                            Spinner(size: 22).frame(maxWidth: .infinity).padding(.top, 40)
                         }
-                    }
-                    if let e = transcript.loadError {
-                        Banner(tone: .failed, text: String(localized: "读取对话失败：\(e)")) {
-                            Button("重试") { Task { await model.load(transcript) } }.buttonStyle(.pc(.secondary))
+                        if transcript.hasEarlier {
+                            EarlierMessages(loading: transcript.loadingEarlier) { showEarlier(proxy) }
                         }
-                    }
-                    if !transcript.loading, transcript.rows.isEmpty, transcript.loadError == nil {
-                        Text(running ? "电脑正在处理…" : isTerminal ? "这是你自己的 \(agent) 终端会话，发消息就像在终端里打字一样。" : "这个会话还没有内容")
-                            .font(.subheadline).foregroundStyle(Pc.ink3)
-                            .multilineTextAlignment(.center)
-                            .frame(maxWidth: .infinity).padding(.top, 40)
-                    }
-                    if transcript.hasEarlier {
-                        EarlierMessages(loading: transcript.loadingEarlier) { showEarlier(proxy) }
-                    }
-                    ForEach(outline.items) { item in
-                        ConversationItemView(item: item, agent: agent, phase: item.id == outline.lastHeader ? phase : .done,
-                                             waitText: waitText, actions: {
-                            if case .row(let r) = item { return outline.ends.contains(r.id) }
-                            return false
-                        }())
-                        .equatable()
-                        .environment(\.visualDraft, model.readOnly || isTerminal ? nil : $draft)
-                    }
-                    // At the end, where the conversation opens.
-                    if let at = transcript.offlineCopyAt, !transcript.rows.isEmpty {
-                        Label("这是手机上保存的内容，保存于 \(at.formatted(date: .abbreviated, time: .shortened))。连上电脑后更新。", systemImage: "iphone")
-                            .font(.footnote).foregroundStyle(Pc.ink3)
-                            .frame(maxWidth: .infinity)
-                            .accessibilityElement(children: .combine)
-                            .accessibilityIdentifier("offline-copy")
-                    }
-                    TurnProgress(activity: outline.activity)
-                    if running, approvals.isEmpty, questions.isEmpty {
-                        LiveLine(busy: outline.busy, calls: outline.activity.steps.count, last: transcript.rows.last, agent: agent)
-                    }
-                    if isTerminal, termInfo?.needsTerminal == true {
-                        let detail = (termInfo?.why ?? "").isEmpty ? nil : termInfo?.why
-                        // The program waits on a key in its terminal ("press
-                        // Enter to continue", a dialog to leave): the keys it
-                        // most often wants are here, the screen a tap away.
-                        let canKey = model.online && !model.readOnly
-                        Banner(tone: .waiting, text: canKey ? String(localized: "程序在终端里等你按键") : String(localized: "需要在电脑终端里操作"), detail: detail) {
-                            HStack(spacing: 8) {
-                                if canKey {
-                                    Button("回车") {
-                                        model.typeIntoTerminal(workspace: transcript.workspaceID, session: transcript.sessionID, TerminalKey.enter.bytes)
-                                    }
-                                    .buttonStyle(.pc(.primary))
-                                    Button("Esc") {
-                                        model.typeIntoTerminal(workspace: transcript.workspaceID, session: transcript.sessionID, TerminalKey.escape.bytes)
-                                    }
-                                    .buttonStyle(.pc(.secondary))
-                                }
-                                Button("看终端画面") { showTerminal = true }.buttonStyle(.pc(.secondary))
-                            }
+                        ForEach(outline.items) { item in
+                            ConversationItemView(item: item, actions: {
+                                if case .row(let r) = item { return outline.ends.contains(r.id) }
+                                return false
+                            }())
+                            .equatable()
+                            .environment(\.visualDraft, model.readOnly || isTerminal ? nil : $draft)
                         }
-                    }
-                    if isTerminal, !termAlive {
-                        let code = taskMeta?.terminal?.exitCode ?? 0
-                        let canResume = model.online && !model.readOnly
-                        let how = canResume ? String(localized: "点「继续」重开。") : String(localized: "可在电脑上点「继续」重开。")
-                        let msg = code > 0 ? String(localized: "程序已退出（退出码 \(code)），\(how)") : String(localized: "程序已退出，\(how)")
-                        Banner(tone: .quiet, text: msg) {
-                            HStack(spacing: 8) {
-                                if canResume {
-                                    Button(resuming ? "正在重开…" : "继续") {
-                                        resuming = true
-                                        Task {
-                                            await model.resumeTerminal(workspace: transcript.workspaceID, session: transcript.sessionID)
-                                            resuming = false
+                        // At the end, where the conversation opens.
+                        if let at = transcript.offlineCopyAt, !transcript.rows.isEmpty {
+                            Label("这是手机上保存的内容，保存于 \(at.formatted(date: .abbreviated, time: .shortened))。连上电脑后更新。", systemImage: "iphone")
+                                .font(.footnote).foregroundStyle(Pc.ink3)
+                                .frame(maxWidth: .infinity)
+                                .accessibilityElement(children: .combine)
+                                .accessibilityIdentifier("offline-copy")
+                        }
+                        TurnProgress(activity: outline.activity) {
+                            DispatchQueue.main.async { proxy.scrollTo("turn-activity") }
+                        }
+                        .id("turn-activity")
+                        if running, approvals.isEmpty, questions.isEmpty {
+                            LiveLine(busy: outline.busy, calls: outline.activity.steps.count, last: transcript.rows.last, agent: agent)
+                        }
+                        if isTerminal, termInfo?.needsTerminal == true {
+                            let detail = (termInfo?.why ?? "").isEmpty ? nil : termInfo?.why
+                            // The program waits on a key in its terminal ("press
+                            // Enter to continue", a dialog to leave): the keys it
+                            // most often wants are here, the screen a tap away.
+                            let canKey = model.online && !model.readOnly
+                            Banner(tone: .waiting, text: canKey ? String(localized: "程序在终端里等你按键") : String(localized: "需要在电脑终端里操作"), detail: detail) {
+                                HStack(spacing: 8) {
+                                    if canKey {
+                                        Button("回车") {
+                                            model.typeIntoTerminal(workspace: transcript.workspaceID, session: transcript.sessionID, TerminalKey.enter.bytes)
                                         }
+                                        .buttonStyle(.pc(.primary))
+                                        Button("Esc") {
+                                            model.typeIntoTerminal(workspace: transcript.workspaceID, session: transcript.sessionID, TerminalKey.escape.bytes)
+                                        }
+                                        .buttonStyle(.pc(.secondary))
                                     }
-                                    .buttonStyle(.pc(.primary))
-                                    .disabled(resuming)
-                                }
-                                if termInfo?.hasHistory == true {
-                                    Button("看最后画面") { showTerminal = true }.buttonStyle(.pc(.secondary))
+                                    Button("看终端画面") { showTerminal = true }.buttonStyle(.pc(.secondary))
                                 }
                             }
                         }
+                        if isTerminal, !termAlive {
+                            let code = taskMeta?.terminal?.exitCode ?? 0
+                            let canResume = model.online && !model.readOnly
+                            let how = canResume ? String(localized: "点「继续」重开。") : String(localized: "可在电脑上点「继续」重开。")
+                            let msg = code > 0 ? String(localized: "程序已退出（退出码 \(code)），\(how)") : String(localized: "程序已退出，\(how)")
+                            Banner(tone: .quiet, text: msg) {
+                                HStack(spacing: 8) {
+                                    if canResume {
+                                        Button(resuming ? "正在重开…" : "继续") {
+                                            resuming = true
+                                            Task {
+                                                await model.resumeTerminal(workspace: transcript.workspaceID, session: transcript.sessionID)
+                                                resuming = false
+                                            }
+                                        }
+                                        .buttonStyle(.pc(.primary))
+                                        .disabled(resuming)
+                                    }
+                                    if termInfo?.hasHistory == true {
+                                        Button("看最后画面") { showTerminal = true }.buttonStyle(.pc(.secondary))
+                                    }
+                                }
+                            }
+                        }
+                        ForEach(approvals) { a in
+                            ApprovalCard(approval: a, showTask: false)
+                        }
+                        ForEach(questions) { q in
+                            QuestionCard(question: q, showPlace: false) { answering = q }
+                        }
+                        ChatEnd(atBottom: $atBottom).id("bottom")
                     }
-                    ForEach(approvals) { a in
-                        ApprovalCard(approval: a, showTask: false)
-                    }
-                    ForEach(questions) { q in
-                        QuestionCard(question: q, showPlace: false) { answering = q }
-                    }
-                    Color.clear.frame(height: 1).id("bottom")
-                        .onAppear { atBottom = true }
-                        .onDisappear { atBottom = false }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
                 }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 16)
-            }
-            .modifier(ChatAnchor())
-            .scrollDismissesKeyboard(.interactively)
-            .accessibilityIdentifier("transcript")
-            .onChange(of: tailKey(approvals.count + questions.count)) {
-                guard atBottom || following else { return }
-                // After the new rows are laid out, or the end moves on
-                // without the list.
-                DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) }
-            }
-            .onChange(of: running) { _, now in if !now { following = false } }
-            .modifier(StopFollowing(following: $following))
-            // Writing a reply: keep the end of the conversation in view
-            // above the keyboard.
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
-                guard focused else { return }
-                withAnimation(.snappy) { proxy.scrollTo("bottom", anchor: .bottom) }
-            }
-            .safeAreaInset(edge: .bottom) {
+                .modifier(ChatAnchor(follow: atBottom || following))
+                .onAppear { reading(atBottom) }
+                .onChange(of: atBottom) { _, latest in reading(latest) }
+                .onDisappear { reading(false) }
+                .scrollDismissesKeyboard(.interactively)
+                .accessibilityIdentifier("transcript")
+                .onChange(of: tailKey(approvals.count + questions.count)) {
+                    guard atBottom || following else { return }
+                    // After the new rows are laid out, or the end moves on
+                    // without the list.
+                    DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) }
+                }
+                .onChange(of: running) { _, now in if !now { following = false } }
+                .modifier(StopFollowing(following: $following))
+                // Writing a reply: keep the end of the conversation in view
+                // above the keyboard.
+                .onChange(of: focused) { _, writing in
+                    if writing { following = true }
+                }
+                .modifier(ChatViewport(focused: focused && (following || atBottom), proxy: proxy))
                 Composer(mode: .follow(transcript), draft: $draft, focused: $focused) { _, _ in
                     following = true
                     DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) }
                 }
-                    .overlay(alignment: .top) {
-                        if !atBottom {
-                            Button {
-                                withAnimation(.snappy) { proxy.scrollTo("bottom", anchor: .bottom) }
-                            } label: {
-                                Image(systemName: "arrow.down")
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(Pc.ink)
-                                    .frame(width: 36, height: 36)
-                                    .background(Pc.raised, in: Circle())
-                                    .overlay(Circle().strokeBorder(Pc.line, lineWidth: 1 / UIScreen.main.scale))
-                                    .shadow(color: .black.opacity(0.10), radius: 8, y: 3)
-                            }
-                            .buttonStyle(CardPress())
-                            .accessibilityLabel("回到最新")
-                            .largeSymbol("回到最新", "arrow.down")
-                            .offset(y: -34)
-                            .transition(.opacity.combined(with: .scale(scale: 0.8)))
-                        }
+                .overlay(alignment: .topTrailing) {
+                    if !atBottom && !following {
+                        JumpToLatest { proxy.scrollTo("bottom", anchor: .bottom) }
                     }
-                    .animation(.snappy(duration: 0.2), value: atBottom)
+                }
             }
+        }
+    }
+
+    private func reading(_ latest: Bool) {
+        let chat = OpenConversation(workspace: transcript.workspaceID, session: transcript.sessionID)
+        if latest {
+            model.readingLatest = chat
+            if model.visibleInChat(model.taskAlertTarget) { model.taskAlert = nil }
+        } else if model.readingLatest == chat {
+            model.readingLatest = nil
         }
     }
 
@@ -265,6 +260,47 @@ private struct Conversation: View {
             outline.update(transcript.rows, running: transcript.running)
             guard let item = outline.items.first(where: { $0.holds(first) })?.id else { return }
             DispatchQueue.main.async { proxy.scrollTo(item, anchor: .top) }
+        }
+    }
+}
+
+/// Bot and room conversations share the same keyboard and scroll behaviour.
+/// A new message should never pull the reader away from an earlier reply.
+struct MessageHistory<Messages: View>: View {
+    let latest: String?
+    let sentByMe: Bool
+    let focused: Bool
+    let refresh: () async -> Void
+    @ViewBuilder let messages: () -> Messages
+    @State private var atBottom = true
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    messages()
+                    ChatEnd(atBottom: $atBottom).id("bottom")
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background(Pc.paper.ignoresSafeArea())
+            .refreshable { await refresh() }
+            .modifier(ChatAnchor(follow: atBottom))
+            .modifier(ChatViewport(focused: focused && atBottom, proxy: proxy))
+            .onChange(of: latest) { old, _ in
+                if old == nil || atBottom || sentByMe {
+                    DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) }
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !atBottom {
+                    Color.clear.frame(height: 0).overlay(alignment: .topTrailing) {
+                        JumpToLatest { proxy.scrollTo("bottom", anchor: .bottom) }
+                    }
+                }
+            }
         }
     }
 }
@@ -373,6 +409,7 @@ struct Composer: View {
     @State var sending = false
     @State var attachments: [ChatFile] = []
     @State private var loadedAddress: ChatAddress?
+    @State private var showTools = false
     private var text = ChatStyle()
 
     init(mode: Mode, draft: Binding<String>, focused: FocusState<Bool>.Binding, sent: @escaping (String, String) -> Void) {
@@ -386,7 +423,7 @@ struct Composer: View {
         VStack(spacing: 0) {
             if supportsMail { MailProblem() }
             if supportsMail, canWrite, let address = destination {
-                ChatInputs(text: $draft, files: $attachments, address: address)
+                ChatInputs(text: $draft, files: $attachments, address: address, expanded: $showTools)
                     .id(address).disabled(sending)
             }
             HStack(alignment: .bottom, spacing: 8) {
@@ -394,19 +431,29 @@ struct Composer: View {
                 // where, who, the mode and the model wait behind one button.
                 // The butler's conversation takes none of them.
                 if case .new(let target) = mode, !model.readOnly { NewOptionsButton(target: target) }
-                if canWrite { VisualMenu(draft: $draft) }
-                field.padding(.vertical, 7)
+                if canWrite && supportsMail {
+                    Button { showTools.toggle() } label: {
+                        Image(systemName: showTools ? "xmark" : "plus")
+                            .font(.body.weight(.medium)).foregroundStyle(Pc.ink)
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(showTools ? "收起工具" : "图片、文件、语音和可视化")
+                    .accessibilityIdentifier("composer-tools")
+                } else if canWrite {
+                    VisualMenu(draft: $draft)
+                }
+                field.frame(minHeight: 44)
                 action
             }
-            .padding(.leading, isNew && !model.readOnly ? 8 : 16)
+            .padding(.leading, canWrite ? 8 : 16)
             .padding(.trailing, 8)
-            .padding(.vertical, 8)
+            .padding(.vertical, 5)
         }
         .modifier(ComposerSurface(focused: focused.wrappedValue && canWrite, sending: sending))
         .contentShape(Rectangle())
-        .onTapGesture { focused.wrappedValue = true }
         .onChange(of: destination, initial: true) { old, new in
-            defer { loadedAddress = new }
+            defer { loadedAddress = new; showTools = false }
             guard supportsMail, let new else {
                 if old != nil && old != new { draft = ""; attachments = [] }
                 return
@@ -433,7 +480,7 @@ struct Composer: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.top, 14)
+        .padding(.top, 6)
         .padding(.bottom, 8)
         // The conversation fades out under the card instead of stopping at
         // a hard edge.
@@ -472,12 +519,11 @@ struct Composer: View {
         return (model.synced || canQueue) && !model.readOnly && blockReason == nil && destination != nil
     }
 
-    private var isNew: Bool { if case .new = mode { return true } else { return false } }
-
     private var field: some View {
         TextField(placeholder, text: $draft, axis: .vertical)
             .font(text.body)
             .lineLimit(1...6)
+            .padding(.vertical, 9)
             .focused(focused)
             .sendsOnReturn($draft, focused: focused.wrappedValue, send: submit)
             .disabled(!canWrite)
@@ -498,7 +544,7 @@ struct Composer: View {
                     .frame(width: 11, height: 11)
                     .frame(width: 35, height: 35)
                     .background(Pc.ink, in: Circle())
-                    .frame(width: 44, height: 44)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("停止这一轮")
@@ -700,16 +746,72 @@ struct ChipLabel: View {
 
 /// Opens a conversation at its end, but lets a short one start at the top
 /// instead of sinking to the composer.
-private struct ChatAnchor: ViewModifier {
+struct ChatAnchor: ViewModifier {
+    var follow: Bool
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
             content
                 .defaultScrollAnchor(.top, for: .alignment)
                 .defaultScrollAnchor(.bottom, for: .initialOffset)
-                .defaultScrollAnchor(.bottom, for: .sizeChanges)
+                .defaultScrollAnchor(follow ? .bottom : nil, for: .sizeChanges)
         } else {
-            content.defaultScrollAnchor(.bottom)
+            content.defaultScrollAnchor(follow ? .bottom : nil)
         }
+    }
+}
+
+/// The software keyboard, the attachment tray and multiline text all
+/// change the available height. Scroll after layout so the last request
+/// and both of its actions stay above the input field.
+struct ChatViewport: ViewModifier {
+    let focused: Bool
+    let proxy: ScrollViewProxy
+    func body(content: Content) -> some View {
+        content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
+            if focused { DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) } }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+            if focused { DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) } }
+        }
+    }
+}
+
+/// Scroll target, also the fallback end detector on iOS 17.
+struct ChatEnd: View {
+    @Binding var atBottom: Bool
+
+    var body: some View {
+        if #available(iOS 18.0, *) {
+            // Observe the last tap target of the content, including when
+            // the keyboard or an inset leaves only some of the view visible.
+            Color.clear.frame(height: 50)
+                .onScrollVisibilityChange(threshold: 0.1) { atBottom = $0 }
+                .padding(.top, -44)
+                .allowsHitTesting(false).accessibilityHidden(true)
+        } else {
+            Color.clear.frame(height: 6).accessibilityHidden(true)
+                .onAppear { atBottom = true }.onDisappear { atBottom = false }
+        }
+    }
+}
+
+struct JumpToLatest: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let action: () -> Void
+
+    var body: some View {
+        Button { withAnimation(reduceMotion ? nil : .snappy, action) } label: {
+            Image(systemName: "arrow.down").font(.subheadline.weight(.semibold)).foregroundStyle(Pc.ink)
+                .frame(width: 36, height: 36).background(Pc.raised, in: Circle())
+                .overlay(Circle().strokeBorder(Pc.line))
+                .shadow(color: .black.opacity(0.08), radius: 5, y: 2)
+                .frame(width: 44, height: 44).contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("回到最新")
+        .accessibilityIdentifier("jump-latest")
+        .padding(.trailing, 12)
+        .offset(y: -46)
     }
 }
 
@@ -723,7 +825,7 @@ private struct StopFollowing: ViewModifier {
                 if phase == .interacting { following = false }
             }
         } else {
-            content
+            content.simultaneousGesture(DragGesture(minimumDistance: 10).onChanged { _ in following = false })
         }
     }
 }

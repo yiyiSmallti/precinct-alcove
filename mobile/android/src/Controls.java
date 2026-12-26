@@ -92,12 +92,10 @@ final class Controls {
     return sheet(title, v, tall, leave, null, null);
   }
 
-  // Keep the viewer above the conversation, outside its scrolling part.
-  // A room already scrolls its own messages, a bot uses the sheet's scroll.
-  Dialog chatSheet(String title, LinearLayout content, boolean room) {
-    boolean viewer = a.pc.offersDesktop();
-    return sheet(title, room ? null : content, room || viewer, null, null, null,
-        room ? content : null, viewer);
+  // Both chats scroll only the messages. The input and the desktop
+  // preview remain reachable throughout the conversation.
+  Dialog chatSheet(String title, LinearLayout content, View portrait) {
+    return sheet(title, null, true, null, null, null, content, portrait);
   }
 
   private Dialog sheet(
@@ -107,7 +105,7 @@ final class Controls {
       Runnable leave,
       BooleanSupplier changed,
       Runnable closed) {
-    return sheet(title, v, tall, leave, changed, closed, null, false);
+    return sheet(title, v, tall, leave, changed, closed, null, null);
   }
 
   private Dialog sheet(
@@ -118,7 +116,8 @@ final class Controls {
       BooleanSupplier changed,
       Runnable closed,
       View body,
-      boolean viewer) {
+      View portrait) {
+    boolean viewer = portrait != null && a.pc.offersDesktop();
     Dialog d =
         new Dialog(a) {
           @Override
@@ -152,7 +151,15 @@ final class Controls {
     }
     TextView heading = a.pc.center(title, 17, a.INK, true);
     a.pc.heading(heading);
-    a.grow(bar, heading);
+    if (portrait == null) a.grow(bar, heading);
+    else {
+      LinearLayout contact = a.row();
+      contact.setGravity(Gravity.CENTER);
+      contact.addView(portrait);
+      a.pc.gap(contact, 7);
+      contact.addView(heading, -2, -2);
+      a.grow(bar, contact);
+    }
     if (isSettings) bar.addView(new Space(a), a.dp(48), 1);
     else {
       TextView done = a.button(tr("完成"), a.WHITE, a.BLUE, close);
@@ -184,7 +191,10 @@ final class Controls {
           View.MeasureSpec.makeMeasureSpec(max, View.MeasureSpec.AT_MOST));
       max = Math.min(max, root.getMeasuredHeight() + a.dp(12));
     }
-    window.setLayout(width, max);
+    // A fixed-height floating window keeps measuring at that height when
+    // the keyboard opens, even though Android clips its visible frame.
+    // A chat must measure its pinned composer against the available height.
+    window.setLayout(width, body == null ? max : ViewGroup.LayoutParams.MATCH_PARENT);
     dialogs.add(d);
     if (changed != null) changes.put(d, changed);
     d.setOnDismissListener(

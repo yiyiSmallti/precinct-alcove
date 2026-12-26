@@ -306,9 +306,15 @@ final class PairAndApproveUITests: XCTestCase {
         app.launchArguments.append("-BotWorkflowDemo")
         app.launch()
         pairDemoIfNeeded()
+        let contacts = element("filter-agents")
+        XCTAssertTrue(contacts.waitForExistence(timeout: 15))
+        if !contacts.isSelected { contacts.tap() }
         let bot = element("bot-row-helper")
-        XCTAssertTrue(bot.waitForExistence(timeout: 15))
-        if !bot.isHittable { app.swipeUp() }
+        for _ in 0..<3 {
+            if bot.exists && bot.isHittable && bot.frame.maxY < element("composer").frame.minY - 30 { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(bot.waitForExistence(timeout: 5))
         bot.tap()
         let table = element("markdown-table")
         XCTAssertTrue(table.waitForExistence(timeout: 10))
@@ -466,6 +472,8 @@ final class PairAndApproveUITests: XCTestCase {
         conversation.tap()
         XCTAssertTrue(element("preview-html").waitForExistence(timeout: 8))
         shot("figures")
+        element("turn-activity").tap()
+        XCTAssertTrue(element("filter-成功").waitForExistence(timeout: 5))
         element("filter-成功").tap()
         XCTAssertTrue(element("step-detail").waitForExistence(timeout: 3))
         app.buttons["收起步骤"].tap()
@@ -582,7 +590,16 @@ final class PairAndApproveUITests: XCTestCase {
         XCTAssertTrue(replies.firstMatch.waitForExistence(timeout: 120), "批准后没有看到回复")
         XCTAssertFalse(element("approval-allow").exists, "审批卡片没有消失")
         observed["replyShown"] = true
+        XCTAssertFalse(element("task-alert").exists, "正在看的会话不应被本轮完成提醒遮住")
         shot("5-reply")
+
+        // Attachments, voice, and visuals stay within one tap on a real link.
+        visible("composer-tools").tap()
+        XCTAssertTrue(visible("voice-button").isHittable)
+        XCTAssertTrue(visible("visual-menu").isHittable)
+        XCTAssertTrue(app.buttons["文件"].firstMatch.isHittable)
+        shot("5a-tools")
+        visible("composer-tools").tap()
 
         // 5. A follow-up from the composer gets a second reply. 对话's own
         // composer stays in the tree under the conversation: use the one on
@@ -734,8 +751,14 @@ final class PairAndApproveUITests: XCTestCase {
         shot("9-run-sheet")
         modelRow.tap()
         app.segmentedControls.buttons["高"].tap()
-        element("run-context").tap()
-        app.buttons["\(runContext / 1000)K"].tap()
+        // Menus can expose picker entries as menu items on new iOS versions.
+        let size = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "\(runContext / 1000)K")).firstMatch
+        let context = element("run-context")
+        context.tap()
+        if !size.waitForExistence(timeout: 3), context.isHittable { context.tap() }
+        shot("9a-context-menu")
+        XCTAssertTrue(size.waitForExistence(timeout: 5))
+        size.tap()
         XCTAssertTrue(element("run-context").waitForLabel(containing: "\(runContext / 1000)K", timeout: 10))
         shot("10-run-picked")
         element("run-done").tap()

@@ -79,6 +79,7 @@ private struct AutomationPanel: View {
 }
 
 private struct PersonalBots: View {
+    @Environment(AppModel.self) private var model
     @State private var editing: BotSettings?
     @State private var refresh = 0
 
@@ -89,9 +90,12 @@ private struct PersonalBots: View {
                 Section("自建助手") {
                     ForEach(bots) { bot in
                         Button { editing = bot } label: {
-                            VStack(alignment: .leading) {
-                                Text(bot.name).foregroundStyle(Pc.ink)
-                                Text(bot.signature).font(.footnote).foregroundStyle(Pc.ink3)
+                            HStack(spacing: 12) {
+                                if let contact = model.bot(id: bot.id) { BotAvatar(bot: contact, size: 40) }
+                                VStack(alignment: .leading) {
+                                    Text(bot.name).foregroundStyle(Pc.ink)
+                                    Text(bot.signature).font(.footnote).foregroundStyle(Pc.ink3)
+                                }
                             }
                         }
                     }

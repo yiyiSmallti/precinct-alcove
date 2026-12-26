@@ -22,6 +22,18 @@ final class AppModel {
     static let shared = AppModel()
 
     var taskAlert: String?
+    /// The header and cards already show ordinary updates for this turn.
+    /// Keep failures, unrelated alerts and alerts while reading history.
+    @ObservationIgnored var readingLatest: OpenConversation?
+
+    func visibleInChat(_ target: AlertTarget?) -> Bool {
+        guard let target, target.desktop == activeID, let current = readingLatest,
+              target.session == current.session, target.workspace == nil || target.workspace == current.workspace else { return false }
+        switch target.kind {
+        case .approval, .question, .done, .progress: return true
+        case .failed, .other: return false
+        }
+    }
     /// What it is about, for a tap to open.
     private(set) var taskAlertTarget: AlertTarget?
     /// The notification tapped, until MainTabs has opened it.
@@ -426,6 +438,7 @@ final class AppModel {
     func disconnect() {
         alertTimer?.cancel()
         taskAlert = nil
+        readingLatest = nil
         generation += 1
         connectTask?.cancel()
         connectTask = nil
@@ -568,7 +581,7 @@ final class AppModel {
         let mark = statuses.mark, asked = pending.mark, termMark = terminalInfoClock
         do {
             let previous = snapshot?.taskAlerts.first?.id
-            var snap = try await s.snapshot()
+            var snap = try await s.snapshot(withContactsFrom: snapshot)
             guard s === session else { return }
             // Preserve alerts delivered while this snapshot was in flight.
             let arrivals = (snapshot?.taskAlerts ?? []).prefix { $0.id != previous }
@@ -675,10 +688,12 @@ final class AppModel {
             if (snapshot?.taskAlerts.count ?? 0) > 50 { snapshot?.taskAlerts.removeLast() }
             guard foregroundAlerts.show(alert, muted: mutedAlerts, quiet: quietInApp) else { return }
             let message = String(alert.message.prefix(100))
+            UIAccessibility.post(notification: .announcement, argument: message)
+            let target = alert.target(on: activeID)
+            guard !visibleInChat(target) else { return }
             alertTimer?.cancel()
             taskAlert = message
-            taskAlertTarget = alert.target(on: activeID)
-            UIAccessibility.post(notification: .announcement, argument: message)
+            taskAlertTarget = target
             alertTimer = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(7))
                 if !Task.isCancelled { self?.taskAlert = nil }
