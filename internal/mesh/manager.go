@@ -1920,15 +1920,23 @@ func (h *inboundHandler) Request(ctx context.Context, method string, params json
 	return result, err
 }
 
-// InOrder keeps a remote desktop's clicks and keys in the order they were made.
-func (h *inboundHandler) InOrder(method string) bool { return method == MethodScreenInput }
+// Keep a viewer's lifetime and inputs in wire order. An immediate close
+// must not overtake a pending start, or a final release cross into a new view.
+// Other RPCs, including chat, remain independent.
+func (h *inboundHandler) InOrder(method string) bool {
+	return method == MethodScreenInput || method == MethodScreenStart || method == MethodScreenStop
+}
 
 func (h *inboundHandler) Notify(method string, params json.RawMessage) {
+	h.NotifyOrdered(context.Background(), method, params)
+}
+
+func (h *inboundHandler) NotifyOrdered(ctx context.Context, method string, params json.RawMessage) {
 	if method == MethodScreenInput {
 		// Use the request path's authorization without holding m.mu here.
 		// AllowControl takes that same lock. Notifications need no reply.
 		if h.m != nil && h.sess != nil {
-			_, _ = h.Request(context.Background(), method, params)
+			_, _ = h.Request(ctx, method, params)
 		}
 		return
 	}

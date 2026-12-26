@@ -77,8 +77,8 @@ final class ScreenRetry {
         };
       case NO_PATH:
         return new String[] {
-          tr("手机和电脑连不成直连"), tr("聊天可以走中继，远程桌面的画面需要两边直接互连。"),
-          tr("让手机和电脑连同一个 Wi-Fi"), tr("手机开着 VPN 的话，先关掉"), tr("常在外面用，可以在电脑上配置高速中继")
+          tr("暂时无法显示桌面"), tr("聊天和桌面使用的线路不同。当前直连失败，也没有可用的高速中继。"),
+          tr("让手机和电脑连同一个 Wi-Fi"), tr("切换网络后重试"), tr("在电脑「设置 › 设备」检查高速中继")
         };
       case PERMISSION:
         return new String[] {

@@ -65,7 +65,9 @@ public struct ScreenViewport: Equatable, Sendable {
         guard area != self.area else { return }
         let turned = !usable || abs(area.width - self.area.width) > 1
         self.area = area
-        if turned { fit = Self.startingFit(area) }
+        // A transient, very short area during keyboard rotation must not
+        // shrink a whole desktop down to the height of a few text lines.
+        if turned { fit = keyboard ? .fill : Self.startingFit(area) }
         if turned || !keyboard, fit != .custom {
             show(fit)
         } else {
@@ -143,6 +145,8 @@ public struct ScreenTouch: Sendable {
 
     public var viewport: ScreenViewport
     public var mode: Mode
+    /// Separate trackpad below the picture. Empty in landscape or when typing.
+    public var padArea: CGRect = .zero
     /// The pointer, as a fraction of the picture.
     public private(set) var cursor = CGPoint(x: 0.5, y: 0.5) {
         didSet { knowsPointer = true }
@@ -181,6 +185,15 @@ public struct ScreenTouch: Sendable {
     public mutating func began(_ fingers: [CGPoint], at time: TimeInterval) -> [ScreenInputRequest] {
         let caught = glide != nil
         glide = nil
+        // A bar or letterbox must never be clamped to the edge of the computer.
+        // Only gate the start. A drag that leaves the picture must still end.
+        let onPicture = fingers.allSatisfy { viewport.area.contains($0) && viewport.frame.contains($0) }
+        let onPad = mode == .trackpad && fingers.allSatisfy { padArea.contains($0) }
+        if !isHolding && !onPicture && !onPad {
+            phase = .spent
+            tappedAt = nil
+            return []
+        }
         switch (phase, fingers.count) {
         case (.idle, 1):
             // A finger that stops a glide only stops it; it may still drag.
@@ -301,6 +314,7 @@ public struct ScreenTouch: Sendable {
         let was = phase
         phase = .idle
         glide = nil
+        tappedAt = nil
         return was == .dragging ? [mouse("leftUp")] : []
     }
 
@@ -330,7 +344,7 @@ public struct ScreenTouch: Sendable {
     }
 
     public mutating func showPointer() {
-        if knowsPointer { viewport.reveal(cursor) }
+        if knowsPointer || mode == .trackpad { viewport.reveal(cursor) }
     }
 
     // MARK: Steps
@@ -465,6 +479,99 @@ public struct ScreenInputPacer: Sendable {
         owedX -= x
         owedY -= y
         return x == 0 && y == 0 ? nil : ScreenInputRequest(kind: "scroll", deltaX: x, deltaY: y, modifiers: w.modifiers)
+    }
+}
+
+/// Track delivery to the helper, never retry an action whose result is unknown.
+/// The counter survives a stream change so a late pulse cannot confirm a new click.
+public struct ScreenInputWatch: Sendable {
+    private enum Held: Hashable { case left, right, key(UInt16) }
+    private var held = Set<Held>()
+    private var issued: UInt64 = 0
+    private var acknowledged: UInt64 = 0
+    private var pendingSince: TimeInterval?
+    public private(set) var enabled = false
+    public private(set) var confirmed = false
+
+    public init() {}
+
+    public mutating func reset(enabled: Bool) {
+        self.enabled = enabled
+        held.removeAll()
+        confirmed = false
+        pendingSince = nil
+        acknowledged = issued
+    }
+
+    /// A timeout can interrupt a drag. Only its matching release may go
+    /// through, never the trailing up event of a blocked click.
+    public mutating func allows(_ event: ScreenInputRequest, at now: TimeInterval) -> Bool {
+        guard enabled else { return true }
+        let paused = stalled(at: now)
+        let button: Held
+        switch event.kind {
+        case "leftDown", "leftUp": button = .left
+        case "rightDown", "rightUp": button = .right
+        case "keyDown", "keyUp": button = .key(event.keyCode ?? 0)
+        default: return !paused
+        }
+        if event.kind.hasSuffix("Up") { return held.remove(button) != nil }
+        if paused { return false }
+        held.insert(button)
+        return true
+    }
+
+    public mutating func number(_ kind: String, at now: TimeInterval) -> UInt64? {
+        guard enabled, kind != "move", kind != "leftDrag" else { return nil }
+        issued += 1
+        if pendingSince == nil { pendingSince = now }
+        return issued
+    }
+
+    public mutating func acknowledge(_ id: UInt64, at now: TimeInterval) {
+        guard enabled, id > acknowledged, id <= issued else { return }
+        acknowledged = id
+        confirmed = true
+        pendingSince = id == issued ? nil : now
+    }
+
+    public var pending: Bool { pendingSince != nil }
+
+    public func stalled(at now: TimeInterval) -> Bool {
+        guard let pendingSince else { return false }
+        return now - pendingSince >= 3
+    }
+}
+
+/// Only a category comes from the Mac. No window or URL is needed.
+public enum ScreenKeyLayout: String, Sendable {
+    case browser, terminal, general
+
+    public struct Action: Sendable {
+        public let title: String
+        public let code: UInt16
+        public let modifiers: UInt32
+
+        init(_ title: String, _ code: UInt16, _ modifiers: UInt32) {
+            self.title = title
+            self.code = code
+            self.modifiers = modifiers
+        }
+    }
+
+    public var actions: [Action] {
+        switch self {
+        case .browser:
+            return [Action(String(localized: "后退"), 33, MacKey.command),
+                    Action(String(localized: "前进"), 30, MacKey.command),
+                    Action(String(localized: "地址栏"), 37, MacKey.command),
+                    Action(String(localized: "刷新"), 15, MacKey.command)]
+        case .terminal:
+            return [Action("⌃C", 8, MacKey.control), Action("⌃A", 0, MacKey.control), Action("⌃E", 14, MacKey.control),
+                    Action("⌃L", 37, MacKey.control)]
+        case .general:
+            return []
+        }
     }
 }
 

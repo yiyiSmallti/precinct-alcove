@@ -43,6 +43,13 @@ struct ChatTab: View {
             .searchable(text: $query, prompt: "搜索会话、项目或助手")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { MeButton() }
+                if let target = model.desktopTarget {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        DesktopButton(target: target, preview: false) {
+                            nav.remoteDesktop = DesktopPresentation(controller: RemoteDesktopController(target: target))
+                        }
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { nav.startNew(in: nav.target.workspace, kind: nav.target.kind) } label: {
                         Text("新会话").font(.subheadline.weight(.semibold))
@@ -308,6 +315,7 @@ struct ConversationPage: View {
         let c = conversation
         ConversationScreen(conversation: c, showTerminal: $showTerminal, answering: $nav.answering) { path.append(.pair) }
             .id(c)
+            .modifier(ConversationDesktop())
             .background(Pc.paper.ignoresSafeArea())
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.hidden, for: .tabBar)
@@ -501,11 +509,12 @@ struct MeSheet: View {
                     }
 
                     ListSection(title: "更多")
-                    if model.active != nil && model.active?.isDemo != true {
+                    if let target = model.desktopTarget {
                         Button {
                             dismiss()
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-                                nav.remoteDesktop = true
+                                guard model.desktopTarget?.publicKey == target.publicKey else { return }
+                                nav.remoteDesktop = DesktopPresentation(controller: RemoteDesktopController(target: target))
                             }
                         } label: {
                             ContactRow(title: "远程桌面", subtitle: String(localized: "直连优先，支持专用高速中继")) {
@@ -706,6 +715,7 @@ struct BotChatPage: View {
     var botID: String
     @State private var draft = ""
     @State private var sending = false
+    @State private var opened = false
     @FocusState private var focused: Bool
     private var style = ChatStyle()
 
@@ -805,12 +815,15 @@ struct BotChatPage: View {
                 withAnimation(.snappy) { proxy.scrollTo("bot-bottom", anchor: .bottom) }
             }
             .onAppear {
+                guard !opened else { return }
+                opened = true
                 DispatchQueue.main.async { proxy.scrollTo("bot-bottom", anchor: .bottom) }
             }
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
+        .modifier(ConversationDesktop())
         .safeAreaInset(edge: .top, spacing: 0) {
             if isButler {
                 HStack(spacing: 6) {

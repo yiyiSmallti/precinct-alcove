@@ -18,6 +18,31 @@ final class ScreenKeys {
   // F1 to F12.
   static final int[] F = {122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111};
 
+  // The computer reports only the category of the active application.
+  static final class Quick {
+    final String label;
+    final int code, modifiers;
+
+    Quick(String label, int code, int modifiers) {
+      this.label = label;
+      this.code = code;
+      this.modifiers = modifiers;
+    }
+  }
+
+  static Quick[] quick(String layout) {
+    if ("browser".equals(layout))
+      return new Quick[] {
+        new Quick(tr("后退"), 33, COMMAND), new Quick(tr("前进"), 30, COMMAND),
+        new Quick(tr("地址栏"), 37, COMMAND), new Quick(tr("刷新"), 15, COMMAND)
+      };
+    if ("terminal".equals(layout))
+      return new Quick[] {
+        new Quick("⌃C", 8, CONTROL), new Quick("⌃A", 0, CONTROL), new Quick("⌃E", 14, CONTROL), new Quick("⌃L", 37, CONTROL)
+      };
+    return new Quick[0];
+  }
+
   // The shortcuts offered by name, the same on both phones: key, modifiers.
   static final int[][] SHORTCUTS = {
     {8, COMMAND}, {9, COMMAND}, {6, COMMAND}, {0, COMMAND},

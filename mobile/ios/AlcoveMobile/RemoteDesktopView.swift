@@ -8,34 +8,32 @@ struct RemoteDesktopView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var still
-    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-    @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
-    @State private var ctrl = RemoteDesktopController()
+    @State private var ctrl: RemoteDesktopController
     @State private var showInfo = false
     @State private var showGestures = false
     @State private var showWindows = false
     @State private var windows: [ScreenWindow]?
-    @State private var controlsShown = true
-    /// Counts touches of the controls; each starts their few seconds over.
-    @State private var used = 0
+    @State private var windowListFailed = false
     @State private var functionKeys = false
     @AppStorage("remoteDesktop.gesturesSeen") private var gesturesSeen = false
 
     #if DEBUG
     private let demo: RemoteDesktopDemo?
-    init(demo: RemoteDesktopDemo) { self.demo = demo }
-    init() { demo = nil }
+    init(demo: RemoteDesktopDemo) {
+        self.demo = demo
+        _ctrl = State(initialValue: RemoteDesktopController())
+    }
     #endif
 
-    private static let fadeAfter: TimeInterval = 4
-
-    private var trackpad: Bool { ctrl.prefs.trackpad }
-    private var live: Bool { ctrl.state == .streaming || ctrl.state == .reconnecting }
-    private var mayFade: Bool {
-        ctrl.state == .streaming && ctrl.hasPicture && !showInfo && !showGestures && !showWindows
-            && !ctrl.keyboardUp && !voiceOver && !switchControl
+    init(controller: RemoteDesktopController) {
+        #if DEBUG
+        demo = nil
+        #endif
+        _ctrl = State(initialValue: controller)
     }
 
+    private var trackpad: Bool { ctrl.prefs.trackpad && ctrl.permissions.accessibility }
+    private var live: Bool { ctrl.state == .streaming || ctrl.state == .reconnecting }
     var body: some View {
         GeometryReader { geo in
             // Bars go where the picture leaves room: above it on an upright
@@ -52,13 +50,29 @@ struct RemoteDesktopView: View {
             #if DEBUG
             if let demo { return demo.run(ctrl, info: $showInfo, gesturesSeen: $gesturesSeen) }
             #endif
-            await ctrl.start(model: model)
+            await ctrl.openFullScreen(model: model)
         }
-        // Cancelled with the page, like every other wait here.
-        .task(id: Fading(on: mayFade, used: used)) {
-            guard mayFade else { return setControls(true) }
-            do { try await Task.sleep(for: .seconds(Self.fadeAfter)) } catch { return }
-            setControls(false)
+        .task(id: showWindows) {
+            guard showWindows, ctrl.canWindow else { return }
+            guard let list = await ctrl.listWindows(), !Task.isCancelled else {
+                if !Task.isCancelled { windowListFailed = true }
+                return
+            }
+            windows = list
+            if !list.isEmpty, ctrl.link == .good, ctrl.effectiveQuality != .saver,
+               let enriched = await ctrl.listWindows(thumbnails: true), !Task.isCancelled {
+                // The order can change as the user browses. Keep every row under the same finger.
+                windows = list.map { item in
+                    var row = item
+                    row.thumbnail = enriched.first { $0.id == item.id && $0.app == item.app && $0.title == item.title }?.thumbnail
+                    return row
+                }
+            }
+        }
+        .onChange(of: model.desktopTarget?.publicKey) { close() }
+        .onChange(of: model.desktopTarget?.deviceID) { close() }
+        .onChange(of: showWindows || showInfo || showGestures, initial: true) { _, visible in
+            ctrl.showingTools = visible
         }
         .onChange(of: model.networkGeneration) { _, _ in
             Task { await ctrl.resume(model: model) }
@@ -73,13 +87,17 @@ struct RemoteDesktopView: View {
             guard p != .inactive else { return }
             Task { await ctrl.setForeground(p == .active, model: model) }
         }
-        .onChange(of: ctrl.state) { _, state in
+        .onChange(of: ctrl.state, initial: true) { _, state in
             // Watching takes no touches; the phone must not go to sleep over it.
             UIApplication.shared.isIdleTimerDisabled = live
+            if state != .streaming { showWindows = false; showInfo = false }
             if state == .streaming, !ctrl.permissions.accessibility { ctrl.sayViewOnly() }
         }
+        .onChange(of: showWindows) { _, visible in
+            if !visible { windows = nil }
+        }
         .onChange(of: ctrl.hasPicture) { _, there in
-            if there, !gesturesSeen { showGestures = true }
+            if there, !gesturesSeen, !ctrl.previewing { showGestures = true }
         }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
@@ -89,18 +107,12 @@ struct RemoteDesktopView: View {
 
     /// What the canvas leaves clear for the picture while nobody types.
     private func picture(_ geo: GeometryProxy, upright: Bool) -> CGSize {
-        upright ? CGSize(width: geo.size.width, height: geo.size.height - RemoteDesktopCanvas.barSize)
-            : CGSize(width: geo.size.width - RemoteDesktopCanvas.barSize, height: geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom)
-    }
-
-    private struct Fading: Equatable {
-        var on: Bool
-        var used: Int
-    }
-
-    private func setControls(_ shown: Bool) {
-        guard controlsShown != shown else { return }
-        withAnimation(still ? nil : .easeInOut(duration: 0.25)) { controlsShown = shown }
+        if upright {
+            let h = geo.size.height - RemoteDesktopCanvas.barSize
+            return CGSize(width: geo.size.width, height: h - (trackpad ? RemoteDesktopCanvas.padHeight(h) : 0))
+        }
+        return CGSize(width: geo.size.width - RemoteDesktopCanvas.barSize,
+                      height: geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom)
     }
 
     // MARK: Stage
@@ -110,15 +122,21 @@ struct RemoteDesktopView: View {
             Color.black.ignoresSafeArea()
 
             if live {
-                RemoteDesktopStage(ctrl: ctrl, trackpad: trackpad, upright: upright, content: ctrl.pictureSize)
+                RemoteDesktopStage(ctrl: ctrl, trackpad: trackpad && ctrl.hasPicture, upright: upright,
+                                   content: ctrl.pictureSize, localCursor: ctrl.localCursor && ctrl.hasPicture)
                     .ignoresSafeArea()
+                    .allowsHitTesting(ctrl.state == .streaming && ctrl.hasPicture && !ctrl.inputStalled && !ctrl.reshaping && !showWindows && !showGestures && !showInfo)
                     .accessibilityElement()
                     .accessibilityLabel("电脑画面")
                     .accessibilityAddTraits(.isImage)
             }
             switch ctrl.state {
             case .streaming:
-                if !ctrl.hasPicture { RemoteDesktopWait(kind: .firstFrame).allowsHitTesting(false) }
+                if !ctrl.hasPicture {
+                    RemoteDesktopWait(kind: .firstFrame) {
+                        Task { await ctrl.resume(model: model) }
+                    }
+                }
             case .reconnecting where ctrl.hasPicture:
                 RemoteDesktopDim { Task { await ctrl.resume(model: model) } }
             case .connecting, .idle, .reconnecting:
@@ -138,10 +156,9 @@ struct RemoteDesktopView: View {
                 Color.black.opacity(0.5).ignoresSafeArea()
                     .onTapGesture { showWindows = false }
                     .accessibilityHidden(true)
-                RemoteDesktopWindows(windows: windows, current: ctrl.windowID, maxHeight: room.height - 24) { id in
+                RemoteDesktopWindows(ctrl: ctrl, windows: windows, listFailed: windowListFailed, maxHeight: room.height - 24) {
                     showWindows = false
-                    Task { await ctrl.watch(window: id, model: model) }
-                } close: { showWindows = false }
+                }
             }
             if showGestures, live {
                 Color.black.opacity(0.5).ignoresSafeArea()
@@ -171,15 +188,11 @@ struct RemoteDesktopView: View {
     private func bars(upright: Bool, room: CGSize) -> some View {
         if upright {
             VStack(spacing: 8) {
-                ZStack(alignment: .trailing) {
-                    ViewThatFits(in: .horizontal) {
-                        topRow(words: true)
-                        topRow(words: false)
-                    }
-                    .modifier(Fade(shown: controlsShown))
-                    if !controlsShown { handle(upright: true) }
+                ViewThatFits(in: .horizontal) {
+                    topRow(words: true, compact: room.width < 360)
+                    topRow(words: false, compact: room.width < 360)
                 }
-                .frame(minHeight: 44)
+                .frame(height: 44)
                 if showInfo, live { info(maxHeight: room.height * 0.62) }
                 Spacer(minLength: 0)
                 foot
@@ -191,17 +204,14 @@ struct RemoteDesktopView: View {
                 HStack(alignment: .top, spacing: 10) {
                     if showInfo, live { info(maxHeight: room.height - 12) }
                     Spacer(minLength: 0)
-                    ZStack(alignment: .top) {
-                        ScrollView(showsIndicators: false) {
-                            VStack(spacing: 8) {
-                                closeButton
-                                if live, ctrl.hasPicture { statusButton(words: false) }
-                                if ctrl.state == .streaming { tools }
-                            }
+                    // Scrolling through tools must never scroll the exit offscreen.
+                    VStack(spacing: 8) {
+                        closeButton
+                        if ctrl.keyboardUp && room.height < 218 {
+                            statusButton(words: false)
+                        } else {
+                            sideTools
                         }
-                        .scrollBounceBehavior(.basedOnSize)
-                        .modifier(Fade(shown: controlsShown))
-                        if !controlsShown { handle(upright: false) }
                     }
                     .frame(width: 44)
                 }
@@ -213,65 +223,37 @@ struct RemoteDesktopView: View {
         }
     }
 
-    /// Out of sight and out of reach, but still there: an open menu hangs
-    /// on the button that opened it.
-    private struct Fade: ViewModifier {
-        var shown: Bool
-        func body(content: Content) -> some View {
-            content.opacity(shown ? 1 : 0).allowsHitTesting(shown).accessibilityHidden(!shown)
+    private var sideTools: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 8) {
+                if live, ctrl.hasPicture { statusButton(words: false) }
+                if ctrl.state == .streaming, ctrl.hasPicture { tools() }
+            }
         }
+        .scrollBounceBehavior(.basedOnSize)
     }
 
-    private func topRow(words: Bool) -> some View {
-        HStack(spacing: 8) {
+    private func topRow(words: Bool, compact: Bool) -> some View {
+        HStack(spacing: 4) {
             closeButton
             if live, ctrl.hasPicture { statusButton(words: words) }
             Spacer(minLength: 0)
-            if ctrl.state == .streaming { tools }
+            if ctrl.state == .streaming, ctrl.hasPicture { tools(compact: compact && ctrl.offersDisplay) }
         }
-    }
-
-    /// Brings the controls back. It keeps saying how the link does.
-    private func handle(upright: Bool) -> some View {
-        Button { setControls(true); used += 1 } label: {
-            Group {
-                if upright {
-                    HStack(spacing: 7) {
-                        Image(systemName: status.symbol).foregroundStyle(status.tint)
-                        Image(systemName: "chevron.down").foregroundStyle(.white)
-                    }
-                    .padding(.horizontal, 12)
-                    .frame(height: 32)
-                } else {
-                    VStack(spacing: 7) {
-                        Image(systemName: status.symbol).foregroundStyle(status.tint)
-                        Image(systemName: "chevron.left").foregroundStyle(.white)
-                    }
-                    .padding(.vertical, 12)
-                    .frame(width: 32)
-                }
-            }
-            .font(.system(size: 13, weight: .semibold))
-            .background(RemoteDesktopLook.fill.opacity(0.7), in: Capsule())
-            .overlay(Capsule().strokeBorder(RemoteDesktopLook.edge, lineWidth: 0.5))
-            .frame(minWidth: 44, minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("显示工具")
-        .accessibilityValue(status.word)
-        .transition(.opacity)
     }
 
     private var closeButton: some View {
         Button(action: close) { RemoteDesktopIcon("xmark") }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("desktop-close")
             .accessibilityLabel("关闭远程桌面")
             .largeSymbol("关闭远程桌面", "xmark")
     }
 
     private var status: RemoteDesktopStatus {
         guard ctrl.state == .streaming else { return .reconnecting }
+        if ctrl.inputStalled { return .inputStalled }
+        if !ctrl.permissions.accessibility { return .viewOnly }
         return ctrl.frozen ? .stuck : ctrl.link == .slow ? .slow : .good
     }
 
@@ -300,75 +282,80 @@ struct RemoteDesktopView: View {
     }
 
     private func chooseWindow() {
-        used += 1
+        ctrl.canvas?.letGo()
+        if ctrl.keyboardUp { ctrl.canvas?.toggleKeyboard() }
         windows = nil
+        windowListFailed = false
         showInfo = false
         showWindows = true
-        Task {
-            let got = await ctrl.listWindows()
-            if let got { windows = got } else { showWindows = false }
-        }
     }
 
     private func toggleInfo() {
-        used += 1
+        ctrl.canvas?.letGo()
         withAnimation(still ? nil : .easeInOut(duration: 0.18)) { showInfo.toggle() }
     }
 
     @ViewBuilder
-    private var tools: some View {
+    private func tools(compact: Bool = false) -> some View {
+        if ctrl.offersDisplay {
+            Button(action: chooseWindow) {
+                Text("显示").font(.subheadline.weight(.semibold))
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                    .frame(width: 44, height: 44)
+                    .background(RemoteDesktopLook.fill, in: Circle())
+                    .overlay(Circle().strokeBorder(RemoteDesktopLook.edge, lineWidth: 0.5))
+                    .foregroundStyle(.white)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("desktop-display")
+            .accessibilityLabel("显示与窗口")
+        }
         let whole = ctrl.fit == .whole
         let fitWord: LocalizedStringKey = whole ? "放大铺满" : "显示整个屏幕"
         let fitSymbol = whole ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left"
-        Button { used += 1; ctrl.canvas?.toggleFit() } label: { RemoteDesktopIcon(fitSymbol) }
-            .buttonStyle(.plain)
-            .accessibilityLabel(fitWord)
-            .largeSymbol(fitWord, fitSymbol)
+        if !compact {
+            Button { ctrl.canvas?.toggleFit() } label: { RemoteDesktopIcon(fitSymbol) }
+                .buttonStyle(.plain)
+                .accessibilityLabel(fitWord)
+                .largeSymbol(fitWord, fitSymbol)
+        }
 
-        let modeWord: LocalizedStringKey = trackpad ? "触控板模式" : "直触模式"
-        let modeSymbol = trackpad ? "cursorarrow.motionlines" : "hand.tap"
-        Button {
-            used += 1
-            ctrl.prefs.trackpad.toggle()
-            ctrl.say(trackpad ? String(localized: "触控板模式") : String(localized: "直触模式"), trackpad ? "cursorarrow.motionlines" : "hand.tap", for: 1.5)
-        } label: { RemoteDesktopIcon(modeSymbol) }
-            .buttonStyle(.plain)
-            .accessibilityLabel(modeWord)
-            .largeSymbol(modeWord, modeSymbol)
+        if ctrl.permissions.accessibility {
+            let modeWord: LocalizedStringKey = trackpad ? "触控板模式" : "直触模式"
+            let modeSymbol = trackpad ? "cursorarrow.motionlines" : "hand.tap"
+            Button {
+                let next = !trackpad
+                Task { await ctrl.setTrackpad(next, model: model) }
+            } label: { RemoteDesktopIcon(modeSymbol) }
+                .buttonStyle(.plain)
+                .accessibilityLabel(modeWord)
+                .accessibilityIdentifier("desktop-mode")
+                .largeSymbol(modeWord, modeSymbol)
 
-        Button { used += 1; ctrl.canvas?.toggleKeyboard() } label: { RemoteDesktopIcon("keyboard", on: ctrl.keyboardUp) }
-            .buttonStyle(.plain)
-            .accessibilityLabel("键盘")
-            .accessibilityAddTraits(ctrl.keyboardUp ? .isSelected : [])
-            .largeSymbol("键盘", "keyboard")
+            Button { ctrl.canvas?.toggleKeyboard() } label: { RemoteDesktopIcon("keyboard", on: ctrl.keyboardUp) }
+                .buttonStyle(.plain)
+                .accessibilityLabel("键盘")
+                .accessibilityAddTraits(ctrl.keyboardUp ? .isSelected : [])
+                .largeSymbol("键盘", "keyboard")
+        }
 
-        more
+        more(compact: compact, fitWord: fitWord, fitSymbol: fitSymbol)
     }
 
-    private var more: some View {
+    private func more(compact: Bool, fitWord: LocalizedStringKey, fitSymbol: String) -> some View {
         Menu {
-            if ctrl.displays.count > 1 {
-                Picker(selection: Binding { ctrl.activeDisplayID } set: { id in
-                    Task { await ctrl.switchDisplay(id, model: model) }
-                }) {
-                    ForEach(ctrl.displays) { Text($0.name).tag($0.id) }
-                } label: { Label("显示器", systemImage: "display.2") }
-                .pickerStyle(.menu)
-            }
-            if ctrl.canWindow {
-                Button(action: chooseWindow) {
-                    Label(ctrl.windowID == nil ? "看单个窗口…" : "换个窗口或看整个屏幕…", systemImage: "macwindow")
-                }
-            }
-            if ctrl.windowID == nil ? ctrl.canFit : ctrl.canWindow {
-                Toggle(isOn: Binding { ctrl.prefs.fit } set: { on in
-                    Task { await ctrl.setFit(on, model: model) }
-                }) {
-                    Label("适配手机屏幕", systemImage: "iphone")
+            if compact {
+                Button { ctrl.canvas?.toggleFit() } label: {
+                    Label(fitWord, systemImage: fitSymbol)
                 }
             }
             Toggle(isOn: Binding { !ctrl.prefs.muted } set: { ctrl.setMuted(!$0) }) {
                 Label("声音", systemImage: ctrl.prefs.muted ? "speaker.slash" : "speaker.wave.2")
+            }
+            if ctrl.saving {
+                Button { Task { await ctrl.setQuality(.auto, model: model) } } label: {
+                    Label("恢复自动画质", systemImage: "arrow.up.circle")
+                }
             }
             Picker(selection: Binding { ctrl.prefs.quality } set: { q in
                 Task { await ctrl.setQuality(q, model: model) }
@@ -410,7 +397,15 @@ struct RemoteDesktopView: View {
     /// Words and keys go at the bottom, where no control is.
     private var foot: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let n = ctrl.notice, live {
+            if ctrl.inputStalled, ctrl.state == .streaming {
+                HStack(spacing: 10) {
+                    Text("电脑还没确认操作，已暂停输入").font(.footnote.weight(.medium)).foregroundStyle(.white)
+                    Button("重新连接") { Task { await ctrl.resume(model: model) } }
+                        .font(.subheadline.bold()).tint(.white).buttonStyle(.bordered)
+                }
+                .padding(10).background(RemoteDesktopLook.panel, in: RoundedRectangle(cornerRadius: 16))
+                .frame(maxWidth: .infinity)
+            } else if let n = ctrl.notice, live {
                 Label(n.text, systemImage: n.symbol)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.white)

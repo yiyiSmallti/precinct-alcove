@@ -206,6 +206,7 @@ struct RoomMemberFace: View {
 struct RoomChatPage: View {
     @Environment(AppModel.self) private var model
     var roomID: String
+    @State private var opened = false
     @State private var draft = ""
     @State private var sending = false
     @State private var mention: (start: Int, word: String)?
@@ -283,9 +284,12 @@ struct RoomChatPage: View {
                 withAnimation(.snappy) { proxy.scrollTo("room-bottom", anchor: .bottom) }
             }
             .onAppear {
+                guard !opened else { return }
+                opened = true
                 DispatchQueue.main.async { proxy.scrollTo("room-bottom", anchor: .bottom) }
             }
         }
+        .modifier(ConversationDesktop())
         .navigationTitle(r?.name ?? String(localized: "群聊"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)

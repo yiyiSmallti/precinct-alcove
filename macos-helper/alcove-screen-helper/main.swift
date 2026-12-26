@@ -86,6 +86,10 @@ struct ControlReply: Codable {
     var clipboard: Bool? // clipboardGet and clipboardSet are known
     var canWindow: Bool? // "windows" and windowId are known
     var canPhoneDisplay: Bool?
+    var localCursor: Bool?
+    var inputFeedback: Bool?
+    var inputAck: UInt64?
+    var keyLayout: String?
     // What "started" and "changed" show.
     var pointWidth: Int?
     var pointHeight: Int?
@@ -115,6 +119,10 @@ struct StdinCommand: Decodable {
     var fps: Int?
     var bitrateKbps: Int?
     var audio: Bool?
+    var preview: Bool?
+    var localCursor: Bool?
+    var thumbnails: Bool?
+    var inputID: UInt64?
     // Input fields
     var kind: String?
     var x: Double?
@@ -482,7 +490,12 @@ final class ScreenController: NSObject, SCStreamOutput, SCStreamDelegate {
         var fps = 60
         var kbps = 8000
         var audio = false
+        var localCursor = false
+        var preview = false
     }
+
+    private var inputAck: UInt64?
+    private var thumbnailTask: Task<Void, Never>?
 
     var onStreamStopped: ((SCStream, Error) -> Void)?
 
@@ -542,22 +555,36 @@ final class ScreenController: NSObject, SCStreamOutput, SCStreamDelegate {
                               canWindow: true, canPhoneDisplay: phoneDisplaysAvailable()))
     }
 
-    func listWindows() {
-        let list = windowsOnScreen().prefix(80).map {
+    func listWindows(thumbnails: Bool, id: UInt64?) {
+        thumbnailTask?.cancel()
+        let seen = Array(windowsOnScreen().prefix(80))
+        let list = seen.map {
             WindowInfo(id: $0.id, app: $0.app, title: String($0.title.prefix(200)), width: Int($0.frame.width), height: Int($0.frame.height))
         }
-        sendJSON(ControlReply(type: "windows", permissions: currentPermissions(), windows: list))
+        guard #available(macOS 14.0, *), thumbnails, !wish.preview, stream != nil, !list.isEmpty else {
+            sendJSON(ControlReply(type: "windows", permissions: currentPermissions(), windows: list, id: id))
+            return
+        }
+        // Never make input wait for thumbnail captures. An obsolete response is discarded.
+        thumbnailTask = Task {
+            let enriched = await windowThumbnails(list, seen: seen)
+            if !Task.isCancelled {
+                sendJSON(ControlReply(type: "windows", permissions: currentPermissions(), windows: enriched, id: id))
+            }
+        }
     }
 
     // MARK: Starting
 
     func start(_ cmd: StdinCommand) async {
         await closeStream()
+        inputAck = nil
         giveBackAt = nil
         troubles = 0
         clocks = (StreamClock(), StreamClock())
         wish = Wish(display: cmd.displayId ?? 0, maxWidth: cmd.maxWidth ?? 0, fps: cmd.fps ?? 60,
-                    kbps: (cmd.bitrateKbps ?? 0) > 0 ? cmd.bitrateKbps! : 8000, audio: cmd.audio ?? true)
+                    kbps: (cmd.bitrateKbps ?? 0) > 0 ? cmd.bitrateKbps! : 8000, audio: cmd.audio ?? true,
+                    localCursor: cmd.localCursor == true && AXIsProcessTrusted(), preview: cmd.preview == true)
         let fit = phoneDisplaySize(cmd.fitWidth ?? 0, cmd.fitHeight ?? 0)
         var note: String?
         var fresh = false
@@ -715,8 +742,8 @@ final class ScreenController: NSObject, SCStreamOutput, SCStreamDelegate {
         // One more than before: the encoder keeps the last frame.
         cfg.queueDepth = 4
         cfg.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
-        // Capture the actual macOS pointer, including hover and resize cursors.
-        cfg.showsCursor = true
+        // Only hide the system pointer after an explicit local-cursor request.
+        cfg.showsCursor = !wish.localCursor
         cfg.capturesAudio = wish.audio
         if wish.audio {
             cfg.sampleRate = 48000
@@ -751,6 +778,8 @@ final class ScreenController: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     private func closeStream() async {
+        thumbnailTask?.cancel()
+        thumbnailTask = nil
         // A viewer that went away mid-drag must not leave the button down.
         if let pt = leftHeldAt {
             postMouse(.leftMouseUp, at: pt, button: .left, flags: [])
@@ -805,6 +834,8 @@ final class ScreenController: NSObject, SCStreamOutput, SCStreamDelegate {
             sampleRate: wish.audio ? 48000 : nil,
             channels: wish.audio ? 2 : nil,
             clipboard: true,
+            localCursor: wish.localCursor,
+            inputFeedback: !wish.preview,
             pointWidth: Int(shown.width),
             pointHeight: Int(shown.height),
             windowId: windowID,
@@ -875,7 +906,8 @@ final class ScreenController: NSObject, SCStreamOutput, SCStreamDelegate {
         let sleeping = stream != nil && CGDisplayIsAsleep(id) != 0
         guard always || sleeping != asleep else { return }
         asleep = sleeping
-        sendJSON(ControlReply(type: "state", asleep: sleeping, holding: holding))
+        let layout = stream != nil && !wish.preview ? shortcutLayout(NSWorkspace.shared.frontmostApplication?.bundleIdentifier) : nil
+        sendJSON(ControlReply(type: "state", inputAck: inputAck, keyLayout: layout, asleep: sleeping, holding: holding))
     }
 
     private func followDisplay(_ id: CGDirectDisplayID) async {
@@ -977,7 +1009,9 @@ final class ScreenController: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     func injectInput(_ cmd: StdinCommand) {
-        guard let kind = cmd.kind else { return }
+        guard let kind = cmd.kind, stream != nil, !wish.preview else { return }
+        // Report processing by this helper, never the contents or the event itself.
+        if let id = cmd.inputID, id > 0, !AXIsProcessTrusted() { return }
         let pt = spot(cmd.x ?? 0.5, cmd.y ?? 0.5, in: shown.isEmpty ? CGDisplayBounds(CGMainDisplayID()) : shown)
         if ["leftDown", "rightDown", "keyDown", "text"].contains(kind) {
             bringForward()
@@ -1029,8 +1063,9 @@ final class ScreenController: NSObject, SCStreamOutput, SCStreamDelegate {
                 postText(chunk)
             }
         default:
-            break
+            return
         }
+        if let id = cmd.inputID, id > 0 { inputAck = id }
     }
 
     private func postText(_ units: [UInt16]) {
@@ -1128,7 +1163,7 @@ func handle(_ cmd: StdinCommand) async {
     case "list":
         controller.listDisplays()
     case "windows":
-        controller.listWindows()
+        controller.listWindows(thumbnails: cmd.thumbnails == true, id: cmd.id)
     case "permissions":
         sendJSON(ControlReply(type: "permissions", permissions: currentPermissions()))
     case "requestPermission":

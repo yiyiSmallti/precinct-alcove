@@ -92,11 +92,12 @@ final class Controls {
     return sheet(title, v, tall, leave, null, null);
   }
 
-  // body is what goes under the bar, laid out by the caller (a page that
-  // keeps its head fixed and scrolls only its messages); without it v is
-  // scrolled whole, as the other pages are.
-  Dialog page(String title, View body) {
-    return sheet(title, null, true, null, null, null, body);
+  // Keep the viewer above the conversation, outside its scrolling part.
+  // A room already scrolls its own messages, a bot uses the sheet's scroll.
+  Dialog chatSheet(String title, LinearLayout content, boolean room) {
+    boolean viewer = a.pc.offersDesktop();
+    return sheet(title, room ? null : content, room || viewer, null, null, null,
+        room ? content : null, viewer);
   }
 
   private Dialog sheet(
@@ -106,7 +107,7 @@ final class Controls {
       Runnable leave,
       BooleanSupplier changed,
       Runnable closed) {
-    return sheet(title, v, tall, leave, changed, closed, null);
+    return sheet(title, v, tall, leave, changed, closed, null, false);
   }
 
   private Dialog sheet(
@@ -116,7 +117,8 @@ final class Controls {
       Runnable leave,
       BooleanSupplier changed,
       Runnable closed,
-      View body) {
+      View body,
+      boolean viewer) {
     Dialog d =
         new Dialog(a) {
           @Override
@@ -142,8 +144,12 @@ final class Controls {
     }
     LinearLayout bar = a.row();
     a.pad(bar, 15, 7);
-    View start = isSettings ? a.pc.circle(R.drawable.ic_back, tr("返回"), d::dismiss) : new Space(a);
-    bar.addView(start, a.dp(isSettings ? 48 : 64), a.dp(48));
+    if (viewer) {
+      bar.addView(a.pc.desktopAction(true, () -> a.remoteDesktop.open(d.getWindow(), bar)), -2, a.dp(48));
+    } else {
+      View start = isSettings ? a.pc.circle(R.drawable.ic_back, tr("返回"), d::dismiss) : new Space(a);
+      bar.addView(start, a.dp(isSettings ? 48 : 64), a.dp(48));
+    }
     TextView heading = a.pc.center(title, 17, a.INK, true);
     a.pc.heading(heading);
     a.grow(bar, heading);

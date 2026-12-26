@@ -12,7 +12,11 @@ import (
 // Clipboard reads this Mac's clipboard for the active viewer. Like
 // SetClipboard it runs only when the viewer asks, and logs none of the text.
 func (m *Manager) Clipboard(ctx context.Context, peerID string) (mesh.ScreenClipboard, error) {
-	rep, err := m.clipboardCmd(ctx, peerID, map[string]any{"cmd": "clipboardGet"})
+	return m.ViewerClipboard(ctx, peerID, 0)
+}
+
+func (m *Manager) ViewerClipboard(ctx context.Context, peerID string, connID uint64) (mesh.ScreenClipboard, error) {
+	rep, err := m.clipboardCmd(ctx, peerID, connID, map[string]any{"cmd": "clipboardGet"})
 	if err != nil {
 		return mesh.ScreenClipboard{}, err
 	}
@@ -31,24 +35,28 @@ func (m *Manager) Clipboard(ctx context.Context, peerID string) (mesh.ScreenClip
 
 // SetClipboard puts the active viewer's text on this Mac's clipboard.
 func (m *Manager) SetClipboard(ctx context.Context, peerID, text string) error {
+	return m.SetViewerClipboard(ctx, peerID, 0, text)
+}
+
+func (m *Manager) SetViewerClipboard(ctx context.Context, peerID string, connID uint64, text string) error {
 	if text == "" {
 		return errors.New("没有可粘贴的文字")
 	}
 	if len(text) > mesh.MaxScreenClipboard {
 		return errors.New("文字太长，一次最多 256 KB")
 	}
-	_, err := m.clipboardCmd(ctx, peerID, map[string]any{"cmd": "clipboardSet", "text": strings.ToValidUTF8(text, "�")})
+	_, err := m.clipboardCmd(ctx, peerID, connID, map[string]any{"cmd": "clipboardSet", "text": strings.ToValidUTF8(text, "�")})
 	return err
 }
 
-func (m *Manager) clipboardCmd(ctx context.Context, peerID string, cmd map[string]any) (helperReply, error) {
+func (m *Manager) clipboardCmd(ctx context.Context, peerID string, connID uint64, cmd map[string]any) (helperReply, error) {
 	m.controlMu.Lock()
 	defer m.controlMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return helperReply{}, err
 	}
 	m.mu.Lock()
-	if !m.streaming || peerID == "" || m.viewerID != peerID {
+	if !m.canControlLocked(peerID, connID) {
 		m.mu.Unlock()
 		return helperReply{}, errors.New("未在投屏中")
 	}
@@ -79,7 +87,7 @@ func (m *Manager) clipboardCmd(ctx context.Context, peerID string, cmd map[strin
 		}
 		// The viewer may have changed while macOS asked about the read.
 		m.mu.Lock()
-		still := m.streaming && m.viewerID == peerID
+		still := m.canControlLocked(peerID, connID)
 		m.mu.Unlock()
 		if !still {
 			return helperReply{}, errors.New("未在投屏中")

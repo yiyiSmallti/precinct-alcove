@@ -14,9 +14,8 @@ import android.widget.*;
 import java.util.Collections;
 import org.json.JSONObject;
 
-// What is on screen around the computer's picture: black, with round controls that fade once they
-// are not wanted. Upright they sit above the picture, sideways beside it. The iPhone app's
-// RemoteDesktopView has the same order and wording.
+// The control strip is always outside the remote input area. The close
+// button stays fixed even when the other controls need to scroll.
 final class RemoteDesktopStage extends FrameLayout {
   private static final int INK = Color.WHITE,
       SOFT = 0xccffffff,
@@ -28,11 +27,10 @@ final class RemoteDesktopStage extends FrameLayout {
       EDGE = 0x29ffffff,
       KEY = 0x29ffffff,
       SHEET = 0xff1c1c1c;
-  private static final long FADE_AFTER = 4000;
   // A control, the strip it sits in, and the key bar with the gap below it, in dp.
   private static final int TARGET = 48, STRIP = 56, KEYS = 52;
   // Turns of the chevron, which points right.
-  private static final int DOWN = 90, LEFT = 180, UP = -90;
+  private static final int DOWN = 90, UP = -90;
 
   private final RemoteDesktop desk;
   private final MainActivity a;
@@ -41,17 +39,17 @@ final class RemoteDesktopStage extends FrameLayout {
   private final FrameLayout middle, panels;
   private final LinearLayout bars, keyBar, keyRow;
   private final ScrollView barScroll;
-  private final ImageView close, fit, mode, typing, more, arrow;
-  private final LinearLayout chip, handle;
-  private final ImageView[] signs = new ImageView[2];
-  private final TextView word, warning, composing;
+  private final ImageView close, fit, mode, typing, more, statusIcon;
+  private final LinearLayout chip;
+  private final TextView word, warning, composing, display;
+  private String keyLayout = "general";
+  private int quickCount;
   private int left, top, right, bottom, keyboard, shownHeld;
-  private boolean upright = true, keysUp, functions, controlsShown = true, busy = true, awaiting;
+  private boolean upright = true, keysUp, functions, busy = true, awaiting;
   // Reconnecting, over the last picture.
   private boolean again;
   // Keeps an open sheet up to date.
   private Runnable live;
-  private final Runnable fade = () -> show(false);
 
   RemoteDesktopStage(RemoteDesktop desk) {
     super(desk.a);
@@ -59,7 +57,7 @@ final class RemoteDesktopStage extends FrameLayout {
     a = desk.a;
     setBackgroundColor(Color.BLACK);
     canvas = new RemoteDesktopCanvas(desk);
-    canvas.touch.trackpad = desk.options.trackpad();
+    canvas.touch.trackpad = !desk.previewing() && desk.options.trackpad();
     canvas.setContentDescription(tr("电脑画面"));
     addView(canvas, -1, -1);
     shade = new View(a);
@@ -68,6 +66,7 @@ final class RemoteDesktopStage extends FrameLayout {
 
     warning = text("", 13, Color.BLACK, false);
     warning.setGravity(Gravity.CENTER);
+    warning.setOnClickListener(v -> { if (desk.inputStalled) desk.restart(); });
     pad(warning, 14, 7);
     warning.setBackground(round(0xf0ffd60a, 16));
     warning.setVisibility(GONE);
@@ -78,10 +77,18 @@ final class RemoteDesktopStage extends FrameLayout {
     word = text("", 14, INK, true);
     word.setSingleLine(true);
     word.setEllipsize(TextUtils.TruncateAt.END);
-    chip = pill(0, this::info);
+    statusIcon = mark(R.drawable.ic_screen_good, GREEN);
+    chip = pill(this::info);
     LinearLayout.LayoutParams after = new LinearLayout.LayoutParams(-2, -2);
     after.setMarginStart(dp(6));
     chip.addView(word, after);
+    display = text(tr("显示"), 14, INK, true);
+    display.setGravity(Gravity.CENTER);
+    display.setSingleLine(true);
+    display.setBackground(pressable(new InsetDrawable(edged(GLASS), dp(4))));
+    display.setContentDescription(tr("显示与窗口"));
+    display.setLayoutParams(new LinearLayout.LayoutParams(dp(TARGET), dp(TARGET)));
+    button(display, this::windows);
     fit = control(R.drawable.ic_screen_fill, "", canvas::toggleFit);
     mode = control(R.drawable.ic_screen_touch, "", this::toggleMode);
     typing = control(R.drawable.ic_screen_keyboard, tr("键盘"), this::toggleKeys);
@@ -90,12 +97,7 @@ final class RemoteDesktopStage extends FrameLayout {
     barScroll.setVerticalScrollBarEnabled(false);
     barScroll.addView(bars, -1, -2);
     addView(barScroll);
-    handle = pill(1, () -> show(true));
-    arrow = mark(R.drawable.ic_chevron, INK);
-    handle.addView(arrow, dp(18), dp(18));
-    handle.setAlpha(0f);
-    handle.setVisibility(GONE);
-    addView(handle);
+    addView(close);
 
     keyBar = new LinearLayout(a);
     keyBar.setOrientation(LinearLayout.VERTICAL);
@@ -127,6 +129,7 @@ final class RemoteDesktopStage extends FrameLayout {
     split.setBackgroundColor(EDGE);
     line.addView(split, Math.max(1, dp(1)), dp(26));
     line.addView(key(tr("快捷键"), tr("快捷键"), this::shortcuts));
+    line.addView(key("⌄", tr("收起键盘"), this::toggleKeys));
     LinearLayout.LayoutParams under = new LinearLayout.LayoutParams(-1, dp(TARGET));
     under.setMargins(dp(8), 0, dp(8), dp(KEYS - TARGET));
     keyBar.addView(line, under);
@@ -152,13 +155,27 @@ final class RemoteDesktopStage extends FrameLayout {
               v.setSystemGestureExclusionRects(
                   Collections.singletonList(new Rect(0, 0, r - l, b - t))));
     layBars();
+    if (desk.previewing()) {
+      close.setVisibility(GONE);
+      barScroll.setVisibility(GONE);
+      canvas.setFocusable(false);
+    }
     fillKeys();
     fitChanged();
     modeChanged();
   }
 
-  void end() {
-    removeCallbacks(fade);
+  void expanded() {
+    close.setVisibility(VISIBLE);
+    barScroll.setVisibility(VISIBLE);
+    canvas.setFocusableInTouchMode(true);
+    canvas.trackpad(desk.mayControl && desk.options.trackpad());
+    requestLayout();
+  }
+
+  @Override
+  public boolean dispatchTouchEvent(MotionEvent event) {
+    return desk.previewing() || super.dispatchTouchEvent(event);
   }
 
   // Building blocks.
@@ -193,11 +210,7 @@ final class RemoteDesktopStage extends FrameLayout {
   }
 
   private void button(View v, Runnable r) {
-    v.setOnClickListener(
-        x -> {
-          r.run();
-          show(true);
-        });
+    v.setOnClickListener(x -> r.run());
     // Keys go to the computer, so nothing here takes the focus from the picture.
     v.setFocusable(false);
     v.setAccessibilityDelegate(
@@ -232,15 +245,14 @@ final class RemoteDesktopStage extends FrameLayout {
   }
 
   // How the link does, as a sign beside something else.
-  private LinearLayout pill(int which, Runnable r) {
+  private LinearLayout pill(Runnable r) {
     LinearLayout v = new LinearLayout(a);
     v.setGravity(Gravity.CENTER);
     v.setMinimumWidth(dp(TARGET));
     v.setMinimumHeight(dp(TARGET));
     pad(v, 12, 0);
     v.setBackground(pressable(new InsetDrawable(edged(GLASS), 0, dp(4), 0, dp(4))));
-    signs[which] = mark(R.drawable.ic_screen_good, GREEN);
-    v.addView(signs[which], dp(18), dp(18));
+    v.addView(statusIcon, dp(18), dp(18));
     button(v, r);
     return v;
   }
@@ -313,6 +325,7 @@ final class RemoteDesktopStage extends FrameLayout {
         right = Math.max(right, c.getSafeInsetRight());
       }
     }
+    if (desk.previewing()) return in;
     if (keyboard > 0) {
       awaiting = false;
       if (!keysUp) keysShown(true);
@@ -342,12 +355,9 @@ final class RemoteDesktopStage extends FrameLayout {
     bars.removeAllViews();
     bars.setOrientation(upright ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
     bars.setGravity(upright ? Gravity.CENTER_VERTICAL : Gravity.CENTER_HORIZONTAL);
-    bars.addView(close);
     if (chip.getParent() != null) ((ViewGroup) chip.getParent()).removeView(chip);
     // Sideways there is room for the sign only.
     word.setVisibility(upright ? VISIBLE : GONE);
-    handle.setOrientation(upright ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-    arrow.setRotation(upright ? DOWN : LEFT);
     if (!upright) bars.addView(chip, dp(TARGET), dp(TARGET));
     else {
       FrameLayout room = new FrameLayout(a);
@@ -356,27 +366,28 @@ final class RemoteDesktopStage extends FrameLayout {
       room.addView(chip, p);
       bars.addView(room, new LinearLayout.LayoutParams(0, -2, 1));
     }
-    for (View v : new View[] {fit, mode, typing, more}) bars.addView(v);
+    for (View v : new View[] {display, fit, mode, typing, more}) bars.addView(v);
   }
 
-  private void arrange() {
+  void arrange() {
     if (getWidth() == 0) return;
+    if (desk.previewing()) {
+      canvas.area(0, 0, getWidth(), getHeight(), false);
+      return;
+    }
     int strip = dp(STRIP), edge = dp(4), low = Math.max(bottom, keyboard);
     LayoutParams p;
+    p = new LayoutParams(dp(TARGET), dp(TARGET), Gravity.TOP | (upright ? Gravity.LEFT : Gravity.RIGHT));
+    p.setMargins(left + edge, top + edge, right + edge, 0);
+    close.setLayoutParams(p);
     if (upright) {
       p = new LayoutParams(-1, strip, Gravity.TOP);
-      p.setMargins(left + edge, top + edge, right + edge, 0);
+      p.setMargins(left + edge + dp(TARGET), top + edge, right + edge, 0);
     } else {
       p = new LayoutParams(strip, -1, Gravity.RIGHT);
-      p.setMargins(0, top + edge, right, low + (keysUp ? dp(KEYS) : 0));
+      p.setMargins(0, top + edge + dp(TARGET), right, low + (keysUp ? dp(KEYS) : 0));
     }
     barScroll.setLayoutParams(p);
-    // Where 更多 is, never where 关闭 is: a second tap must not end it.
-    p =
-        new LayoutParams(
-            upright ? -2 : dp(TARGET), dp(upright ? TARGET : 64), Gravity.TOP | Gravity.RIGHT);
-    p.setMargins(0, top + edge + (upright ? 0 : 5 * dp(TARGET)), right + edge, 0);
-    handle.setLayoutParams(p);
     p = new LayoutParams(-1, -2, Gravity.BOTTOM);
     p.setMargins(0, 0, 0, low);
     keyBar.setLayoutParams(p);
@@ -389,47 +400,25 @@ final class RemoteDesktopStage extends FrameLayout {
     // The picture is drawn under all this; the area is where its edges can be brought to.
     int l = left, t = upright ? top + strip : 0, r = upright ? right : right + strip;
     float d = getResources().getDisplayMetrics().density;
-    if (!keysUp && keyboard == 0)
-      desk.room((getWidth() - l - r) / d, (getHeight() - t - (upright ? bottom : 0)) / d);
+    if (!keysUp && keyboard == 0) {
+      float w = (getWidth() - l - r) / d, h = (getHeight() - t - (upright ? bottom : 0)) / d;
+      desk.room(w, h - canvas.padHeight(w, h));
+    }
+    if (upright) {
+      // Keep every control in reach on narrow screens.
+      boolean compact = room() < dp(380);
+      word.setVisibility(compact ? GONE : VISIBLE);
+      fit.setVisibility(!busy && (room() >= dp(352) || display.getVisibility() == GONE) ? VISIBLE : GONE);
+    }
     int b = keysUp ? low + dp(KEYS) : upright ? bottom : 0;
     canvas.area(
         l, t, Math.max(1, getWidth() - l - r), Math.max(1, getHeight() - t - b), keysUp);
-  }
-
-  // Bars that nobody uses fade, all but a way to get them back.
-  private void show(boolean on) {
-    removeCallbacks(fade);
-    if (!on && !mayFade()) on = true;
-    if (on != controlsShown) {
-      controlsShown = on;
-      swap(barScroll, on, 1);
-      swap(handle, !on, .7f);
-    }
-    if (on && mayFade()) postDelayed(fade, FADE_AFTER);
-  }
-
-  private void swap(View v, boolean on, float to) {
-    v.animate().cancel();
-    if (on) v.setVisibility(VISIBLE);
-    v.animate()
-        .alpha(on ? to : 0)
-        .setDuration(220)
-        .withEndAction(on ? null : () -> v.setVisibility(GONE));
-  }
-
-  private boolean mayFade() {
-    AccessibilityManager m = a.getSystemService(AccessibilityManager.class);
-    return !busy
-        && !keysUp
-        && panels.getVisibility() != VISIBLE
-        && !(m.isEnabled() && m.isTouchExplorationEnabled());
   }
 
   // Whether the back button was used up here.
   boolean back() {
     if (panels.getVisibility() == VISIBLE) shut();
     else if (keysUp) toggleKeys();
-    else if (!controlsShown) show(true);
     else return false;
     return true;
   }
@@ -437,6 +426,7 @@ final class RemoteDesktopStage extends FrameLayout {
   // What happens to the picture.
 
   void connecting(boolean again) {
+    if (desk.previewing()) { desk.updatePreview(); return; }
     // One more try of the same: what is on screen stays as it is.
     if (again && this.again && !dozing) return;
     boolean fresh = !this.again;
@@ -463,10 +453,9 @@ final class RemoteDesktopStage extends FrameLayout {
     tools(false);
     if (again) chip.setVisibility(VISIBLE);
     refresh();
-    show(true);
   }
 
-  // Fingers go through it to the computer: a touch may be what wakes it.
+  // Never turn a tap on the waiting screen into a blind click.
   private LinearLayout waiting(String what) {
     LinearLayout v = new LinearLayout(a);
     v.setOrientation(LinearLayout.VERTICAL);
@@ -491,8 +480,10 @@ final class RemoteDesktopStage extends FrameLayout {
 
   // Started seconds ago, and still nothing to see.
   void asleep() {
+    if (desk.previewing()) return;
     if (!busy || dozing) return;
-    waiting(tr("还没有画面。电脑可能在休眠，轻点屏幕唤醒它"));
+    LinearLayout v = waiting(tr("还没有画面，请确认电脑已唤醒"));
+    v.addView(choice(tr("重新连接"), KEY, desk::restart));
     dozing = true;
   }
 
@@ -500,13 +491,27 @@ final class RemoteDesktopStage extends FrameLayout {
 
   // The computer started. The first picture may still be on its way.
   void playing() {
-    warning.setText(a.full() ? tr("电脑还没授予「辅助功能」权限，现在只能看，不能操作") : tr("这部手机只有查看权限"));
-    warning.setVisibility(desk.mayControl && a.full() ? GONE : VISIBLE);
+    if (desk.previewing()) { desk.updatePreview(); return; }
+    updateWarning();
     if (busy && !again) waiting(tr("正在等待画面…"));
     refresh();
   }
 
+  private void updateWarning() {
+    String reason = desk.inputStalled ? tr("电脑还没确认操作，已暂停输入") + " · " + tr("重新连接")
+        : !a.full() ? tr("这部手机只有查看权限")
+        : !desk.mayControl ? tr("电脑还没授予「辅助功能」权限，现在只能看，不能操作") : "";
+    if (!reason.contentEquals(warning.getText())) warning.setText(reason);
+    warning.setVisibility(reason.isEmpty() ? GONE : VISIBLE);
+  }
+
   void pictured() {
+    if (desk.previewing()) {
+      canvas.thaw();
+      clear();
+      desk.updatePreview();
+      return;
+    }
     if (!busy) return;
     busy = again = false;
     canvas.thaw();
@@ -515,7 +520,6 @@ final class RemoteDesktopStage extends FrameLayout {
     middle.removeAllViews();
     tools(true);
     canvas.requestFocus();
-    show(true);
     if (!a.getSharedPreferences("options", 0).getBoolean("screen.guided", false)) guide();
   }
 
@@ -526,6 +530,7 @@ final class RemoteDesktopStage extends FrameLayout {
   }
 
   void failed(ScreenRetry.Cause cause, String detail) {
+    if (desk.previewing()) { desk.updatePreview(); return; }
     busy = true;
     again = false;
     setKeepScreenOn(false);
@@ -570,7 +575,7 @@ final class RemoteDesktopStage extends FrameLayout {
     row.setPadding(0, dp(18), 0, 0);
     row.setGravity(Gravity.CENTER);
     boolean smaller =
-        cause == ScreenRetry.Cause.DECODER && !desk.options.quality().equals(ScreenOptions.SAVER);
+        cause == ScreenRetry.Cause.DECODER && !desk.effectiveQuality().equals(ScreenOptions.SAVER);
     row.addView(
         choice(tr("关闭"), KEY, desk::close), new LinearLayout.LayoutParams(0, -1, 1));
     row.addView(new Space(a), dp(12), 1);
@@ -586,7 +591,6 @@ final class RemoteDesktopStage extends FrameLayout {
     v.addView(row, -1, -2);
     centre(v);
     tools(false);
-    show(true);
   }
 
   private void centre(View v) {
@@ -604,30 +608,35 @@ final class RemoteDesktopStage extends FrameLayout {
 
   // Closing always works, the rest needs a picture.
   private void tools(boolean on) {
+    display.setVisibility(on && (desk.displays.length() > 1 || desk.canWindow || desk.canFit && desk.mayControl) ? VISIBLE : GONE);
     for (View v : new View[] {fit, more, chip}) v.setVisibility(on ? VISIBLE : GONE);
-    for (View v : new View[] {mode, typing}) v.setVisibility(on && a.full() ? VISIBLE : GONE);
+    if (on && upright && room() < dp(352) && display.getVisibility() == VISIBLE) fit.setVisibility(GONE);
+    for (View v : new View[] {mode, typing}) v.setVisibility(on && a.full() && desk.mayControl ? VISIBLE : GONE);
   }
 
   // Every second while playing.
   void refresh() {
+    if (desk.previewing()) { desk.updatePreview(); return; }
+    if (desk.playing()) updateWarning();
     String now = status();
     if (!now.contentEquals(word.getText())) {
       word.setText(now);
-      for (ImageView v : signs) sign(v);
+      sign(statusIcon);
       chip.setContentDescription(tr("连接状态") + ", " + now);
-      handle.setContentDescription(tr("显示工具") + ", " + now);
     }
     if (live != null) live.run();
   }
 
   private String status() {
+    if (!again && desk.inputStalled) return tr("输入待确认");
+    if (!again && !desk.mayControl) return tr("只看画面");
     return again
         ? tr("重连中")
         : desk.stuck() ? tr("画面卡住") : desk.slow() ? tr("较慢") : tr("流畅");
   }
 
   private void sign(ImageView v) {
-    boolean slow = desk.slow(), broken = again || desk.stuck();
+    boolean slow = desk.slow(), broken = again || desk.stuck() || desk.inputStalled;
     v.setImageResource(
         broken
             ? R.drawable.ic_screen_retry
@@ -655,6 +664,10 @@ final class RemoteDesktopStage extends FrameLayout {
 
   // The keyboard, and the bar of keys it lacks.
 
+  boolean idle() {
+    return !keysUp && !canvas.interacting() && panels.getVisibility() != VISIBLE;
+  }
+
   private void toggleKeys() {
     boolean on = !keysUp;
     awaiting = on;
@@ -681,7 +694,6 @@ final class RemoteDesktopStage extends FrameLayout {
       modifiersChanged();
     }
     arrange();
-    show(true);
   }
 
   // Command, control, option and shift, in the order of the bar.
@@ -695,7 +707,7 @@ final class RemoteDesktopStage extends FrameLayout {
     if (held == shownHeld) return;
     boolean other = (shownHeld != 0) != (held != 0);
     shownHeld = held;
-    for (int i = 0; i < MODIFIERS.length; i++) dress((TextView) keyRow.getChildAt(i), i);
+    for (int i = 0; i < MODIFIERS.length; i++) dress((TextView) keyRow.getChildAt(quickCount + i), i);
     // Not from inside the input method's own call.
     if (other) post(canvas::modifiersChanged);
   }
@@ -707,8 +719,21 @@ final class RemoteDesktopStage extends FrameLayout {
     v.setBackground(cap(on ? INK : KEY));
   }
 
+  void keyLayout(String layout) {
+    if (keyLayout.equals(layout)) return;
+    keyLayout = layout;
+    fillKeys();
+  }
+
   private void fillKeys() {
     keyRow.removeAllViews();
+    ScreenKeys.Quick[] quick = ScreenKeys.quick(keyLayout);
+    quickCount = quick.length;
+    for (ScreenKeys.Quick q : quick)
+      keyRow.addView(key(q.label, q.label, () -> {
+        desk.keys.held = 0;
+        desk.type(desk.keys.press(q.code, q.modifiers));
+      }));
     String[] signs = {"⌘", "⌃", "⌥", "⇧"}, names = {"Command", "Control", "Option", "Shift"};
     for (int i = 0; i < MODIFIERS.length; i++) {
       int bit = MODIFIERS[i];
@@ -785,6 +810,7 @@ final class RemoteDesktopStage extends FrameLayout {
   }
 
   private LinearLayout sheet(String title, View top, int dim, int where) {
+    canvas.letGo();
     panels.removeAllViews();
     live = null;
     View behind = new View(a);
@@ -819,7 +845,6 @@ final class RemoteDesktopStage extends FrameLayout {
     panels.addView(s, p);
     panels.setVisibility(VISIBLE);
     if (Build.VERSION.SDK_INT >= 28) s.setAccessibilityPaneTitle(title);
-    show(true);
     return v;
   }
 
@@ -827,7 +852,6 @@ final class RemoteDesktopStage extends FrameLayout {
     live = null;
     panels.removeAllViews();
     panels.setVisibility(GONE);
-    show(true);
   }
 
   private void head(LinearLayout v, String title) {
@@ -837,7 +861,7 @@ final class RemoteDesktopStage extends FrameLayout {
     v.addView(t);
   }
 
-  private void row(
+  private LinearLayout row(
       LinearLayout v, int icon, String title, String about, boolean chosen, Runnable r) {
     LinearLayout row = new LinearLayout(a);
     row.setGravity(Gravity.CENTER_VERTICAL);
@@ -870,6 +894,7 @@ final class RemoteDesktopStage extends FrameLayout {
           r.run();
         });
     v.addView(row, -1, -2);
+    return row;
   }
 
   private void rule(LinearLayout v) {
@@ -889,39 +914,8 @@ final class RemoteDesktopStage extends FrameLayout {
 
   private void menu() {
     LinearLayout v = sheet(tr("更多"));
-    if (desk.displays.length() > 1) {
-      head(v, tr("显示器"));
-      for (int i = 0; i < desk.displays.length(); i++) {
-        JSONObject d = desk.displays.optJSONObject(i);
-        if (d == null) continue;
-        long id = d.optLong("id");
-        row(
-            v,
-            R.drawable.ic_desktop,
-            d.optString("name"),
-            d.optInt("width") + " × " + d.optInt("height"),
-            id == desk.display && desk.only == 0,
-            () -> desk.display(id));
-      }
-    }
-    if (desk.canWindow && a.full())
-      row(
-          v,
-          R.drawable.ic_screen_window,
-          desk.only == 0 ? tr("看单个窗口…") : tr("换个窗口或看整个屏幕…"),
-          "",
-          false,
-          this::windows);
-    if ((desk.only == 0 ? desk.canFit : desk.canWindow) && a.full()) {
-      boolean on = desk.options.fit();
-      row(
-          v,
-          R.drawable.ic_screen_phone,
-          tr("适配手机屏幕"),
-          on ? tr("已打开") : tr("已关闭"),
-          false,
-          () -> desk.fit(!on));
-    }
+    if (fit.getVisibility() != VISIBLE)
+      row(v, R.drawable.ic_screen_fill, fit.getContentDescription().toString(), "", false, canvas::toggleFit);
     boolean wanted = desk.options.sound(), taken = wanted && !desk.player.sounding();
     row(
         v,
@@ -931,6 +925,9 @@ final class RemoteDesktopStage extends FrameLayout {
         false,
         () -> desk.sound(!wanted || taken));
     head(v, tr("画质"));
+    if (desk.saving())
+      row(v, R.drawable.ic_screen_retry, tr("恢复自动画质"), tr("自动 · 暂时省流量"), false,
+          () -> desk.quality(ScreenOptions.AUTO));
     for (String q : ScreenOptions.QUALITIES)
       row(
           v,
@@ -951,35 +948,93 @@ final class RemoteDesktopStage extends FrameLayout {
 
   // The computer's windows, to see one alone.
   private void windows() {
-    LinearLayout v = sheet(tr("看哪个窗口"));
-    row(v, R.drawable.ic_desktop, tr("整个屏幕"), "", desk.only == 0, () -> desk.watch(0));
+    canvas.letGo();
+    if (keysUp) toggleKeys();
+    LinearLayout v = sheet(tr("显示与窗口"));
+    if (desk.mayControl && (desk.only == 0 ? desk.canFit : desk.canWindow)) {
+      boolean fitOn = desk.options.fit(desk.only);
+      row(v, R.drawable.ic_screen_phone, tr("适配手机屏幕") + " · " + (fitOn ? tr("已打开") : tr("已关闭")),
+          desk.only == 0
+              ? tr("在 Mac 上创建临时显示器，移动可调整的窗口。记住这台电脑的选择，断开后尝试还原。")
+              : tr("在 Mac 上调整所选窗口的大小。记住这台电脑的选择，断开后尝试还原。"),
+          fitOn, () -> desk.fit(!fitOn));
+      rule(v);
+    }
+    if (desk.displays.length() > 1) {
+      head(v, tr("显示器"));
+      for (int i = 0; i < desk.displays.length(); i++) {
+        JSONObject d = desk.displays.optJSONObject(i);
+        if (d == null) continue;
+        long id = d.optLong("id");
+        row(
+            v,
+            R.drawable.ic_desktop,
+            d.optString("name"),
+            d.optInt("width") + " × " + d.optInt("height"),
+            id == desk.display && desk.only == 0 && !desk.onPhoneDisplay(),
+            () -> desk.display(id));
+      }
+      rule(v);
+    } else if (desk.canWindow) {
+      JSONObject d = desk.displays.optJSONObject(0);
+      row(v, R.drawable.ic_desktop, tr("整个屏幕"), "", desk.only == 0 && !desk.onPhoneDisplay(),
+          () -> { if (d != null) desk.display(d.optLong("id")); else desk.watch(0); });
+    }
+    if (!desk.canWindow) return;
     ProgressBar p = new ProgressBar(a);
     p.setIndeterminateTintList(ColorStateList.valueOf(INK));
     LinearLayout.LayoutParams small = new LinearLayout.LayoutParams(dp(28), dp(28));
     small.gravity = Gravity.CENTER_HORIZONTAL;
     small.setMargins(0, dp(16), 0, dp(16));
     v.addView(p, small);
-    desk.windows(
+    desk.windows(false,
         list -> {
           if (!v.isAttachedToWindow()) return;
+          v.removeView(p);
           if (list == null) {
-            shut();
+            TextView unavailable = text(tr("窗口列表暂不可用，重新打开「显示」再试"), 14, FAINT, false);
+            pad(unavailable, 20, 14);
+            v.addView(unavailable);
             return;
           }
-          v.removeView(p);
+          java.util.Map<Long, ImageView> targets = new java.util.HashMap<>();
           for (int i = 0; i < list.length(); i++) {
             JSONObject w = list.optJSONObject(i);
             if (w == null) continue;
             long id = w.optLong("id");
             String app = w.optString("app"), title = w.optString("title");
             boolean named = !title.isEmpty() && !title.equals(app);
-            row(
+            LinearLayout entry = row(
                 v,
-                R.drawable.ic_screen_window,
+                0,
                 named ? title : app,
                 named ? app : "",
                 id == desk.only,
                 () -> desk.watch(id));
+            ImageView thumb = mark(R.drawable.ic_screen_window, SOFT);
+            thumb.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            thumb.setBackground(round(KEY, 6));
+            thumb.setClipToOutline(true);
+            LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(dp(72), dp(46));
+            slot.setMarginEnd(dp(14));
+            entry.addView(thumb, 0, slot);
+            thumb.setTag(w);
+            targets.put(id, thumb);
+          }
+          if (!targets.isEmpty() && !desk.slow() && !ScreenOptions.SAVER.equals(desk.effectiveQuality())) {
+            desk.windows(true, images -> {
+              if (!v.isAttachedToWindow() || images == null) return;
+              for (int i = 0; i < Math.min(8, images.length()); i++) {
+                JSONObject w = images.optJSONObject(i);
+                if (w == null) continue;
+                ImageView thumb = targets.get(w.optLong("id"));
+                if (thumb == null) continue;
+                JSONObject original = (JSONObject) thumb.getTag();
+                if (original.optString("title").equals(w.optString("title"))
+                    && original.optString("app").equals(w.optString("app")))
+                  thumbnail(thumb, w.optString("thumbnail"));
+              }
+            });
           }
           if (list.length() == 0) {
             TextView none = text(tr("电脑上现在没有打开的窗口"), 14, FAINT, false);
@@ -987,6 +1042,25 @@ final class RemoteDesktopStage extends FrameLayout {
             v.addView(none);
           }
         });
+  }
+
+  private static void thumbnail(ImageView thumb, String encoded) {
+    if (encoded.isEmpty() || encoded.length() > 22000) return;
+    try {
+      byte[] data = android.util.Base64.decode(encoded, android.util.Base64.DEFAULT);
+      BitmapFactory.Options bounds = new BitmapFactory.Options();
+      bounds.inJustDecodeBounds = true;
+      BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
+      if (bounds.outWidth > 192 || bounds.outHeight > 120 || bounds.outWidth < 1 || bounds.outHeight < 1) return;
+      Bitmap image = BitmapFactory.decodeByteArray(data, 0, data.length);
+      if (image == null) return;
+      thumb.clearColorFilter();
+      thumb.setImageTintList(null);
+      thumb.setScaleType(ImageView.ScaleType.FIT_CENTER);
+      thumb.setImageBitmap(image);
+    } catch (IllegalArgumentException ignored) {
+      // Missing or invalid thumbnails keep the title and app icon.
+    }
   }
 
   private void shortcuts() {
@@ -1031,7 +1105,7 @@ final class RemoteDesktopStage extends FrameLayout {
     slow.setOrientation(LinearLayout.VERTICAL);
     pad(slow, 20, 4);
     slow.addView(text(tr("网络跟不上画面，操作会有延迟。"), 14, SOFT, false));
-    if (!desk.options.quality().equals(ScreenOptions.SAVER)) {
+    if (!desk.effectiveQuality().equals(ScreenOptions.SAVER)) {
       LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
       p.setMargins(0, dp(10), 0, dp(6));
       slow.addView(
@@ -1122,7 +1196,7 @@ final class RemoteDesktopStage extends FrameLayout {
     pair(v, tr("双指捏合"), tr("放大、缩小画面"), 84);
     pair(v, tr("长按"), tr("右键，按住再移动是拖拽"), 84);
     pair(v, tr("双指轻点"), tr("右键"), 84);
-    pair(v, tr("控制按钮"), tr("几秒后淡出，点角上的状态图标或按返回键再显示"), 84);
+    pair(v, tr("控制按钮"), tr("关闭按钮始终可见，轻点它返回原页面"), 84);
     LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
     p.setMargins(dp(20), dp(12), dp(20), dp(8));
     v.addView(choice(tr("知道了"), INK, this::shut), p);

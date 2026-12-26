@@ -27,7 +27,7 @@ bc=build/deps/bcprov-jdk18on-1.80.jar
 qr=build/deps/core-3.5.3.jar
 if [[ ${1:-} == test ]]; then
     fetch org/json/json/20250107/json-20250107.jar 85d4c1ab192d3117fd02c7fff1ec0fe63ade45cf56def7fe950ef060cf06e99f
-    javac -encoding UTF-8 -cp "build/deps/*:$platform" -d "$work" src/{Remote,Mesh,Demo,Strings,RuntimeNames,ConnectionLog,Capabilities,Outbox,Rules,TerminalPrefs,AppUpdater,Prefs,WebLinks,OfflineCache,Dictation,Checkup,Rows,Blocks,Turns,Transcript,Needs,AlertPlan,ChatCache,ScreenTouch,ScreenKeys,ScreenTyping,ScreenFrames,ScreenHealth,ScreenFreeze,ScreenRetry,ScreenOptions,ScreenRelay,Rooms}.java \
+    javac -encoding UTF-8 -cp "build/deps/*:$platform" -d "$work" src/{Remote,Mesh,Demo,Strings,RuntimeNames,ConnectionLog,Capabilities,Outbox,Rules,TerminalPrefs,AppUpdater,Prefs,WebLinks,OfflineCache,Dictation,Checkup,Rows,Blocks,Turns,Transcript,Needs,AlertPlan,ChatCache,ScreenTouch,ScreenInputWatch,ScreenKeys,ScreenTyping,ScreenFrames,ScreenHealth,ScreenFreeze,ScreenRetry,ScreenOptions,ScreenRelay,Rooms}.java \
         test/*.java
     # android.jar only lends its interfaces, such as SharedPreferences.
     export ALCOVE_ANDROID_TEST_CP="$work:$PWD/build/deps/*:$platform"

@@ -13,6 +13,99 @@ final class ScreenTouchTests: XCTestCase {
 
     private func kinds(_ r: [ScreenInputRequest]) -> [String] { r.map(\.kind) }
 
+    func testPhoneControlsNeverBecomeMouseClicks() {
+        let typing = CGRect(x: 0, y: 100, width: 400, height: 310)
+        for mode in [ScreenTouch.Mode.direct, .trackpad] {
+            for (area, point) in [(upright, CGPoint(x: 34, y: 88)), (sideways, CGPoint(x: 780, y: 42)),
+                                  (typing, CGPoint(x: 80, y: 433)), (upright, CGPoint(x: 375, y: 800))] {
+                var t = touch(area, mode)
+                XCTAssertEqual(t.began([point], at: 1), [])
+                XCTAssertEqual(t.tick(at: 1.6), [])
+                XCTAssertEqual(t.moved([CGPoint(x: 200, y: 150)], at: 1.7), [])
+                XCTAssertEqual(t.ended(left: 0, at: 1.8), [])
+                let inside = CGPoint(x: area.midX, y: area.midY)
+                _ = t.began([inside], at: 2)
+                _ = t.began([inside, point], at: 2.01)
+                XCTAssertEqual(t.ended(left: 1, at: 2.02), [])
+                XCTAssertEqual(t.ended(left: 0, at: 2.03), [])
+                _ = t.began([inside], at: 3)
+                XCTAssertEqual(kinds(t.ended(left: 0, at: 3.1)), ["move", "leftDown", "leftUp"])
+            }
+        }
+    }
+
+    func testBlackBarsAndAReleaseOutsideThePicture() {
+        var t = touch(sideways)
+        _ = t.began([CGPoint(x: 88, y: 200)], at: 1)
+        XCTAssertEqual(t.ended(left: 0, at: 1.1), [])
+        _ = t.began([CGPoint(x: 420, y: 200)], at: 2)
+        _ = t.tick(at: 2.6)
+        XCTAssertTrue(kinds(t.moved([CGPoint(x: 800, y: 200)], at: 2.7)).contains("leftDown"))
+        XCTAssertEqual(kinds(t.ended(left: 0, at: 2.8)), ["leftUp"])
+    }
+
+    func testPadIsSeparateFromToolbarAndOtherMargins() {
+        var t = touch(sideways, .trackpad)
+        t.padArea = CGRect(x: 16, y: 418, width: 380, height: 164)
+        for (p, accepted) in [(CGPoint(x: 88, y: 200), false), (CGPoint(x: 100, y: 401), false),
+                              (CGPoint(x: 100, y: 520), true)] {
+            _ = t.began([p], at: 1)
+            XCTAssertEqual(!t.ended(left: 0, at: 1.1).isEmpty, accepted)
+        }
+    }
+
+    func testOneFingerOnThePadAndOneOnThePictureCannotRightClick() {
+        var t = touch(sideways, .trackpad)
+        t.padArea = CGRect(x: 16, y: 418, width: 380, height: 164)
+        let first = CGPoint(x: 218, y: 161)
+        _ = t.began([first], at: 0)
+        _ = t.began([first, CGPoint(x: 112, y: 470)], at: 0.05)
+        XCTAssertTrue(t.ended(left: 1, at: 0.1).isEmpty)
+        XCTAssertTrue(t.ended(left: 0, at: 0.2).isEmpty)
+    }
+
+    func testInputWatchDoesNotReplayOrAcceptOldReplies() {
+        var watch = ScreenInputWatch()
+        XCTAssertNil(watch.number("keyUp", at: 0))
+        watch.reset(enabled: true)
+        XCTAssertNil(watch.number("move", at: 0))
+        let first = watch.number("leftDown", at: 1)!
+        let second = watch.number("leftUp", at: 2)!
+        XCTAssertFalse(watch.stalled(at: 3.99))
+        XCTAssertTrue(watch.stalled(at: 4))
+        watch.acknowledge(first, at: 4)
+        XCTAssertFalse(watch.stalled(at: 4.1))
+        watch.acknowledge(first, at: 5)
+        XCTAssertTrue(watch.stalled(at: 7))
+        watch.acknowledge(second, at: 8)
+        XCTAssertFalse(watch.stalled(at: 14))
+        watch.reset(enabled: true)
+        let now = watch.number("text", at: 14)!
+        watch.acknowledge(second, at: 15)
+        watch.acknowledge(now + 1, at: 16)
+        XCTAssertTrue(watch.stalled(at: 17))
+        watch.reset(enabled: false)
+        XCTAssertFalse(watch.stalled(at: 18))
+    }
+
+    func testStallKeepsOnlyReleasesForPreviouslyHeldButtons() {
+        var watch = ScreenInputWatch()
+        watch.reset(enabled: true)
+        XCTAssertTrue(watch.allows(.init(kind: "leftDown"), at: 1))
+        _ = watch.number("leftDown", at: 1)
+        XCTAssertFalse(watch.allows(.init(kind: "rightDown"), at: 5))
+        XCTAssertFalse(watch.allows(.init(kind: "rightUp"), at: 5))
+        XCTAssertTrue(watch.allows(.init(kind: "leftUp"), at: 5))
+        XCTAssertFalse(watch.allows(.init(kind: "leftUp"), at: 5))
+        XCTAssertFalse(watch.allows(.init(kind: "text"), at: 5))
+    }
+
+    func testShortcutLayouts() {
+        XCTAssertTrue(ScreenKeyLayout.general.actions.isEmpty)
+        XCTAssertEqual(ScreenKeyLayout.browser.actions.map(\.code), [33, 30, 37, 15])
+        XCTAssertEqual(ScreenKeyLayout.terminal.actions.first?.modifiers, MacKey.control)
+    }
+
     func testStartingFit() {
         let tall = ScreenViewport(content: mac, area: upright)
         XCTAssertEqual(tall.fit, .fill)
@@ -53,6 +146,15 @@ final class ScreenTouchTests: XCTestCase {
         XCTAssertEqual(v.frame, CGRect(x: 110, y: 0, width: 600, height: 400))
         v.resize(area: upright)
         XCTAssertEqual(v.fit, .fill)
+    }
+
+    func testTurningWhileTypingKeepsTextAndPointerVisible() {
+        var t = touch(upright, .trackpad)
+        t.viewport.resize(area: CGRect(x: 60, y: 0, width: 700, height: 16), keyboard: true)
+        t.viewport.resize(area: CGRect(x: 60, y: 0, width: 700, height: 126), keyboard: true)
+        t.showPointer()
+        XCTAssertGreaterThanOrEqual(t.viewport.frame.width, 699)
+        XCTAssertTrue(t.viewport.area.contains(t.viewport.point(t.cursor)))
     }
 
     func testTapClicksWhereItLands() {

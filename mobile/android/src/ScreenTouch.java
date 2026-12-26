@@ -34,6 +34,7 @@ final class ScreenTouch {
   // The picture: its own size, the room for it, and where it is drawn.
   double contentW, contentH, areaX, areaY, width, height;
   double scale = 1, left, top;
+  double padX, padY, padWidth, padHeight;
   boolean whole;
   private boolean custom;
 
@@ -73,7 +74,7 @@ final class ScreenTouch {
     areaX = x;
     areaY = y;
     // A phone held upright would show a whole desktop too small to read.
-    if (other) show(width >= height, nx, ny);
+    if (other) show(!keyboard && width >= height, nx, ny);
     else if (custom || keyboard) clamp();
     else show(whole, nx, ny);
   }
@@ -162,7 +163,7 @@ final class ScreenTouch {
   }
 
   void showPointer() {
-    if (knowsPointer && contentW > 0) reveal();
+    if ((knowsPointer || trackpad) && contentW > 0) reveal();
   }
 
   boolean holding() {
@@ -183,6 +184,22 @@ final class ScreenTouch {
     gliding = false;
     int n = f.length / 2;
     if (holding() || contentW <= 0) return done();
+    // A touch starting on the controls must not click the nearest screen edge.
+    // A drag that started in the picture can still leave it and release.
+    boolean pictureOnly = true, padOnly = trackpad;
+    for (int i = 0; i < f.length; i += 2) {
+      double px = f[i], py = f[i + 1];
+      boolean inArea = px >= areaX && py >= areaY && px < areaX + width && py < areaY + height;
+      boolean inPicture =
+          px >= left && py >= top && px < left + contentW * scale && py < top + contentH * scale;
+      pictureOnly &= inArea && inPicture;
+      padOnly &= px >= padX && py >= padY && px < padX + padWidth && py < padY + padHeight;
+      if (!pictureOnly && !padOnly) {
+        phase = Phase.SPENT;
+        tappedAt = Long.MIN_VALUE / 2;
+        return done();
+      }
+    }
     if (n == 1 && phase == Phase.IDLE) {
       phase = Phase.PRESSED;
       // A finger that stops a glide only stops it; it may still drag.
@@ -317,6 +334,7 @@ final class ScreenTouch {
   List<JSONObject> cancelled() {
     if (phase == Phase.DRAGGING) mouse("leftUp");
     phase = Phase.IDLE;
+    tappedAt = Long.MIN_VALUE / 2;
     gliding = false;
     return done();
   }

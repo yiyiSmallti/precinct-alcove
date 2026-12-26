@@ -118,26 +118,30 @@ type Manager struct {
 	// a reply at a time. Never hold mu across a wait: readLoop needs it.
 	controlMu sync.Mutex
 
-	mu          sync.Mutex
-	cmd         *exec.Cmd
-	stdin       io.WriteCloser
-	route       mesh.ScreenRoute
-	viewerID    string
-	connID      uint64
-	streaming   bool
-	inputSent   bool
-	inputFailed bool
-	abrStop     chan struct{}
-	waitCh      chan helperReply
-	videoSeq    atomic.Uint64
-	audioSeq    atomic.Uint64
-	feedback    *frameFeedback
-	probeID     uint64
-	clipboardID uint64
-	clipboard   bool // the running helper knows the clipboard commands
-	recovery    videoRecovery
-	sentSeq     uint64 // the last frame that went to the viewer
-	asleep      bool
+	mu           sync.Mutex
+	cmd          *exec.Cmd
+	stdin        io.WriteCloser
+	route        mesh.ScreenRoute
+	viewerID     string
+	connID       uint64
+	streaming    bool
+	preview      bool
+	inputAck     uint64
+	keyLayout    string
+	inputSent    bool
+	inputFailed  bool
+	abrStop      chan struct{}
+	waitCh       chan helperReply
+	videoSeq     atomic.Uint64
+	audioSeq     atomic.Uint64
+	feedback     *frameFeedback
+	probeID      uint64
+	windowListID uint64
+	clipboardID  uint64
+	clipboard    bool // the running helper knows the clipboard commands
+	recovery     videoRecovery
+	sentSeq      uint64 // the last frame that went to the viewer
+	asleep       bool
 	// holding: the helper has windows or a display to put back, so it must
 	// be let finish.
 	holding   bool
@@ -146,34 +150,37 @@ type Manager struct {
 }
 
 type helperReply struct {
-	Type        string                 `json:"type"`
-	Displays    []mesh.ScreenDisplay   `json:"displays,omitempty"`
-	Permissions mesh.ScreenPermissions `json:"permissions,omitempty"`
-	DisplayID   uint32                 `json:"displayId,omitempty"`
-	Width       int                    `json:"width,omitempty"`
-	Height      int                    `json:"height,omitempty"`
-	FPS         int                    `json:"fps,omitempty"`
-	LocalCursor bool                   `json:"localCursor,omitempty"`
-	VideoCodec  string                 `json:"videoCodec,omitempty"`
-	AudioCodec  string                 `json:"audioCodec,omitempty"`
-	SampleRate  int                    `json:"sampleRate,omitempty"`
-	Channels    int                    `json:"channels,omitempty"`
-	Clipboard   bool                   `json:"clipboard,omitempty"`
-	ID          uint64                 `json:"id,omitempty"` // of the clipboard command answered
-	Text        string                 `json:"text,omitempty"`
-	Truncated   bool                   `json:"truncated,omitempty"`
-	Concealed   bool                   `json:"concealed,omitempty"`
-	Error       string                 `json:"error,omitempty"`
-	CanWindow   bool                   `json:"canWindow,omitempty"`
-	CanPhone    bool                   `json:"canPhoneDisplay,omitempty"`
-	Windows     []mesh.ScreenWindow    `json:"windows,omitempty"`
-	PointWidth  int                    `json:"pointWidth,omitempty"`
-	PointHeight int                    `json:"pointHeight,omitempty"`
-	WindowID    uint32                 `json:"windowId,omitempty"`
-	OnPhone     bool                   `json:"phoneDisplay,omitempty"`
-	Note        string                 `json:"note,omitempty"`
-	Asleep      bool                   `json:"asleep,omitempty"`
-	Holding     bool                   `json:"holding,omitempty"`
+	InputFeedback bool                   `json:"inputFeedback,omitempty"`
+	InputAck      uint64                 `json:"inputAck,omitempty"`
+	KeyLayout     string                 `json:"keyLayout,omitempty"`
+	Type          string                 `json:"type"`
+	Displays      []mesh.ScreenDisplay   `json:"displays,omitempty"`
+	Permissions   mesh.ScreenPermissions `json:"permissions,omitempty"`
+	DisplayID     uint32                 `json:"displayId,omitempty"`
+	Width         int                    `json:"width,omitempty"`
+	Height        int                    `json:"height,omitempty"`
+	FPS           int                    `json:"fps,omitempty"`
+	LocalCursor   bool                   `json:"localCursor,omitempty"`
+	VideoCodec    string                 `json:"videoCodec,omitempty"`
+	AudioCodec    string                 `json:"audioCodec,omitempty"`
+	SampleRate    int                    `json:"sampleRate,omitempty"`
+	Channels      int                    `json:"channels,omitempty"`
+	Clipboard     bool                   `json:"clipboard,omitempty"`
+	ID            uint64                 `json:"id,omitempty"` // of the clipboard command answered
+	Text          string                 `json:"text,omitempty"`
+	Truncated     bool                   `json:"truncated,omitempty"`
+	Concealed     bool                   `json:"concealed,omitempty"`
+	Error         string                 `json:"error,omitempty"`
+	CanWindow     bool                   `json:"canWindow,omitempty"`
+	CanPhone      bool                   `json:"canPhoneDisplay,omitempty"`
+	Windows       []mesh.ScreenWindow    `json:"windows,omitempty"`
+	PointWidth    int                    `json:"pointWidth,omitempty"`
+	PointHeight   int                    `json:"pointHeight,omitempty"`
+	WindowID      uint32                 `json:"windowId,omitempty"`
+	OnPhone       bool                   `json:"phoneDisplay,omitempty"`
+	Note          string                 `json:"note,omitempty"`
+	Asleep        bool                   `json:"asleep,omitempty"`
+	Holding       bool                   `json:"holding,omitempty"`
 }
 
 func (r *helperReply) source() *mesh.ScreenSource {
@@ -318,6 +325,7 @@ func (m *Manager) readLoop(cmd *exec.Cmd, stdout io.Reader, replies chan helperR
 				switch rep.Type {
 				case "state":
 					m.asleep, m.holding = rep.Asleep, rep.Holding
+					m.inputAck, m.keyLayout = rep.InputAck, rep.KeyLayout
 					m.mu.Unlock()
 					continue
 				case "changed":
@@ -457,6 +465,9 @@ func (m *Manager) pulse(stop chan struct{}, tell bool, now time.Time) bool {
 		_ = m.sendCmdLocked(map[string]any{"cmd": "keyframe"})
 	}
 	p := mesh.ScreenPulse{Seq: m.sentSeq, Asleep: m.asleep}
+	if !m.preview {
+		p.InputAck, p.KeyLayout = m.inputAck, m.keyLayout
+	}
 	m.mu.Unlock()
 	if tell && send != nil {
 		send(mesh.NotifyScreenPulse, p)
@@ -656,6 +667,7 @@ func (m *Manager) List(ctx context.Context) (mesh.ScreenListResponse, error) {
 	}
 	return mesh.ScreenListResponse{
 		Supported:   true,
+		CanPreview:  true,
 		Displays:    rep.Displays,
 		Permissions: rep.Permissions,
 		Reason:      rep.Error,
@@ -666,32 +678,66 @@ func (m *Manager) List(ctx context.Context) (mesh.ScreenListResponse, error) {
 	}, nil
 }
 
+// Zero is reserved for callers local to this process.
+func (m *Manager) isViewerLocked(peerID string, connID uint64) bool {
+	return m.streaming && peerID != "" && m.viewerID == peerID && (connID == 0 || m.connID == connID)
+}
+
+func (m *Manager) canControlLocked(peerID string, connID uint64) bool {
+	return !m.preview && m.isViewerLocked(peerID, connID)
+}
+
 // Windows lists what the active viewer could see alone. Titles tell a lot,
 // so nobody else is told, and none are logged.
 func (m *Manager) Windows(ctx context.Context, peerID string) (mesh.ScreenWindowsResponse, error) {
+	return m.ViewerWindows(ctx, peerID, 0, mesh.ScreenWindowsRequest{})
+}
+
+// ViewerWindows only sends window images on the connection carrying the screen.
+func (m *Manager) ViewerWindows(ctx context.Context, peerID string, connID uint64, req mesh.ScreenWindowsRequest) (mesh.ScreenWindowsResponse, error) {
 	m.controlMu.Lock()
 	defer m.controlMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return mesh.ScreenWindowsResponse{}, err
 	}
 	m.mu.Lock()
-	if !m.streaming || peerID == "" || m.viewerID != peerID {
+	if !m.canControlLocked(peerID, connID) {
 		m.mu.Unlock()
 		return mesh.ScreenWindowsResponse{}, errors.New("未在投屏中")
 	}
 	m.drainRepliesLocked()
 	ch := m.waitCh
-	err := m.sendCmdLocked(map[string]any{"cmd": "windows"})
+	m.windowListID++
+	id := m.windowListID
+	err := m.sendCmdLocked(map[string]any{"cmd": "windows", "thumbnails": req.Thumbnails, "id": id})
 	m.mu.Unlock()
 	if err != nil {
 		return mesh.ScreenWindowsResponse{}, errors.New("屏幕共享组件已退出，请重试")
 	}
-	rep, err := m.awaitReply(ctx, ch, "windows")
-	if err != nil {
-		return mesh.ScreenWindowsResponse{}, err
+	var rep helperReply
+	for {
+		rep, err = m.awaitReply(ctx, ch, "windows")
+		if err != nil {
+			return mesh.ScreenWindowsResponse{}, err
+		}
+		if rep.Type == "error" || rep.ID == 0 || rep.ID == id {
+			break
+		}
 	}
 	if rep.Type == "error" {
 		return mesh.ScreenWindowsResponse{}, errors.New(rep.Error)
+	}
+	// A disconnect can race the capture. Never give the new viewer the old list.
+	m.mu.Lock()
+	still := m.canControlLocked(peerID, connID)
+	m.mu.Unlock()
+	if !still {
+		return mesh.ScreenWindowsResponse{}, errors.New("未在投屏中")
+	}
+	for i := range rep.Windows {
+		if !req.Thumbnails || i >= 8 || len(rep.Windows[i].Thumbnail) > 16<<10 {
+			rep.Windows[i].Thumbnail = nil
+		}
 	}
 	if rep.Windows == nil {
 		rep.Windows = []mesh.ScreenWindow{}
@@ -820,6 +866,12 @@ func fastRelayProfile(req mesh.ScreenStartRequest) mesh.ScreenStartRequest {
 // know it by 另一台设备, so as not to take the screen back by themselves.
 const viewerReplaced = "另一台设备开始观看这台电脑，这里的画面已停止"
 
+// A peek never requests a different window layout, audio or pointer.
+func previewProfile(req mesh.ScreenStartRequest) mesh.ScreenStartRequest {
+	return mesh.ScreenStartRequest{Preview: true, DisplayID: req.DisplayID, MaxWidth: 800,
+		FPS: 10, BitrateKbps: 650, MaxKbps: 650, FrameFeedback: req.FrameFeedback, Pulse: req.Pulse}
+}
+
 // Start begins screen + audio capture for peerID.
 func (m *Manager) Start(ctx context.Context, peerID string, connID uint64, req mesh.ScreenStartRequest) (mesh.ScreenStartResponse, error) {
 	m.controlMu.Lock()
@@ -831,11 +883,18 @@ func (m *Manager) Start(ctx context.Context, peerID string, connID uint64, req m
 	if route.Send == nil && m.sink != nil {
 		return mesh.ScreenStartResponse{}, errors.New("远程桌面连接已断开")
 	}
+	if req.Preview {
+		req = previewProfile(req)
+	}
 	if route.FastRelay {
 		req = fastRelayProfile(req)
 	}
 	req = capBitrate(req)
 	m.mu.Lock()
+	if req.Preview && m.streaming && m.viewerID != "" && (m.viewerID != peerID || !m.preview) {
+		m.mu.Unlock()
+		return mesh.ScreenStartResponse{}, errors.New("另一台设备正在使用远程桌面，无法预览")
+	}
 	if err := m.ensureHelperLocked(); err != nil {
 		m.mu.Unlock()
 		return mesh.ScreenStartResponse{}, err
@@ -858,6 +917,8 @@ func (m *Manager) Start(ctx context.Context, peerID string, connID uint64, req m
 	}
 	m.viewerID = peerID
 	m.connID = connID
+	m.preview = req.Preview
+	m.inputAck, m.keyLayout = 0, ""
 	m.inputSent, m.inputFailed = false, false
 	m.streaming = true
 	m.videoSeq.Store(0)
@@ -870,6 +931,8 @@ func (m *Manager) Start(ctx context.Context, peerID string, connID uint64, req m
 	}
 	err := m.sendCmdLocked(map[string]any{
 		"cmd":         "start",
+		"localCursor": req.LocalCursor,
+		"preview":     req.Preview,
 		"displayId":   req.DisplayID,
 		"maxWidth":    req.MaxWidth,
 		"fps":         req.FPS,
@@ -923,20 +986,21 @@ func (m *Manager) Start(ctx context.Context, peerID string, connID uint64, req m
 	m.mu.Unlock()
 	log.Printf("screen: capture started, accessibility=%t size=%dx%d fps=%d fastRelay=%t localCursor=%t", rep.Permissions.Accessibility, rep.Width, rep.Height, rep.FPS, route.FastRelay, rep.LocalCursor)
 	return mesh.ScreenStartResponse{
-		OrderedInput: true,
-		DisplayID:    rep.DisplayID,
-		Width:        rep.Width,
-		Height:       rep.Height,
-		FPS:          rep.FPS,
-		VideoCodec:   rep.VideoCodec,
-		LocalCursor:  rep.LocalCursor,
-		AudioCodec:   rep.AudioCodec,
-		SampleRate:   rep.SampleRate,
-		Channels:     rep.Channels,
-		Permissions:  rep.Permissions,
-		Clipboard:    rep.Clipboard,
-		Source:       rep.source(),
-		Note:         rep.Note,
+		OrderedInput:  true,
+		InputFeedback: req.Pulse && rep.InputFeedback && !req.Preview,
+		DisplayID:     rep.DisplayID,
+		Width:         rep.Width,
+		Height:        rep.Height,
+		FPS:           rep.FPS,
+		VideoCodec:    rep.VideoCodec,
+		LocalCursor:   req.LocalCursor && rep.LocalCursor,
+		AudioCodec:    rep.AudioCodec,
+		SampleRate:    rep.SampleRate,
+		Channels:      rep.Channels,
+		Permissions:   rep.Permissions,
+		Clipboard:     rep.Clipboard && !req.Preview,
+		Source:        rep.source(),
+		Note:          rep.Note,
 	}, nil
 }
 
@@ -989,16 +1053,26 @@ func (m *Manager) Keyframe(peerID string) error {
 
 // Input injects a mouse/keyboard event from the active viewer.
 func (m *Manager) Input(peerID string, req mesh.ScreenInputRequest) error {
+	return m.ViewerInput(peerID, 0, req)
+}
+
+// ViewerInput also checks the connection: packets from an old path must not
+// reach a fresh viewer on the same phone.
+func (m *Manager) ViewerInput(peerID string, connID uint64, req mesh.ScreenInputRequest) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if !m.streaming || m.viewerID != peerID {
+	if !m.isViewerLocked(peerID, connID) {
 		return errors.New("未在投屏中")
 	}
 	if req.Kind == "frameAck" {
 		return m.frameAckLocked(req.ProbeID, time.Now())
 	}
+	if m.preview {
+		return errors.New("预览时不能操作电脑")
+	}
 	err := m.sendCmdLocked(map[string]any{
 		"cmd":       "input",
+		"inputID":   req.InputID,
 		"kind":      req.Kind,
 		"x":         req.X,
 		"y":         req.Y,

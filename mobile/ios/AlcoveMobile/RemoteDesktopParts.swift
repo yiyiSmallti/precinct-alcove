@@ -12,10 +12,12 @@ enum RemoteDesktopLook {
 
 /// Each has its own sign and word, so color is only a help.
 enum RemoteDesktopStatus {
-    case good, slow, stuck, reconnecting
+    case good, slow, stuck, reconnecting, inputStalled, viewOnly
 
     var word: String {
         switch self {
+        case .inputStalled: String(localized: "输入待确认")
+        case .viewOnly: String(localized: "只看画面")
         case .good: String(localized: "流畅")
         case .slow: String(localized: "较慢")
         case .stuck: String(localized: "画面卡住")
@@ -25,6 +27,8 @@ enum RemoteDesktopStatus {
 
     var symbol: String {
         switch self {
+        case .inputStalled: "hand.raised.fill"
+        case .viewOnly: "eye.fill"
         case .good: "checkmark.circle.fill"
         case .slow: "tortoise.fill"
         case .stuck: "pause.circle.fill"
@@ -35,8 +39,8 @@ enum RemoteDesktopStatus {
     var tint: Color {
         switch self {
         case .good: Color(red: 0.36, green: 0.84, blue: 0.5)
-        case .slow: Color(red: 1, green: 0.78, blue: 0.27)
-        case .stuck, .reconnecting: Color(red: 1, green: 0.62, blue: 0.35)
+        case .slow, .viewOnly: Color(red: 1, green: 0.78, blue: 0.27)
+        case .stuck, .reconnecting, .inputStalled: Color(red: 1, green: 0.62, blue: 0.35)
         }
     }
 }
@@ -69,6 +73,7 @@ struct RemoteDesktopIcon: View {
 struct RemoteDesktopWait: View {
     enum Kind: Equatable { case connecting(String), firstFrame }
     var kind: Kind
+    var retry: (() -> Void)? = nil
     @State private var long = false
 
     var body: some View {
@@ -78,16 +83,22 @@ struct RemoteDesktopWait: View {
                 switch kind {
                 case .connecting(let name) where !name.isEmpty: Text("正在连接「\(name)」…")
                 case .connecting: Text("正在连接远程桌面…")
-                case .firstFrame: Text(long ? "还没有画面。电脑可能在休眠，轻点屏幕唤醒它" : "正在等待画面…")
+                case .firstFrame: Text(long ? "还没有画面，请确认电脑已唤醒" : "正在等待画面…")
                 }
             }
             .font(.body)
             .foregroundStyle(.white)
             .multilineTextAlignment(.center)
+            if long, let retry {
+                Button("重新连接", action: retry)
+                    .font(.body.weight(.semibold)).tint(.white).buttonStyle(.bordered)
+                    .controlSize(.large).accessibilityIdentifier("desktop-retry-picture")
+            }
         }
         .padding(32)
-        .accessibilityElement(children: .combine)
-        .task {
+        .accessibilityElement(children: .contain)
+        .task(id: kind) {
+            long = false
             guard kind == .firstFrame else { return }
             do { try await Task.sleep(for: .seconds(3)) } catch { return }
             long = true
@@ -180,9 +191,9 @@ struct RemoteDesktopFailure: View {
                   text: "这个版本还没有远程桌面要用的功能。",
                   steps: ["在电脑上把 Alcove 更新到最新版", "回到手机，点重试"])
         case .noPath:
-            Words(symbol: "point.3.connected.trianglepath.dotted", title: "手机和电脑连不成直连",
-                  text: "聊天可以走中继，远程桌面的画面需要两边直接互连。",
-                  steps: ["让手机和电脑连同一个 Wi-Fi", "手机开着 VPN 的话，先关掉", "常在外面用，可以在电脑上配置高速中继"])
+            Words(symbol: "point.3.connected.trianglepath.dotted", title: "暂时无法显示桌面",
+                  text: "聊天和桌面使用的线路不同。当前直连失败，也没有可用的高速中继。",
+                  steps: ["让手机和电脑连同一个 Wi-Fi", "切换网络后重试", "在电脑「设置 › 设备」检查高速中继"])
         case .noNetwork:
             Words(symbol: "wifi.slash", title: "手机没有网络", text: "网络恢复后会自动重新连接。",
                   steps: ["检查 Wi-Fi 或蜂窝数据"])
@@ -308,12 +319,16 @@ struct RemoteDesktopInfo: View {
                 .accessibilityLabel("关闭连接信息")
             }
             .padding(.trailing, -12)
+            if status == .inputStalled {
+                Text("输入尚未确认，请先检查画面。重连不会重发点击或文字。")
+                    .font(.subheadline).foregroundStyle(RemoteDesktopLook.faint)
+            }
             if status == .stuck {
                 Text("电脑还在发画面，手机没有显示出来，正在恢复。").font(.subheadline).foregroundStyle(RemoteDesktopLook.faint)
             }
             if status == .slow {
                 Text("网络跟不上画面，操作会有延迟。").font(.subheadline).foregroundStyle(RemoteDesktopLook.faint)
-                if ctrl.prefs.quality != .saver {
+                if ctrl.effectiveQuality != .saver {
                     Button(action: save) {
                         Text("换成省流量画质").font(.subheadline.weight(.semibold)).foregroundStyle(.black)
                             .frame(maxWidth: .infinity, minHeight: 44).background(.white, in: Capsule())
@@ -326,10 +341,13 @@ struct RemoteDesktopInfo: View {
                     .font(.subheadline).foregroundStyle(RemoteDesktopStatus.slow.tint)
             }
             VStack(spacing: 10) {
-                row("连接方式", ctrl.transportLabel.isEmpty ? "—" : ctrl.transportLabel)
-                row("往返延迟", ctrl.roundTripMs.map { String(localized: "\($0) 毫秒") } ?? "—")
+                row("会话连接", ctrl.chatPath)
+                row("画面连接", ctrl.transportLabel.isEmpty ? "—" : ctrl.transportLabel)
+                row("输入确认", ctrl.inputStatus)
+                row("画面传输往返", ctrl.roundTripMs.map { String(localized: "\($0) 毫秒") } ?? "—")
                 row("流畅度", ctrl.fps == 0 ? String(localized: "画面静止") : String(localized: "每秒 \(ctrl.fps) 帧"))
-                row("画质", "\(ctrl.prefs.quality.title) · \(ctrl.videoWidth)×\(ctrl.videoHeight)")
+                let quality = ctrl.saving ? String(localized: "自动 · 暂时省流量") : ctrl.prefs.quality.title
+                row("画质", "\(quality) · \(ctrl.videoWidth)×\(ctrl.videoHeight)")
                 row("已用流量", ByteCountFormatter.string(fromByteCount: Int64(ctrl.receivedBytes), countStyle: .file))
                 if ctrl.usingFastRelay { row("含传输开销", String(localized: "高画质约 2.5 GB/小时")) }
             }
@@ -349,6 +367,7 @@ struct RemoteDesktopInfo: View {
             .padding(.vertical, -8)
             if details {
                 VStack(spacing: 10) {
+                    row("首帧就绪", ctrl.firstPictureMs.map { String(localized: "\($0) 毫秒") } ?? "—")
                     row("本机网络", network ?? String(localized: "检测中…"))
                     row("实时码率", ctrl.bitrateKbps >= 1000 ? String(format: "%.1f Mbps", Double(ctrl.bitrateKbps) / 1000) : "\(ctrl.bitrateKbps) kbps")
                     row("已收帧数", String(localized: "视频 \(ctrl.videoFramesReceived) · 音频 \(ctrl.audioFramesReceived)"))
@@ -388,16 +407,25 @@ struct RemoteDesktopInfo: View {
 /// The computer's windows, to see one alone. Drawn in the page: a sheet of
 /// the system's own can close itself when a folding phone changes shape.
 struct RemoteDesktopWindows: View {
+    @Environment(AppModel.self) private var model
+    let ctrl: RemoteDesktopController
     var windows: [ScreenWindow]?
-    var current: UInt32?
+    var listFailed: Bool
     var maxHeight: CGFloat
-    var pick: (UInt32?) -> Void
     var close: () -> Void
+
+    private var current: UInt32? { ctrl.windowID }
+    private var fitting: Bool { ctrl.fitting }
+
+    private func pick(_ id: UInt32?) {
+        close()
+        Task { await ctrl.watch(window: id, model: model) }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("看哪个窗口").font(.headline).accessibilityAddTraits(.isHeader)
+                Text("显示与窗口").font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
                 Button(action: close) {
                     Image(systemName: "xmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(RemoteDesktopLook.faint)
@@ -411,15 +439,59 @@ struct RemoteDesktopWindows: View {
             .padding(.top, 4)
             ScrollView {
                 VStack(spacing: 0) {
-                    row("display", String(localized: "整个屏幕"), nil, chosen: current == nil) { pick(nil) }
+                    if ctrl.offersFit {
+                        Button {
+                            let on = !fitting
+                            close()
+                            Task { await ctrl.setFit(on, model: model) }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Label("适配手机屏幕", systemImage: "iphone").font(.body.weight(.medium))
+                                    Spacer()
+                                    Text(fitting ? "已打开" : "已关闭")
+                                        .font(.subheadline).foregroundStyle(fitting ? .green : RemoteDesktopLook.faint)
+                                }
+                                Text(current == nil
+                                     ? "在 Mac 上创建临时显示器，移动可调整的窗口。记住这台电脑的选择，断开后尝试还原。"
+                                     : "在 Mac 上调整所选窗口的大小。记住这台电脑的选择，断开后尝试还原。")
+                                    .font(.footnote).foregroundStyle(RemoteDesktopLook.faint)
+                                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(14).background(RemoteDesktopLook.fill, in: RoundedRectangle(cornerRadius: 12))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("desktop-phone-fit")
+                        .padding(.horizontal, 12).padding(.bottom, 6)
+                    }
+                    if ctrl.displays.count > 1 {
+                        ForEach(ctrl.displays) { display in
+                            row("display", display.name, "\(display.width) × \(display.height)",
+                                chosen: current == nil && ctrl.source?.phoneDisplay != true && ctrl.activeDisplayID == display.id) {
+                                close()
+                                Task { await ctrl.switchDisplay(display.id, model: model) }
+                            }
+                        }
+                        Divider().overlay(RemoteDesktopLook.edge)
+                    } else if ctrl.canWindow {
+                        row("display", String(localized: "整个屏幕"), nil, chosen: current == nil && ctrl.source?.phoneDisplay != true) {
+                            if let display = ctrl.displays.first {
+                                close()
+                                Task { await ctrl.switchDisplay(display.id, model: model) }
+                            } else { pick(nil) }
+                        }
+                    }
                     if let windows {
                         ForEach(windows) { w in
-                            row("macwindow", w.title.flatMap { $0.isEmpty ? nil : $0 } ?? w.app, w.app, chosen: current == w.id) { pick(w.id) }
+                            row("macwindow", w.title.flatMap { $0.isEmpty ? nil : $0 } ?? w.app, w.app, chosen: current == w.id, thumbnail: w.thumbnail) { pick(w.id) }
                         }
                         if windows.isEmpty {
                             Text("电脑上现在没有打开的窗口").font(.subheadline).foregroundStyle(RemoteDesktopLook.faint).padding(18)
                         }
-                    } else {
+                    } else if listFailed {
+                        Text("窗口列表暂不可用，重新打开「显示」再试")
+                            .font(.subheadline).foregroundStyle(RemoteDesktopLook.faint).padding(18)
+                    } else if ctrl.canWindow {
                         ProgressView().tint(.white).padding(18)
                     }
                 }
@@ -429,17 +501,27 @@ struct RemoteDesktopWindows: View {
         }
         .foregroundStyle(.white)
         .frame(maxWidth: 420, maxHeight: maxHeight)
-        .fixedSize(horizontal: false, vertical: (windows?.count ?? 0) < 5)
+        .fixedSize(horizontal: false, vertical: (windows?.count ?? 0) + ctrl.displays.count < 6 && maxHeight > 540)
         .background(RemoteDesktopLook.panel, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(RemoteDesktopLook.edge, lineWidth: 0.5))
         .padding(12)
         .accessibilityAddTraits(.isModal)
     }
 
-    private func row(_ symbol: String, _ title: String, _ about: String?, chosen: Bool, _ act: @escaping () -> Void) -> some View {
+    private func row(_ symbol: String, _ title: String, _ about: String?, chosen: Bool, thumbnail: Data? = nil, _ act: @escaping () -> Void) -> some View {
         Button(action: act) {
             HStack(spacing: 14) {
-                Image(systemName: symbol).font(.body).foregroundStyle(RemoteDesktopLook.faint).frame(width: 24).accessibilityHidden(true)
+                Group {
+                    if let thumbnail, thumbnail.count <= 16 * 1024, let image = UIImage(data: thumbnail),
+                       image.size.width <= 192, image.size.height <= 120 {
+                        Image(uiImage: image).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 4))
+                    } else {
+                        Image(systemName: symbol).font(.title3).foregroundStyle(RemoteDesktopLook.faint)
+                    }
+                }
+                .frame(width: 72, height: 46)
+                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.body).lineLimit(1)
                     if let about, about != title { Text(about).font(.footnote).foregroundStyle(RemoteDesktopLook.faint).lineLimit(1) }
@@ -448,7 +530,7 @@ struct RemoteDesktopWindows: View {
                 if chosen { Image(systemName: "checkmark").font(.body.weight(.semibold)).accessibilityHidden(true) }
             }
             .padding(.horizontal, 18)
-            .frame(minHeight: 52)
+            .frame(minHeight: 64)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -526,6 +608,10 @@ struct RemoteDesktopKeys: View {
             HStack(spacing: 0) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
+                        ForEach(ctrl.keyLayout.actions, id: \.code) { action in
+                            Button { ctrl.send(action) } label: { chip(Text(verbatim: action.title), on: false) }
+                                .buttonStyle(.plain)
+                        }
                         modifier("command", "Command", MacKey.command)
                         modifier("control", "Control", MacKey.control)
                         modifier("option", "Option", MacKey.option)
@@ -571,6 +657,13 @@ struct RemoteDesktopKeys: View {
                 }
                 .menuOrder(.fixed)
                 .buttonStyle(.plain)
+                Button { ctrl.canvas?.toggleKeyboard() } label: {
+                    Image(systemName: "keyboard.chevron.compact.down")
+                        .foregroundStyle(.white).frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("收起键盘")
+                .accessibilityIdentifier("desktop-hide-keys")
             }
             // The canvas counts on the row's height.
             .frame(height: RemoteDesktopCanvas.keyBarHeight - 8)

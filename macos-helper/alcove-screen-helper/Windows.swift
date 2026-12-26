@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import CoreGraphics
 import Foundation
+import ScreenCaptureKit
 
 // The Mac's windows: which there are, and moving them for the phone with
 // everything put back afterwards. Moving needs the Accessibility permission.
@@ -12,6 +13,7 @@ struct WindowInfo: Codable {
     var title: String
     var width: Int
     var height: Int
+    var thumbnail: Data?
 }
 
 struct SeenWindow {
@@ -21,6 +23,7 @@ struct SeenWindow {
     var title: String
     var frame: CGRect
     var onScreen: Bool
+    var shareable: Bool
 }
 
 private func seen(_ info: [String: Any]) -> SeenWindow? {
@@ -29,7 +32,8 @@ private func seen(_ info: [String: Any]) -> SeenWindow? {
           let frame = CGRect(dictionaryRepresentation: b) else { return nil }
     return SeenWindow(id: id, pid: pid, app: info[kCGWindowOwnerName as String] as? String ?? "",
                       title: info[kCGWindowName as String] as? String ?? "", frame: frame,
-                      onScreen: info[kCGWindowIsOnscreen as String] as? Bool ?? false)
+                      onScreen: info[kCGWindowIsOnscreen as String] as? Bool ?? false,
+                      shareable: (info[kCGWindowSharingState as String] as? Int ?? 0) > 0)
 }
 
 /// Front to back, those a person would call windows.
@@ -37,6 +41,47 @@ func windowsOnScreen() -> [SeenWindow] {
     let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
     return all.filter { ($0[kCGWindowAlpha as String] as? Double ?? 1) > 0 }.compactMap(seen)
         .filter { $0.pid != getpid() && $0.frame.width >= 100 && $0.frame.height >= 60 }
+}
+
+/// Send only a shortcut category. App identifiers never leave the helper.
+func shortcutLayout(_ bundle: String?) -> String {
+    switch bundle?.lowercased() {
+    case "com.apple.safari", "com.apple.safaritechnologypreview", "com.google.chrome", "com.google.chrome.canary",
+         "org.mozilla.firefox", "com.microsoft.edgemac", "com.brave.browser", "company.thebrowser.browser",
+         "com.vivaldi.vivaldi", "org.chromium.chromium", "com.operasoftware.opera": return "browser"
+    case "com.apple.terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.warp-stable",
+         "net.kovidgoyal.kitty", "org.alacritty", "com.github.wez.wezterm": return "terminal"
+    default: return "general"
+    }
+}
+
+/// Best effort. Only on-screen windows from the same process and inventory
+/// entry are eligible. Never fall back to cropping a display behind them.
+@available(macOS 14.0, *)
+func windowThumbnails(_ list: [WindowInfo], seen: [SeenWindow]) async -> [WindowInfo] {
+    let deadline = ProcessInfo.processInfo.systemUptime + 1.2
+    guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) else { return list }
+    var result = list
+    for i in list.indices.prefix(8) {
+        if Task.isCancelled || ProcessInfo.processInfo.systemUptime >= deadline { break }
+        let entry = seen[i]
+        guard entry.onScreen, entry.shareable, let w = content.windows.first(where: {
+            $0.windowID == entry.id && $0.isOnScreen && $0.owningApplication?.processID == entry.pid
+        }) else { continue }
+        let filter = SCContentFilter(desktopIndependentWindow: w)
+        let config = SCStreamConfiguration()
+        let ratio = min(192 / entry.frame.width, 120 / entry.frame.height, 1)
+        config.width = max(2, Int(entry.frame.width * ratio))
+        config.height = max(2, Int(entry.frame.height * ratio))
+        config.showsCursor = false
+        config.ignoreShadowsSingleWindow = true
+        guard let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config),
+              image.width <= 192, image.height <= 120,
+              let data = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.62]),
+              data.count <= 16 * 1024 else { continue }
+        result[i].thumbnail = data
+    }
+    return result
 }
 
 /// Asks the window server, so it is where the window is now.

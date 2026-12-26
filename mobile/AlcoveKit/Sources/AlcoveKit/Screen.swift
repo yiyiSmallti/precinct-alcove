@@ -37,6 +37,8 @@ public struct ScreenListResponse: Codable, Sendable, Equatable {
     public var permissions: ScreenPermissions
     public var reason: String?
     public var screenRelay: ScreenRelayOffer?
+    /// An older host would treat even a silent preview as a full takeover.
+    public var canPreview: Bool?
     /// The desktop answers the clipboard calls.
     public var clipboard: Bool?
     /// It lists its windows and can show one alone.
@@ -47,6 +49,7 @@ public struct ScreenListResponse: Codable, Sendable, Equatable {
 
 /// One window on the desktop's screen.
 public struct ScreenWindow: Codable, Sendable, Equatable, Identifiable {
+    public var thumbnail: Data?
     public var id: UInt32
     public var app: String
     public var title: String?
@@ -68,6 +71,8 @@ public struct ScreenPulse: Codable, Sendable, Equatable {
     /// The last video frame sent before it.
     public var seq: UInt64
     public var asleep: Bool?
+    public var inputAck: UInt64?
+    public var keyLayout: String?
 }
 
 /// How much picture to ask for. The Android app offers the same three.
@@ -101,6 +106,18 @@ public struct ScreenStartRequest: Codable, Sendable, Equatable {
     public var fitWidth: Int?
     public var fitHeight: Int?
     public var pulse: Bool?
+    /// An explicitly requested, silent view of the existing desktop. No input or layout changes.
+    public var preview: Bool?
+
+    public static func preview(displayID: UInt32?) -> Self {
+        var r = ScreenStartRequest(displayId: displayID, maxWidth: 800, fps: 10,
+                                   bitrateKbps: 650, audio: false, localCursor: false)
+        r.maxKbps = 650
+        r.preview = true
+        r.pulse = true
+        r.frameFeedback = true
+        return r
+    }
 
     /// The Mac's points for one of the phone's. At one to one hardly any Mac
     /// app fits the width of a phone.
@@ -149,6 +166,7 @@ public struct ScreenStartResponse: Codable, Sendable, Equatable {
     public var height: Int
     public var fps: Int
     public var orderedInput: Bool?
+    public var inputFeedback: Bool?
     public var videoCodec: String
     public var localCursor: Bool?
     public var audioCodec: String?
@@ -173,6 +191,7 @@ public struct ScreenClipboard: Codable, Sendable, Equatable {
 }
 
 public struct ScreenInputRequest: Codable, Sendable, Equatable {
+    public var inputID: UInt64?
     public var kind: String
     public var x: Double?
     public var y: Double?
@@ -232,8 +251,10 @@ public struct ScreenPreferences: Codable, Sendable, Equatable {
     public var quality = ScreenQuality.auto
     public var muted = false
     public var trackpad = false
-    /// Windows and displays take the phone's shape.
+    /// Resizing a single window must not opt the user into moving every
+    /// window to a temporary display the next time they connect.
     public var fit = false
+    public var fitWindow = false
 
     public init() {}
 
@@ -244,6 +265,7 @@ public struct ScreenPreferences: Codable, Sendable, Equatable {
         muted = (try? c.decodeIfPresent(Bool.self, forKey: .muted)) ?? false
         trackpad = (try? c.decodeIfPresent(Bool.self, forKey: .trackpad)) ?? false
         fit = (try? c.decodeIfPresent(Bool.self, forKey: .fit)) ?? false
+        fitWindow = (try? c.decodeIfPresent(Bool.self, forKey: .fitWindow)) ?? false
     }
 
     private static func key(_ computer: String) -> String { "remoteDesktop.\(computer)" }
@@ -323,6 +345,40 @@ public struct ScreenLinkHealth: Sendable {
         lag = 0
         judgedAt = time
         return level
+    }
+}
+
+/// A last resort after the computer has had time to lower the bitrate.
+/// Counts active seconds only. A quiet desktop cannot prove a recovery.
+/// Repeated failed upgrades need a longer stable interval (up to 2 minutes).
+public struct ScreenAutoQuality: Sendable {
+    public private(set) var reduced = false
+    private var poor = 0, stable = 0, recovery = 20
+
+    public init() {}
+
+    /// Called once a second in automatic mode. Changes only the current
+    /// stream, never the saved preset, and never cuts off a gesture.
+    public mutating func update(slow: Bool, fps: Int, roundTrip: Int?, idle: Bool) -> Bool {
+        if fps == 0 {
+            poor = 0
+            return false
+        }
+        poor = slow ? min(5, poor + 1) : 0
+        let fast = !slow && (1..<180).contains(roundTrip ?? 0)
+        stable = fast ? min(recovery, stable + 1) : 0
+        guard idle else { return false }
+        if !reduced && poor >= 5 {
+            reduced = true
+        } else if reduced && stable >= recovery {
+            reduced = false
+            recovery = min(120, recovery * 2)
+        } else {
+            return false
+        }
+        stable = 0
+        poor = 0
+        return true
     }
 }
 
@@ -519,17 +575,27 @@ public extension RemoteSession {
         return try await rpc.call(RemoteMethod.screenList, RPCConnection.Empty(), as: ScreenListResponse.self)
     }
 
-    func screenStart(_ req: ScreenStartRequest = ScreenStartRequest()) async throws -> ScreenStartResponse {
+    /// Enqueue before leaving the caller's actor. Dismissing a preview
+    /// during startup must put its stop after this request on the wire.
+    func screenStart(_ req: ScreenStartRequest = ScreenStartRequest(),
+                     isolation: isolated (any Actor)? = #isolation) async throws -> ScreenStartResponse {
         try requireScreenTransport()
-        return try await rpc.call(RemoteMethod.screenStart, req, as: ScreenStartResponse.self,
-                                  timeout: isScreenRelay && req.fitWidth == nil ? 8 : 30)
+        let reply = rpc.send(RemoteMethod.screenStart, req, timeout: isScreenRelay && req.fitWidth == nil ? 8 : 30)
+        return try rpc.decode(await reply.line, RemoteMethod.screenStart, as: ScreenStartResponse.self)
+    }
+
+    /// Leave the shared connection in place for the conversation.
+    func postScreenStop() {
+        guard canStreamScreen else { return }
+        rpc.sendNoReply(RemoteMethod.screenStop, RPCConnection.Empty())
     }
 
     /// Front to back.
-    func screenWindows() async throws -> [ScreenWindow] {
+    func screenWindows(thumbnails: Bool = false) async throws -> [ScreenWindow] {
         try requireScreenTransport()
         struct Answer: Decodable { var windows: [ScreenWindow] }
-        return try await rpc.call(RemoteMethod.screenWindows, RPCConnection.Empty(), as: Answer.self).windows
+        struct Request: Encodable { var thumbnails: Bool }
+        return try await rpc.call(RemoteMethod.screenWindows, Request(thumbnails: thumbnails), as: Answer.self).windows
     }
 
     func screenStop() async throws {

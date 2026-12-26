@@ -56,18 +56,18 @@ final class ScreenOptions {
     store.edit().putBoolean(key("trackpad"), on).apply();
   }
 
-  // Windows and displays take the phone's shape.
-  boolean fit() {
-    return store.getBoolean(key("fit"), false);
+  // A window resize must not enable a virtual display on the next connection.
+  boolean fit(long window) {
+    return store.getBoolean(key(window == 0 ? "fit" : "fitWindow"), false);
   }
 
-  void fit(boolean on) {
-    store.edit().putBoolean(key("fit"), on).apply();
+  void fit(long window, boolean on) {
+    store.edit().putBoolean(key(window == 0 ? "fit" : "fitWindow"), on).apply();
   }
 
   void forget() {
     SharedPreferences.Editor e = store.edit();
-    for (String name : new String[] {"display", "quality", "sound", "trackpad", "fit"})
+    for (String name : new String[] {"display", "quality", "sound", "trackpad", "fit", "fitWindow"})
       e.remove(key(name));
     e.apply();
   }
@@ -104,6 +104,19 @@ final class ScreenOptions {
 
   // The computer's points for one dp. At one to one hardly any Mac app fits the width of a phone.
   static final double FIT = 1.3;
+
+  // Older hosts silently ignore the preview flag. Only request a picture
+  // from them after the user explicitly chooses to open the desktop.
+  static boolean canPreview(JSONObject list) {
+    return Boolean.TRUE.equals(list.opt("canPreview"));
+  }
+
+  static JSONObject preview(long display) {
+    return obj(
+        "displayId", display, "maxWidth", 800, "fps", 10,
+        "bitrateKbps", 650, "maxKbps", 650, "audio", false,
+        "localCursor", false, "preview", true, "frameFeedback", true, "pulse", true);
+  }
 
   // The request for remote.screen.start. The phone's decoder may not take a display's own width.
   static JSONObject start(String quality, long display, boolean sound, int widest) {
