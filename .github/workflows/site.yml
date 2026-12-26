@@ -5,8 +5,7 @@ name: site
 # https://alcove.precinct.cloud. It reads the latest release and the plugin market
 # index while it builds, so it is rebuilt whenever either may have changed:
 #   - site/ changes on main;
-#   - the release workflow published a version (a release made with
-#     github.token raises no release event, hence workflow_run);
+#   - android-production verified both the desktop and official Android release;
 #   - once a day, for plugins published from other repositories;
 #   - by hand.
 # Pull requests that touch site/ only build it. Only main is published.
@@ -21,9 +20,8 @@ on:
     paths: ['site/**', '.github/workflows/site.yml']
   pull_request:
     paths: ['site/**', '.github/workflows/site.yml']
-  workflow_run:
-    workflows: [release]
-    types: [completed]
+  repository_dispatch:
+    types: [android-published]
   schedule:
     - cron: '17 1 * * *'
   workflow_dispatch:
@@ -37,10 +35,6 @@ concurrency:
 
 jobs:
   site:
-    # After a release, only when it was a published (pushed tag) run that succeeded.
-    if: >-
-      github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:

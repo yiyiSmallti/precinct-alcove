@@ -1,0 +1,155 @@
+name: android-production
+run-name: AlcoveGO Android ${{ github.event.client_payload.version || inputs.version }}
+
+# The desktop workflow dispatches only after verifying and publishing a stable
+# version. repository_dispatch runs from main even for a hand-pushed desktop tag.
+# Manual runs can prepare or finish a draft, never access production secrets.
+on:
+  repository_dispatch:
+    types: [android-production]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published desktop version (e.g. 1.2.3), without v
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-production-${{ github.event.client_payload.version || inputs.version }}
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ github.event.client_payload.version || inputs.version }}
+
+jobs:
+  prepare:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.sender.login == 'github-actions[bot]' && github.event.client_payload.sha != ''))
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    outputs:
+      ready: ${{ steps.prepare.outputs.ready }}
+      sha: ${{ steps.prepare.outputs.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Ensure Build Tools are available
+        run: test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" || sdkmanager 'build-tools;35.0.0'
+      - name: Verify the desktop release and prepare its Android draft
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ github.event.client_payload.sha }}
+        run: |
+          set -euo pipefail
+          python3 mobile/android/production.py prepare "$VERSION" --sha "$RELEASE_SHA" \
+            --preview "$RUNNER_TEMP/preview.apk" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.prepare.outputs.ready == 'false' && github.event_name == 'repository_dispatch'
+        with:
+          name: verified-preview
+          path: ${{ runner.temp }}/preview.apk
+          if-no-files-found: error
+          retention-days: 1
+      - name: Explain how to complete the draft
+        if: steps.prepare.outputs.ready == 'false' && github.event_name == 'workflow_dispatch'
+        run: echo "Waiting for a signed APK. Run python3 mobile/android/production.py sign $VERSION on the signing machine." >> "$GITHUB_STEP_SUMMARY"
+
+  # No repository checkout, build, third-party SDK action or repository token.
+  sign:
+    needs: prepare
+    if: github.event_name == 'repository_dispatch' && needs.prepare.outputs.ready == 'false'
+    runs-on: ubuntu-latest
+    environment: android-production
+    timeout-minutes: 6
+    permissions: {}
+    outputs:
+      signed: ${{ steps.mode.outputs.enabled }}
+    steps:
+      - name: Select the available signing path
+        id: mode
+        env:
+          HAS_KEY: ${{ secrets.ANDROID_RELEASE_KEYSTORE != '' }}
+          HAS_PASS: ${{ secrets.ANDROID_RELEASE_STORE_PASS != '' }}
+        run: |
+          set -euo pipefail
+          if [ "$HAS_KEY" != "$HAS_PASS" ]; then
+            echo "::error::Incomplete Android signing configuration"; exit 1
+          fi
+          echo "enabled=$HAS_KEY" >> "$GITHUB_OUTPUT"
+          if [ "$HAS_KEY" = false ]; then
+            echo "::warning::Android $VERSION is waiting for the original signer. No APK has been published."
+            echo "Android $VERSION is a draft. Run python3 mobile/android/production.py sign $VERSION on the signing machine to resume." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: steps.mode.outputs.enabled == 'true'
+        with:
+          name: verified-preview
+          path: ${{ runner.temp }}/input
+      - name: Ensure Build Tools are available
+        if: steps.mode.outputs.enabled == 'true'
+        run: test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" || sdkmanager 'build-tools;35.0.0'
+      - name: Sign only the verified application
+        if: steps.mode.outputs.enabled == 'true'
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_RELEASE_KEYSTORE }}
+          STORE_PASS: ${{ secrets.ANDROID_RELEASE_STORE_PASS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key=$(mktemp "$RUNNER_TEMP/android.XXXXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEYSTORE" | base64 --decode > "$key"
+          unset KEYSTORE
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$key" --ks-key-alias alcovego \
+            --ks-pass env:STORE_PASS --key-pass env:STORE_PASS --v4-signing-enabled false \
+            --out "$RUNNER_TEMP/official.apk" "$RUNNER_TEMP/input/preview.apk"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.mode.outputs.enabled == 'true'
+        with:
+          name: signed-android
+          path: ${{ runner.temp }}/official.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: [prepare, sign]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' &&
+      (needs.prepare.outputs.ready == 'true' ||
+       (needs.sign.result == 'success' && needs.sign.outputs.signed == 'true'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: needs.sign.outputs.signed == 'true'
+        with:
+          name: signed-android
+          path: ${{ runner.temp }}/signed
+      - name: Ensure Build Tools are available
+        run: test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" || sdkmanager 'build-tools;35.0.0'
+      - name: Verify both channels and publish without changing desktop latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
+        run: |
+          set -euo pipefail
+          python3 mobile/android/production.py publish "$VERSION" --sha "$RELEASE_SHA" \
+            --signed "$RUNNER_TEMP/signed/official.apk"
+      - name: Refresh the website only after the official APK is verified
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method POST 'repos/{owner}/{repo}/dispatches' -f event_type=android-published

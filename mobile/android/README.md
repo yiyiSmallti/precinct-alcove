@@ -44,11 +44,23 @@ npm ci --ignore-scripts
 
 测试在回环接口上使用桌面端真实握手和配对码，检查过期码、身份与安全码、通知、跨帧消息和重连。同时检查待发送队列、会话分页与流式合并、通知内容、离线副本、远程桌面的按键、卡住判断与重试、旧版电脑的功能探测、日志脱敏、终端按键和更新判断，并核对每句界面文案都有英文。新文案直接写中文并用 `tr("…")` 包住，英文加在 `src/Strings.java`。构建从 Maven Central 获取带固定摘要的加密库与扫码库，复用 iOS 应用图标和共用的 Intelligent UI 页面（`internal/iui`）。WebView 依赖来自 npm 锁文件，运行时只从包内加载。默认构建生成仅供测试的签名并输出 `build/AlcoveGO.apk`。
 
-合并到 `main` 发版时，`.github/workflows/release.yml` 的 android 任务按电脑版的版本号打包（1.2.3 的 versionCode 是 1002003），用测试密钥签名（证书 CN=AlcoveGO Preview，SHA-256 `0efee1233339f0dc3bbb3d4c6f6767e98158a63d29965aa8c1e1169e7099ab5b`，存在 Secrets `ANDROID_PREVIEW_KEYSTORE`、`ANDROID_PREVIEW_STORE_PASS`），把 `AlcoveGO-<版本>.apk` 和它的 SHA-256 放进同一个 Release。只改了 `mobile/android/`（测试和文档除外）的合并也会发一个版本。
+### 跟随电脑版发布
 
-### 官网正式版
+所有 Android 安装包用电脑版的版本和提交。正式版的版本号格式为 `主版本.次版本.修订号`，versionCode 取主版本 × 1000000 + 次版本 × 1000 + 修订号（1.2.3 对应 1002003）。次版本和修订号各占三位。只改 Android 代码或打包脚本也会发版，测试和文档除外。
 
-1. 沿用首发证书（SHA-256 `67056a5aa0295b93340e3f65ea92622c052647cfaaf5694d6aaacebee950786f`）。设置 ALCOVE_KEYSTORE、ALCOVE_ALIAS、ALCOVE_STORE_PASS 和 ALCOVE_KEY_PASS 后构建，密钥和密码不得提交。递增 AndroidManifest.xml 的 versionName 和 versionCode，或同时传入 ALCOVE_VERSION_NAME 和 ALCOVE_VERSION_CODE。
-2. 使用 `apksigner verify --print-certs` 比对证书，检查四架构与 16 KB 对齐，在测试设备上从上一版覆盖升级并确认配对保留。
-3. 使用独立标签 `alcovego-android-v<版本>` 和 `--latest=false` 发布 `AlcoveGO-<版本>-official.apk` 及 `SHA256SUMS`，保留电脑版的 latest 入口。0.1.1 及之前的正式包文件名没有 `-official` 后缀。
-4. 同步更新 `site/src/lib/release.ts` 中的版本、字节数和 SHA-256。上线后从官网下载核对文件和签名证书。
+1. `release.yml` 编译一次通用 APK，用原预览证书签名，随电脑版的 `v<版本>` 发布 `AlcoveGO-<版本>.apk` 和校验清单。缺少 APK 时保留正式版草稿，重跑失败的构建即可。预发布和试打包不触发正式签名。
+2. 电脑版正式发布后，`android-production.yml` 在 `main` 上核对标签、提交、预览包摘要和证书，在同一提交创建 `alcovego-android-v<版本>` 草稿。只有自动触发的签名任务可以进入仅限 `main` 的 `android-production` 环境。它不检出代码，只签上一步核验过的 APK。签名需要环境中的 `ANDROID_RELEASE_KEYSTORE` 和 `ANDROID_RELEASE_STORE_PASS`。两项都缺失时等待本地签名，缺一项时报错。
+3. 独立的发布任务验证首发证书、包名、版本、四个架构、16 KB 对齐、v2/v3 签名和两个包的全部应用文件。校验通过后公开 `AlcoveGO-<版本>-official.apk` 和 `SHA256SUMS`，用 `--latest=false` 保留电脑版的更新入口。重复运行只核对已发布资产。
+4. 官网收到 `android-published` 后，按最新电脑版的版本获取正式包、校验并部署。官网无须手改链接。正式版缺失或不匹配时，线上保持上次成功的部署。
+
+### 本地一次性签名
+
+未启用托管签名时，等 Android 正式版草稿生成，在签名机的仓库根目录执行以下命令，将 `1.2.3` 换为本次电脑版的正式版本。
+
+```sh
+python3 mobile/android/production.py sign 1.2.3
+```
+
+需要 Python 3.9+、已登录并有发布和 Actions 权限的 gh、JDK 17 和 `ANDROID_HOME` 下的 Build Tools 35.0.0。此步骤无需 NDK 或构建源码。默认读取本机 `~/.config/alcovego/alcovego-release.p12`（别名 `alcovego`）和 macOS 钥匙串，也可用 `ALCOVE_KEYSTORE` 和 `ALCOVE_STORE_PASS` 指定。密钥与口令留在签名机。命令只上传验过的正式包，再通知 CI 完成发布和官网更新。勿提交密钥或将口令写入命令行。
+
+若签名后中断，重跑同一命令即可。也可用 `gh workflow run android-production.yml --ref main -f version=1.2.3` 恢复草稿或复核已发布版本，手动触发不会访问签名环境。已有文件与预期不符时停止，请先核查草稿。正式和预览证书的 SHA-256 指纹分别固定在 `production.py` 和 `src/AppUpdater.java` 中，测试会核对两处及官网的值。最早的 0.1.0 和 0.1.1 正式包文件名没有 `-official` 后缀。

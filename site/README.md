@@ -19,7 +19,7 @@ Alcove 的官网 <https://alcove.precinct.cloud>：首页、下载页、插件�
 
 ## 什么时候重建
 
-见 `.github/workflows/site.yml`：`site/` 合进 main、`release` 流水线发布成功之后、每天一次（带上插件市场的更新），也可以在 Actions 页手动运行。改 `site/` 的 PR 只构建不发布；只有 main 会发布。
+见 `.github/workflows/site.yml`：`site/` 合进 main、`android-production` 确认同版正式包发布后发送 `android-published` 事件、每天一次（带上插件市场的更新），也可以在 Actions 页手动运行。改 `site/` 的 PR 只构建不发布；只有 main 会发布。
 
 ## 本地运行
 
