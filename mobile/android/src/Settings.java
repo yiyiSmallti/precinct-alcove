@@ -503,12 +503,18 @@ final class Settings {
     a.gap(hero, 10);
     hero.addView(a.pc.center("AlcoveGO", 22, a.INK, true));
     a.gap(hero, 4);
-    hero.addView(a.pc.center(tr("版本 %s", a.diagnostics.version()), 14, a.MUTED, false));
+    AppUpdater.Channel channel = a.diagnostics.channel();
+    String label =
+        channel == AppUpdater.Channel.OFFICIAL
+            ? tr("正式版")
+            : channel == AppUpdater.Channel.PREVIEW ? tr("预览版") : tr("本地构建");
+    hero.addView(a.pc.center(label + " · " + a.diagnostics.version(), 14, a.MUTED, false));
     a.fill(v, hero);
     a.gap(v, 16);
     LinearLayout card = a.card(v);
-    a.controls.row(
-        card, tr("检查更新"), a.diagnostics.lastCheck(), "", () -> a.diagnostics.checkUpdate(true));
+    if (channel != AppUpdater.Channel.LOCAL)
+      a.controls.row(
+          card, tr("检查更新"), a.diagnostics.lastCheck(), "", () -> a.diagnostics.checkUpdate(true));
     a.controls.row(card, tr("官网"), "", "", () -> a.links.open("https://alcove.precinct.cloud"));
     a.controls.row(card, tr("开源许可"), "", "", this::licenses);
     a.controls.screen(tr("关于"), v, front);
