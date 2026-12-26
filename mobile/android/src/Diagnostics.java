@@ -3,8 +3,10 @@ package cloud.precinct.alcovego;
 import static cloud.precinct.alcovego.Strings.tr;
 
 import android.content.*;
+import android.content.pm.*;
 import android.net.*;
 import android.widget.*;
+import java.security.MessageDigest;
 import java.util.*;
 import java.util.concurrent.*;
 import org.json.*;
@@ -19,6 +21,7 @@ final class Diagnostics {
   private final Set<String> asking = new HashSet<>(), away = new HashSet<>();
   private final AppUpdater.State update;
   private boolean checking;
+  private AppUpdater.Channel channel;
 
   Diagnostics(MainActivity a) {
     this.a = a;
@@ -319,6 +322,27 @@ final class Diagnostics {
       a.controls.row(box, Checkup.title(cause), "", "", () -> a.settings.steps(cause));
   }
 
+  // Android 8 has no SigningInfo. GET_SIGNATURES also returns the original
+  // signer after key rotation, which is what identifies the update channel.
+  @SuppressWarnings("deprecation")
+  AppUpdater.Channel channel() {
+    if (channel != null) return channel;
+    try {
+      PackageInfo info =
+          a.getPackageManager().getPackageInfo(a.getPackageName(), PackageManager.GET_SIGNATURES);
+      if (info.signatures != null && info.signatures.length == 1) {
+        byte[] digest = MessageDigest.getInstance("SHA-256").digest(info.signatures[0].toByteArray());
+        StringBuilder hex = new StringBuilder();
+        for (byte b : digest) hex.append(String.format(Locale.ROOT, "%02x", b));
+        channel = AppUpdater.Channel.forSigner(hex.toString());
+      }
+    } catch (Exception ignored) {
+      // An unknown signature must not lead to an incompatible download.
+    }
+    if (channel == null) channel = AppUpdater.Channel.LOCAL;
+    return channel;
+  }
+
   String version() {
     try {
       return a.getPackageManager().getPackageInfo(a.getPackageName(), 0).versionName;
@@ -332,20 +356,22 @@ final class Diagnostics {
   }
 
   private AppUpdater.State stored() {
-    AppUpdater.State s = AppUpdater.State.fromJson(prefs().getString("update", ""));
+    AppUpdater.State s =
+        AppUpdater.State.fromJson(prefs().getString("update." + channel().name(), ""));
     s.failedAt = update.failedAt;
     return s;
   }
 
   private void store(AppUpdater.State s) {
-    prefs().edit().putString("update", s.toJson().toString()).apply();
+    prefs().edit().putString("update." + channel().name(), s.toJson().toString()).apply();
   }
 
   // Asks GitHub's public release list once a day. Nothing about the phone or the
   // paired computers is in the request.
   void checkUpdate(boolean asked) {
     String installed = version();
-    if (checking || installed.isEmpty()) return;
+    AppUpdater.Channel source = channel();
+    if (checking || installed.isEmpty() || source == AppUpdater.Channel.LOCAL) return;
     if (!asked && !stored().isDue(System.currentTimeMillis())) return;
     checking = true;
     if (asked) a.toast(tr("正在检查更新…"));
@@ -354,7 +380,7 @@ final class Diagnostics {
           AppUpdater.ReleaseInfo found = null;
           boolean failed = false;
           try {
-            found = AppUpdater.fetchLatest(installed);
+            found = AppUpdater.fetchLatest(source, installed);
           } catch (Exception e) {
             failed = true;
           }
@@ -371,7 +397,6 @@ final class Diagnostics {
                 AppUpdater.State s = stored();
                 s.lastCheckedAt = System.currentTimeMillis();
                 s.latestVersion = release == null ? "" : release.version;
-                s.latestUrl = release == null ? "" : release.pageUrl;
                 store(s);
                 if (asked)
                   if (release == null) a.toast(tr("已是最新版本"));
@@ -386,7 +411,7 @@ final class Diagnostics {
   }
 
   void updateNotice(LinearLayout box) {
-    AppUpdater.ReleaseInfo release = stored().undismissed(version());
+    AppUpdater.ReleaseInfo release = stored().undismissed(channel(), version());
     if (release == null) return;
     LinearLayout row = a.row();
     a.pad(row, 14, 2);

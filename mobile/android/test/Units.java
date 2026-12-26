@@ -437,24 +437,53 @@ public class Units {
     same(true, AppUpdater.isNewer("0.1.10", "0.1.9"));
     same(false, AppUpdater.isNewer("0.1.1", "0.1.1"));
     same(false, AppUpdater.isNewer("0.2.0-rc1", "0.2.0"));
-    same(
-        Arrays.asList("0.1.10", "0.1.2"),
-        AppUpdater.parseTagVersions(
-            "[{\"ref\":\"refs/tags/v0.1.2\"},{\"ref\":\"refs/tags/alcovego-android-v9\"},"
-                + "{\"ref\":\"refs/tags/v0.1.10\"}]",
-            AppUpdater.TAG_PREFIX));
-    JSONObject release =
-        obj(
-            "draft",
-            false,
-            "html_url",
-            "https://github.com/x",
-            "assets",
-            new JSONArray().put(obj("name", "AlcoveGO.apk")));
-    same("https://github.com/x", AppUpdater.parseInstallableRelease("1", release + "").pageUrl);
-    same(null, AppUpdater.parseInstallableRelease("1", release.put("draft", true) + ""));
-    release.put("draft", false).put("html_url", "http://github.com/x");
-    same(null, AppUpdater.parseInstallableRelease("1", release + ""));
+    AppUpdater.Channel official = AppUpdater.Channel.OFFICIAL;
+    AppUpdater.Channel preview = AppUpdater.Channel.PREVIEW;
+    AppUpdater.Channel local = AppUpdater.Channel.LOCAL;
+    same(official, AppUpdater.Channel.forSigner(
+        "67056a5aa0295b93340e3f65ea92622c052647cfaaf5694d6aaacebee950786f"));
+    same(preview, AppUpdater.Channel.forSigner(
+        "0efee1233339f0dc3bbb3d4c6f6767e98158a63d29965aa8c1e1169e7099ab5b"));
+    same(local, AppUpdater.Channel.forSigner("unknown"));
+    same(null, AppUpdater.fetchLatest(local, "0.1.1"));
+
+    String refs =
+        new JSONArray()
+            .put(obj("ref", "refs/tags/v0.1.2"))
+            .put(obj("ref", "refs/tags/alcovego-android-v0.1.291"))
+            .put(obj("ref", "refs/tags/alcovego-android-v0.1.500-rc1"))
+            .put(obj("ref", "refs/tags/alcovego-android-vbroken"))
+            .put(obj("ref", "refs/tags/v0.1.10"))
+            .toString();
+    same(Arrays.asList("0.1.10", "0.1.2"), AppUpdater.parseTagVersions(refs, preview.prefix));
+    same(Collections.singletonList("0.1.291"), AppUpdater.parseTagVersions(refs, official.prefix));
+    String ver = "0.1.291";
+    same("AlcoveGO-0.1.291-official.apk", official.apk(ver));
+    same("AlcoveGO-0.1.291.apk", preview.apk(ver));
+    for (AppUpdater.Channel channel : Arrays.asList(official, preview)) {
+      AppUpdater.Channel other = channel == official ? preview : official;
+      JSONObject asset = obj("name", channel.apk(ver), "state", "uploaded", "size", 1024);
+      JSONObject release =
+          obj(
+              "draft", false,
+              "tag_name", channel.prefix + ver,
+              "html_url", channel.page(ver),
+              "assets", new JSONArray().put(asset));
+      same(channel.page(ver), AppUpdater.parseInstallableRelease(channel, ver, release + "").pageUrl);
+      same(null, AppUpdater.parseInstallableRelease(other, ver, release + ""));
+      same(null, AppUpdater.parseInstallableRelease(channel, ver, release.put("draft", true) + ""));
+      release.put("draft", false).put("prerelease", true);
+      same(null, AppUpdater.parseInstallableRelease(channel, ver, release + ""));
+      release.put("prerelease", false).put("html_url", other.page(ver));
+      same(null, AppUpdater.parseInstallableRelease(channel, ver, release + ""));
+      release.put("html_url", channel.page(ver));
+      asset.put("state", "starter");
+      same(null, AppUpdater.parseInstallableRelease(channel, ver, release + ""));
+      asset.put("state", "uploaded").put("name", other.apk(ver));
+      same(null, AppUpdater.parseInstallableRelease(channel, ver, release + ""));
+      release.put("assets", new JSONArray());
+      same(null, AppUpdater.parseInstallableRelease(channel, ver, release + ""));
+    }
 
     AppUpdater.State s = new AppUpdater.State();
     long now = 10 * AppUpdater.CHECK_INTERVAL_MS;
@@ -465,12 +494,15 @@ public class Units {
     s.failedAt = now - 1;
     same(false, s.isDue(now));
     s.latestVersion = "0.2.0";
-    s.latestUrl = "javascript:alert(1)";
-    s = AppUpdater.State.fromJson(s.toJson().toString());
-    same(AppUpdater.DOWNLOAD_PAGE, s.undismissed("0.1.1").pageUrl);
-    same(null, s.undismissed("0.2.0"));
+    s = AppUpdater.State.fromJson(s.toJson().put("latestUrl", preview.page("0.2.0")).toString());
+    same(official.page("0.2.0"), s.undismissed(official, "0.1.1").pageUrl);
+    same(preview.page("0.2.0"), s.undismissed(preview, "0.1.1").pageUrl);
+    same(null, s.undismissed(local, "0.1.1"));
+    same(null, s.undismissed(official, "0.2.0"));
     s.dismissedVersion = "0.2.0";
-    same(null, s.undismissed("0.1.1"));
+    same(null, s.undismissed(official, "0.1.1"));
+    s.latestVersion = "9.0.0/../../v9.9.9";
+    same(null, s.undismissed(official, "0.1.1"));
   }
 
   private static void names() {

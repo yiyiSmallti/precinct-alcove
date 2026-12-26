@@ -945,7 +945,9 @@ final class Strings {
     put("没有连接电脑", "No computer connected");
     put("开始排查", "Run a check");
     put("常见问题", "Common issues");
-    put("版本 %s", "Version %s");
+    put("正式版", "Official");
+    put("预览版", "Preview");
+    put("本地构建", "Local build");
     put("官网", "Website");
     put("开源许可", "Open source licenses");
     put("字体", "Font");

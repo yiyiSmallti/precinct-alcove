@@ -4,7 +4,9 @@ Android 8.0 及以上，支持 ARM 和 x86 的 32 位及 64 位设备。包名�
 
 ## 使用
 
-每个 Alcove 版本的 [GitHub Release](https://github.com/yiyiSmallti/precinct-alcove/releases/latest) 里都有 `AlcoveGO-<版本>.apk`，与电脑版同步发布，应用内的更新提示也指向它。它用测试密钥签名，与官网的 0.1.x 正式版签名不同，不能覆盖安装：装过正式版的要先卸载，卸载会移除本机配对记录，电脑上的项目和会话保留。之后的版本可以直接覆盖升级。
+从[官网](https://alcove.precinct.cloud/download/#android)下载正式版 APK。已安装官网 0.1.0 或 0.1.1 的用户可以直接覆盖安装，保留配对记录。首次安装时，在手机上打开下载的 APK。
+
+每个电脑版的 [GitHub Release](https://github.com/yiyiSmallti/precinct-alcove/releases/latest) 还有同步构建的预览版。正式版和预览版签名不同，同一渠道内可以覆盖升级。切换渠道需要先卸载，卸载会清除本机配对记录、草稿和待发送消息，电脑上的项目和会话保留。「设置 › 关于」显示当前渠道，检查更新只查找同一签名渠道的发布。本地测试构建不检查更新。
 
 1. 在电脑打开「设置 › 设备 › 快速配对 › 生成配对码」。
 2. 在手机扫码或粘贴完整配对码，核对两端安全码后继续。也可以先打开本机演示。
@@ -44,4 +46,9 @@ npm ci --ignore-scripts
 
 合并到 `main` 发版时，`.github/workflows/release.yml` 的 android 任务按电脑版的版本号打包（1.2.3 的 versionCode 是 1002003），用测试密钥签名（证书 CN=AlcoveGO Preview，SHA-256 `0efee1233339f0dc3bbb3d4c6f6767e98158a63d29965aa8c1e1169e7099ab5b`，存在 Secrets `ANDROID_PREVIEW_KEYSTORE`、`ANDROID_PREVIEW_STORE_PASS`），把 `AlcoveGO-<版本>.apk` 和它的 SHA-256 放进同一个 Release。只改了 `mobile/android/`（测试和文档除外）的合并也会发一个版本。
 
-用首发密钥签的正式版（证书 SHA-256 `67056a5aa0295b93340e3f65ea92622c052647cfaaf5694d6aaacebee950786f`）停在 0.1.x，发布在 `alcovego-android-v` 标签下；再发正式版需要设置 ALCOVE_KEYSTORE、ALCOVE_ALIAS、ALCOVE_STORE_PASS 和 ALCOVE_KEY_PASS 后构建，密钥和密码不得提交。
+### 官网正式版
+
+1. 沿用首发证书（SHA-256 `67056a5aa0295b93340e3f65ea92622c052647cfaaf5694d6aaacebee950786f`）。设置 ALCOVE_KEYSTORE、ALCOVE_ALIAS、ALCOVE_STORE_PASS 和 ALCOVE_KEY_PASS 后构建，密钥和密码不得提交。递增 AndroidManifest.xml 的 versionName 和 versionCode，或同时传入 ALCOVE_VERSION_NAME 和 ALCOVE_VERSION_CODE。
+2. 使用 `apksigner verify --print-certs` 比对证书，检查四架构与 16 KB 对齐，在测试设备上从上一版覆盖升级并确认配对保留。
+3. 使用独立标签 `alcovego-android-v<版本>` 和 `--latest=false` 发布 `AlcoveGO-<版本>-official.apk` 及 `SHA256SUMS`，保留电脑版的 latest 入口。0.1.1 及之前的正式包文件名没有 `-official` 后缀。
+4. 同步更新 `site/src/lib/release.ts` 中的版本、字节数和 SHA-256。上线后从官网下载核对文件和签名证书。

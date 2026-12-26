@@ -6,13 +6,41 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.json.*;
 
-// Checks the desktop releases (tags v<version>) for a newer Android APK: each
-// one carries AlcoveGO-<version>.apk, signed with the preview key. Builds
-// signed with the original release key looked under alcovego-android-v.
+// The same package name is distributed with two different signing keys. Only
+// offer releases the installed build can upgrade to without losing pairings.
 final class AppUpdater {
-  static final String REPO_API = "https://api.github.com/repos/yiyiSmallti/precinct-alcove";
-  static final String TAG_PREFIX = "v";
-  static final String DOWNLOAD_PAGE = "https://alcove.precinct.cloud/download/#android";
+  private static final String REPO = "yiyiSmallti/precinct-alcove";
+  static final String REPO_API = "https://api.github.com/repos/" + REPO;
+  private static final String RELEASES = "https://github.com/" + REPO + "/releases/";
+
+  enum Channel {
+    OFFICIAL("alcovego-android-v"),
+    PREVIEW("v"),
+    LOCAL("");
+
+    final String prefix;
+
+    Channel(String prefix) {
+      this.prefix = prefix;
+    }
+
+    static Channel forSigner(String sha256) {
+      if ("67056a5aa0295b93340e3f65ea92622c052647cfaaf5694d6aaacebee950786f".equals(sha256))
+        return OFFICIAL;
+      if ("0efee1233339f0dc3bbb3d4c6f6767e98158a63d29965aa8c1e1169e7099ab5b".equals(sha256))
+        return PREVIEW;
+      return LOCAL;
+    }
+
+    String page(String version) {
+      return RELEASES + "tag/" + prefix + version;
+    }
+
+    String apk(String version) {
+      return "AlcoveGO-" + version + (this == OFFICIAL ? "-official.apk" : ".apk");
+    }
+  }
+
   static final long CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000;
   static final long RETRY_INTERVAL_MS = 60L * 60 * 1000;
   static final int HTTP_TIMEOUT_MS = 8000;
@@ -21,26 +49,23 @@ final class AppUpdater {
   static final class ReleaseInfo {
     final String version;
     final String pageUrl;
-    final String apkUrl;
 
-    ReleaseInfo(String version, String pageUrl, String apkUrl) {
+    ReleaseInfo(String version, String pageUrl) {
       this.version = version;
       this.pageUrl = pageUrl;
-      this.apkUrl = apkUrl;
     }
   }
 
   static final class State {
     long lastCheckedAt;
     String latestVersion = "";
-    String latestUrl = "";
     String dismissedVersion = "";
 
-    ReleaseInfo undismissed(String installedVersion) {
-      if (latestVersion.isEmpty() || !isNewer(latestVersion, installedVersion)) return null;
+    ReleaseInfo undismissed(Channel channel, String installedVersion) {
+      if (channel == Channel.LOCAL || !validVersion(latestVersion)) return null;
+      if (!isNewer(latestVersion, installedVersion)) return null;
       if (latestVersion.equals(dismissedVersion)) return null;
-      String url = isSafeHttpsUrl(latestUrl) ? latestUrl : DOWNLOAD_PAGE;
-      return new ReleaseInfo(latestVersion, url, null);
+      return new ReleaseInfo(latestVersion, channel.page(latestVersion));
     }
 
     // When this run last failed to ask, so a failure is not repeated at once.
@@ -59,8 +84,6 @@ final class AppUpdater {
           lastCheckedAt,
           "latestVersion",
           latestVersion,
-          "latestUrl",
-          latestUrl,
           "dismissedVersion",
           dismissedVersion);
     }
@@ -72,7 +95,6 @@ final class AppUpdater {
         JSONObject o = new JSONObject(raw);
         s.lastCheckedAt = o.optLong("lastCheckedAt");
         s.latestVersion = o.optString("latestVersion");
-        s.latestUrl = o.optString("latestUrl");
         s.dismissedVersion = o.optString("dismissedVersion");
       } catch (JSONException ignored) {
       }
@@ -80,14 +102,8 @@ final class AppUpdater {
     }
   }
 
-  static boolean isSafeHttpsUrl(String url) {
-    if (url == null || !url.startsWith("https://")) return false;
-    try {
-      URI uri = URI.create(url);
-      return "https".equals(uri.getScheme()) && uri.getHost() != null && uri.getUserInfo() == null;
-    } catch (Exception e) {
-      return false;
-    }
+  private static boolean validVersion(String v) {
+    return v != null && v.matches("[0-9]+\\.[0-9]+\\.[0-9]+");
   }
 
   static int compareVersions(String a, String b) {
@@ -142,49 +158,46 @@ final class AppUpdater {
       String ref = item.optString("ref");
       if (ref.startsWith(fullPrefix)) {
         String ver = ref.substring(fullPrefix.length());
-        if (!ver.isEmpty()) versions.add(ver);
+        if (validVersion(ver)) versions.add(ver);
       }
     }
     versions.sort((x, y) -> compareVersions(y, x));
     return versions;
   }
 
-  static ReleaseInfo parseInstallableRelease(String version, String releaseJson)
+  static ReleaseInfo parseInstallableRelease(Channel channel, String version, String releaseJson)
       throws JSONException {
+    if (channel == Channel.LOCAL || !validVersion(version)) return null;
     JSONObject o = new JSONObject(releaseJson);
-    if (o.optBoolean("draft", true)) return null;
-    String htmlUrl = o.optString("html_url");
-    if (!isSafeHttpsUrl(htmlUrl)) return null;
+    if (o.optBoolean("draft", true) || o.optBoolean("prerelease")) return null;
+    if (!(channel.prefix + version).equals(o.optString("tag_name"))) return null;
+    String page = channel.page(version);
+    if (!page.equals(o.optString("html_url"))) return null;
     JSONArray assets = o.optJSONArray("assets");
     if (assets == null) return null;
+    String apk = channel.apk(version);
     for (int i = 0; i < assets.length(); i++) {
       JSONObject asset = assets.optJSONObject(i);
-      if (asset == null) continue;
-      String name = asset.optString("name");
-      if (name.endsWith(".apk")) {
-        String dl = asset.optString("browser_download_url");
-        return new ReleaseInfo(version, htmlUrl, isSafeHttpsUrl(dl) ? dl : null);
-      }
+      if (asset != null
+          && apk.equals(asset.optString("name"))
+          && "uploaded".equals(asset.optString("state"))
+          && asset.optLong("size") > 0) return new ReleaseInfo(version, page);
     }
     return null;
   }
 
-  static ReleaseInfo fetchLatest(String installedVersion) throws Exception {
-    return fetchLatestFrom(REPO_API, TAG_PREFIX, installedVersion);
-  }
-
-  static ReleaseInfo fetchLatestFrom(String apiBase, String tagPrefix, String installedVersion)
-      throws Exception {
-    String refsBody = httpGet(apiBase + "/git/matching-refs/tags/" + tagPrefix);
-    List<String> candidates = parseTagVersions(refsBody, tagPrefix);
+  static ReleaseInfo fetchLatest(Channel channel, String installedVersion) throws Exception {
+    if (channel == Channel.LOCAL) return null;
+    String refsBody = httpGet(REPO_API + "/git/matching-refs/tags/" + channel.prefix);
+    List<String> candidates = parseTagVersions(refsBody, channel.prefix);
     int probed = 0;
     for (String ver : candidates) {
       if (!isNewer(ver, installedVersion)) continue;
       if (probed++ >= MAX_PROBES) break;
-      String tag = URLEncoder.encode(tagPrefix + ver, "UTF-8");
+      String tag = channel.prefix + ver;
       try {
-        String relBody = httpGet(apiBase + "/releases/tags/" + tag);
-        ReleaseInfo info = parseInstallableRelease(ver, relBody);
+        String relBody = httpGet(REPO_API + "/releases/tags/" + tag);
+        ReleaseInfo info = parseInstallableRelease(channel, ver, relBody);
         if (info != null) return info;
       } catch (FileNotFoundException ignored) {
         // Tag exists without a published release yet; probe older candidate.
