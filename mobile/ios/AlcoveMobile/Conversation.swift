@@ -214,6 +214,7 @@ private struct Conversation: View {
             // Writing a reply: keep the end of the conversation in view
             // above the keyboard.
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+                guard focused else { return }
                 withAnimation(.snappy) { proxy.scrollTo("bottom", anchor: .bottom) }
             }
             .safeAreaInset(edge: .bottom) {

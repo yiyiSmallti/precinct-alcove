@@ -397,6 +397,10 @@ func (s *Shell) settingCommands() []command {
 			row(tabDevices, "", tx("在本机和局域网提供网页"), "网页客户端 局域网 网页 web client LAN")
 		}
 		if runtime.GOOS == "darwin" {
+			if !s.isRemote() {
+				add(tabDevices, "devices:screen-relay", "devices:screen-relay", tx("远程桌面高速中继"), "手机 串流 远程桌面 高速中继 screen relay")
+				add(tabDevices, "devices:screen-relay", "devices:screen-relay-address", tx("专用中继地址"), "测试连接 公网 IPv4 远程桌面 relay")
+			}
 			row(tabDevices, "", tx("远程桌面权限"), "屏幕录制 辅助功能 权限 remote desktop permission")
 			row(tabDevices, "", tx("屏幕录制"), "远程桌面权限 屏幕 screen recording")
 			row(tabDevices, "", tx("辅助功能"), "远程桌面权限 accessibility")

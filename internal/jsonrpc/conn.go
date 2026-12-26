@@ -82,6 +82,12 @@ type writeReq struct {
 	res chan error
 }
 
+// A sequenced notification can carry input too. Preserve its connection
+// and position for handlers that distinguish an old path from a new one.
+type orderedNotifier interface {
+	NotifyOrdered(ctx context.Context, method string, params json.RawMessage)
+}
+
 // Order is where a request came on its connection. Requests are answered
 // concurrently, each on its own goroutine, but read in the order the peer
 // sent them; a handler that must apply them in that order compares Orders.
@@ -229,7 +235,13 @@ func (c *Conn) Serve(ctx context.Context) error {
 			}
 		case m.Method != "":
 			if sequencer != nil && sequencer.InOrder(m.Method) {
-				enqueue(func() { c.handler.Notify(m.Method, m.Params) })
+				if h, ok := c.handler.(orderedNotifier); ok {
+					read++
+					ctx := context.WithValue(ctx, orderKey{}, Order{c, read})
+					enqueue(func() { h.NotifyOrdered(ctx, m.Method, m.Params) })
+				} else {
+					enqueue(func() { c.handler.Notify(m.Method, m.Params) })
+				}
 			} else if c.handler != nil {
 				c.handler.Notify(m.Method, m.Params)
 			}

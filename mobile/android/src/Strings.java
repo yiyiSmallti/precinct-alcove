@@ -43,6 +43,50 @@ final class Strings {
   }
 
   static {
+    put("全屏连接可能中断其他设备的画面", "Opening the desktop may interrupt another viewer.");
+    put("全屏连接", "Open desktop");
+    put("更新电脑端可预览", "Update to preview");
+    put("还没有画面", "No picture yet");
+    put("窗口列表暂不可用，重新打开「显示」再试", "Window list unavailable. Reopen Display to try again.");
+    put("未连接", "Disconnected");
+    put("首帧就绪", "First frame ready");
+    put("输入确认", "Input receipt");
+    put("画面连接", "Screen connection");
+    put("会话连接", "Chat connection");
+    put("尚未操作", "No input yet");
+    put("电脑端已收到", "Received by computer");
+    put("等待电脑确认", "Awaiting receipt");
+    put("电脑未提供回执", "No receipts from this computer");
+    put("收起键盘", "Hide keyboard");
+    put("自动 · 暂时省流量", "Auto · Reduced for now");
+    put("恢复自动画质", "Restore automatic quality");
+    put("网络已稳定，已恢复画质", "Connection is stable. Quality restored.");
+    put("网络较慢，已临时降低画质", "Network is slow. Temporarily using less data.");
+    put("在 Mac 上调整所选窗口的大小。记住这台电脑的选择，断开后尝试还原。", "Resizes the selected Mac window. This choice is remembered for this Mac. Alcove tries to restore the window after disconnecting.");
+    put("在 Mac 上创建临时显示器，移动可调整的窗口。记住这台电脑的选择，断开后尝试还原。", "Creates a temporary Mac display and moves resizable windows to it. This choice is remembered for this Mac. Alcove tries to restore windows after disconnecting.");
+    put("显示与窗口", "Display & windows");
+    put("显示", "View");
+    put("触控板", "Trackpad");
+    put("单指移动指针 · 轻点单击", "Slide to move · Tap to click");
+    put("地址栏", "Address bar");
+    put("前进", "Forward");
+    put("后退", "Back");
+    put("画面传输往返", "Frame round trip");
+    put("输入尚未确认，请先检查画面。重连不会重发点击或文字。", "Check the screen first. Reconnecting will not repeat clicks or text.");
+    put("电脑还没确认操作，已暂停输入", "No input confirmation yet. Input paused.");
+    put("输入待确认", "Input unconfirmed");
+    put("切换网络后重试", "Try again on a different network");
+    put("在电脑「设置 › 设备」检查高速中继", "Check the fast relay in Settings › Devices on the computer");
+    put("聊天和桌面使用的线路不同。当前直连失败，也没有可用的高速中继。", "Chat and desktop use different routes. Direct connection failed and no fast relay is available.");
+    put("暂时无法显示桌面", "Desktop unavailable");
+    put("连接中…", "Connecting…");
+    put("查看原因", "See why");
+    put("只看画面", "View only");
+    put("关闭预览", "Close preview");
+    put("预览电脑桌面", "Preview desktop");
+    put("预览暂不可用", "Preview unavailable");
+    put("接管", "Take control");
+    put("桌面", "Desktop");
     put("无法保存配对，请检查手机存储空间和密钥库", "Cannot save the pairing. Check the phone's storage and keystore.");
     put("电脑离线，连上后再试", "The computer is offline. Try again once connected.");
     put(
@@ -997,8 +1041,8 @@ final class Strings {
     put("正在连接远程桌面…", "Connecting to remote desktop…");
     put("正在连接「%s」…", "Connecting to “%s”…");
     put(
-        "还没有画面。电脑可能在休眠，轻点屏幕唤醒它",
-        "No picture yet. The computer may be asleep. Tap the screen to wake it.");
+        "还没有画面，请确认电脑已唤醒",
+        "No picture yet. Make sure the computer is awake.");
     put(
         "电脑还没授予「辅助功能」权限，现在只能看，不能操作",
         "The computer has not granted Accessibility, so you can watch but not control it");
@@ -1047,8 +1091,8 @@ final class Strings {
     put("双指轻点", "Two-finger tap");
     put("控制按钮", "Controls");
     put(
-        "几秒后淡出，点角上的状态图标或按返回键再显示",
-        "Fade after a few seconds. Tap the status icon in the corner or press Back to show them.");
+        "关闭按钮始终可见，轻点它返回原页面",
+        "The close button stays visible. Tap it to go back.");
     put("知道了", "Got it");
     put(
         "演示里没有远程桌面，连上自己的电脑后可用",

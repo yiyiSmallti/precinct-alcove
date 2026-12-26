@@ -4,6 +4,26 @@ import XCTest
 final class ScreenTests: XCTestCase {
     // MARK: Quality
 
+    func testOnlyExplicitPreviewSupportAllowsAPeek() throws {
+        for (flag, supported) in [("", false), (#","canPreview":false"#, false), (#","canPreview":true"#, true)] {
+            let json = #"{"supported":true,"displays":[],"permissions":{"screenRecording":true,"accessibility":true}\#(flag)}"#
+            let list = try JSONDecoder().decode(ScreenListResponse.self, from: Data(json.utf8))
+            XCTAssertEqual(list.canPreview == true, supported)
+        }
+    }
+
+    func testPreviewNeverChangesTheDesktopOrRequestsSound() {
+        let req = ScreenStartRequest.preview(displayID: 42)
+        XCTAssertEqual(req.displayId, 42)
+        XCTAssertEqual(req.preview, true)
+        XCTAssertFalse(req.audio)
+        XCTAssertEqual(req.maxWidth, 800)
+        XCTAssertEqual(req.maxKbps, 650)
+        XCTAssertNil(req.fitWidth)
+        XCTAssertNil(req.windowId)
+        XCTAssertNil(ScreenStartRequest.interactive(displayID: 42).preview)
+    }
+
     func testQualityPresets() throws {
         let auto = ScreenStartRequest.interactive(displayID: 3)
         XCTAssertEqual(auto, .interactive(displayID: 3, quality: .auto))
@@ -33,6 +53,27 @@ final class ScreenTests: XCTestCase {
             h.frame(seq: seq, ptsUs: Int64(shot * 1_000_000), roundTripMs: rtt, at: 1000 + shot + delay)
         }
         return h.judge(at: 1001 + Double(n))
+    }
+
+    func testAdaptiveQualityWaitsForRealFramesAndIdleHands() {
+        var q = ScreenAutoQuality()
+        func tick(_ slow: Bool, _ fps: Int = 5, idle: Bool = true) -> Bool {
+            q.update(slow: slow, fps: fps, roundTrip: slow ? 360 : 30, idle: idle)
+        }
+        for _ in 0..<4 { XCTAssertFalse(tick(true)) }
+        XCTAssertFalse(tick(true, 0))
+        for _ in 0..<4 { XCTAssertFalse(tick(true)) }
+        XCTAssertFalse(tick(true, idle: false))
+        XCTAssertTrue(tick(true))
+        XCTAssertTrue(q.reduced)
+        for _ in 0..<80 { XCTAssertFalse(tick(false, 0)) }
+        for _ in 0..<19 { XCTAssertFalse(tick(false)) }
+        XCTAssertTrue(tick(false))
+        XCTAssertFalse(q.reduced)
+        for _ in 0..<5 { _ = tick(true) }
+        XCTAssertTrue(q.reduced)
+        for _ in 0..<39 { XCTAssertFalse(tick(false)) }
+        XCTAssertTrue(tick(false))
     }
 
     func testStillScreenIsNotSlow() {
@@ -210,7 +251,9 @@ final class ScreenTests: XCTestCase {
         p.displayID = 4
         p.quality = .saver
         p.muted = true
+        p.fitWindow = true
         p.save("a", to: defaults)
+        XCTAssertFalse(ScreenPreferences.load("a", from: defaults).fit)
         XCTAssertEqual(ScreenPreferences.load("a", from: defaults), p)
         XCTAssertEqual(ScreenPreferences.load("b", from: defaults), ScreenPreferences())
         defaults.set(true, forKey: "remoteDesktop.trackpad") // From before.
@@ -220,6 +263,9 @@ final class ScreenTests: XCTestCase {
         let kept = try JSONDecoder().decode(ScreenPreferences.self, from: Data(later.utf8))
         XCTAssertEqual(kept.quality, .auto)
         XCTAssertTrue(kept.muted)
+        let old = try JSONDecoder().decode(ScreenPreferences.self, from: Data(#"{"fit":true}"#.utf8))
+        XCTAssertTrue(old.fit)
+        XCTAssertFalse(old.fitWindow)
     }
 
     // MARK: Keys and clipboard

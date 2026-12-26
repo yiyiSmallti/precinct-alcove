@@ -14,6 +14,10 @@ import (
 type screenInputRecorder chan string
 
 func (r screenInputRecorder) HandleRemoteRequest(_ context.Context, _ TrustedPeer, method string, p json.RawMessage) (any, error) {
+	if method != MethodScreenInput {
+		r <- method
+		return nil, nil
+	}
 	var input ScreenInputRequest
 	if err := json.Unmarshal(p, &input); err != nil {
 		return nil, err
@@ -22,25 +26,30 @@ func (r screenInputRecorder) HandleRemoteRequest(_ context.Context, _ TrustedPee
 	return nil, nil
 }
 
-// A phone tap starts with a notification. The reader must still be able to
-// process the button requests, later gestures and unrelated mesh work.
+// Opening, typing, closing and immediately reopening must not let either
+// viewer's events (including notifications) cross the start/stop boundary.
 func TestPhoneScreenInput(t *testing.T) {
-	const wire = `{"jsonrpc":"2.0","method":"remote.screen.input","params":{"kind":"move","x":0.5,"y":0.3}}
+	const wire = `{"jsonrpc":"2.0","id":0,"method":"remote.screen.start","params":{}}
+{"jsonrpc":"2.0","method":"remote.screen.input","params":{"kind":"move","x":0.5,"y":0.3}}
 {"jsonrpc":"2.0","id":1,"method":"remote.screen.input","params":{"kind":"leftDown"}}
 {"jsonrpc":"2.0","id":2,"method":"remote.screen.input","params":{"kind":"leftUp"}}
 {"jsonrpc":"2.0","method":"remote.screen.input","params":{"kind":"scroll","deltaY":2}}
 {"jsonrpc":"2.0","id":3,"method":"remote.screen.input","params":{"kind":"keyDown"}}
 {"jsonrpc":"2.0","id":4,"method":"remote.screen.input","params":{"kind":"keyUp"}}
+{"jsonrpc":"2.0","id":5,"method":"remote.screen.stop","params":{}}
+{"jsonrpc":"2.0","id":6,"method":"remote.screen.start","params":{"preview":true}}
+{"jsonrpc":"2.0","id":7,"method":"remote.screen.stop","params":{}}
 `
 	for _, transport := range []string{TransportDirect, TransportPunched, TransportScreenRelay} {
 		t.Run(transport, func(t *testing.T) {
-			got := make(screenInputRecorder, 6)
+			want := []string{MethodScreenStart, "move", "leftDown", "leftUp", "scroll", "keyDown", "keyUp", MethodScreenStop, MethodScreenStart, MethodScreenStop}
+			got := make(screenInputRecorder, len(want))
 			m := &Manager{allowControl: true, Handler: got}
 			h := &inboundHandler{m: m, sess: &inboundSession{peer: TrustedPeer{Role: RoleFull}, transport: transport}}
 			conn := jsonrpc.New(strings.NewReader(wire), io.Discard, h)
 			go conn.Serve(context.Background())
 			deadline := time.After(2 * time.Second)
-			for _, want := range []string{"move", "leftDown", "leftUp", "scroll", "keyDown", "keyUp"} {
+			for _, want := range want {
 				select {
 				case kind := <-got:
 					if kind != want {
@@ -161,5 +170,32 @@ func TestScreenRouteAndBacklog(t *testing.T) {
 				t.Fatal("missed video backlog")
 			}
 		})
+	}
+}
+
+type notificationPath chan uint64
+
+func (path notificationPath) HandleRemoteRequest(ctx context.Context, _ TrustedPeer, _ string, _ json.RawMessage) (any, error) {
+	path <- jsonrpc.RequestOrder(ctx).Conn()
+	return nil, nil
+}
+
+func TestScreenInputNotificationsKeepViewerConnection(t *testing.T) {
+	path := make(notificationPath, 2)
+	m := &Manager{allowControl: true, Handler: path}
+	h := &inboundHandler{m: m, sess: &inboundSession{peer: TrustedPeer{Role: RoleFull}, transport: TransportDirect}}
+	const wire = "{\"jsonrpc\":\"2.0\",\"method\":\"remote.screen.input\",\"params\":{\"kind\":\"move\"}}\n" +
+		"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"remote.screen.input\",\"params\":{\"kind\":\"leftDown\"}}\n"
+	conn := jsonrpc.New(strings.NewReader(wire), io.Discard, h)
+	go conn.Serve(context.Background())
+	for i := 0; i < 2; i++ {
+		select {
+		case id := <-path:
+			if id == 0 || id != conn.ID() {
+				t.Fatalf("event %d had path %d, want %d", i, id, conn.ID())
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("no screen input")
+		}
 	}
 }

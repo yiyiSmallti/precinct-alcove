@@ -20,6 +20,7 @@ public final class ScreenUnits {
   public static void main(String[] args) throws Exception {
     frames();
     health();
+    automatic();
     freeze();
     retry();
     keys();
@@ -69,6 +70,20 @@ public final class ScreenUnits {
     same("[17, -112]", Arrays.toString(ScreenFrames.aac(48000, 2)));
     same("[18, 8]", Arrays.toString(ScreenFrames.aac(44100, 1)));
     same(null, ScreenFrames.aac(12345, 2));
+  }
+
+  private static void automatic() {
+    ScreenHealth.Automatic q = new ScreenHealth.Automatic();
+    for (int i = 0; i < 4; i++) same(false, q.update(true, 5, 340, true));
+    same(false, q.update(true, 0, 340, true));
+    for (int i = 0; i < 4; i++) same(false, q.update(true, 5, 340, true));
+    same(false, q.update(true, 5, 340, false));
+    same(true, q.update(true, 5, 340, true));
+    same(true, q.reduced);
+    for (int i = 0; i < 30; i++) same(false, q.update(false, 0, 20, true));
+    for (int i = 0; i < 19; i++) same(false, q.update(false, 5, 25, true));
+    same(true, q.update(false, 5, 25, true));
+    same(false, q.reduced);
   }
 
   private static void health() {
@@ -320,7 +335,14 @@ public final class ScreenUnits {
     home.trackpad(true);
     same("saver 7 false true", chosen(home));
     same("auto 0 true false", chosen(work));
+    home.fit(42, true);
+    same(true, home.fit(42));
+    same(false, home.fit(0));
+    same(false, work.fit(42));
+    home.fit(0, true);
     home.forget();
+    same(false, home.fit(42));
+    same(false, home.fit(0));
     same("auto 0 true false", chosen(home));
     home.quality("from a later version");
     same(ScreenOptions.AUTO, home.quality());
@@ -340,6 +362,39 @@ public final class ScreenUnits {
   }
 
   private static void area() {
+    ScreenInputWatch watch = new ScreenInputWatch();
+    same(0L, watch.number("keyUp", 10));
+    watch.reset(true);
+    same(0L, watch.number("move", 20));
+    same(true, watch.allows("leftDown", 0, 30));
+    long first = watch.number("leftDown", 30);
+    long next = watch.number("leftUp", 40);
+    same(false, watch.stalled(3029));
+    same(true, watch.stalled(3030));
+    same(false, watch.allows("rightDown", 0, 3031));
+    same(false, watch.allows("rightUp", 0, 3032));
+    same(true, watch.allows("leftUp", 0, 3033));
+    same(false, watch.allows("leftUp", 0, 3034));
+    watch.acknowledge(first, 3040);
+    same(false, watch.stalled(3041));
+    watch.reset(true);
+    watch.number("text", 5000);
+    watch.acknowledge(next, 6000);
+    same(true, watch.stalled(8000));
+    same(0, ScreenKeys.quick("general").length);
+    same(33, ScreenKeys.quick("browser")[0].code);
+    same(ScreenKeys.CONTROL, ScreenKeys.quick("terminal")[0].modifiers);
+    same(false, ScreenOptions.canPreview(obj()));
+    same(false, ScreenOptions.canPreview(obj("canPreview", false)));
+    same(false, ScreenOptions.canPreview(obj("canPreview", "true")));
+    same(true, ScreenOptions.canPreview(obj("canPreview", true)));
+    JSONObject preview = ScreenOptions.preview(42);
+    same(42, preview.optInt("displayId"));
+    same(true, preview.optBoolean("preview"));
+    same(false, preview.optBoolean("audio", true));
+    same(650, preview.optInt("maxKbps"));
+    same(false, preview.has("fitWidth"));
+    same(false, preview.has("windowId"));
     ScreenTouch t = new ScreenTouch();
     // Bars above: the picture fills what is below them.
     t.resize(1500, 1000, 0, 100, 400, 700, false);
@@ -363,6 +418,36 @@ public final class ScreenUnits {
     same(80d, t.left);
     same(0d, t.top);
 
+    for (boolean pad : new boolean[] {false, true}) {
+      ScreenTouch u = new ScreenTouch();
+      u.trackpad = pad;
+      u.resize(1500, 1000, 0, 100, 400, 700, false);
+      noClick(u, 34, 88);
+      u.resize(1500, 1000, 0, 100, 400, 310, true);
+      noClick(u, 80, 433);
+      u.resize(1500, 1000, 30, 0, 700, 400, false);
+      noClick(u, 760, 42);
+      noClick(u, 46, 100);
+      u.padX = 15;
+      u.padY = 430;
+      u.padWidth = 360;
+      u.padHeight = 150;
+      u.began(new double[] {120, 500}, 2150);
+      same(pad, !u.ended(0, 2250).isEmpty());
+      u.began(new double[] {200, 200, 120, 500}, 2260);
+      same(true, u.ended(1, 2300).isEmpty());
+      same(true, u.ended(0, 2310).isEmpty());
+      u.began(new double[] {200, 200}, 2400);
+      u.tick(3000);
+      u.moved(new double[] {780, 200}, 3030);
+      same("leftUp", u.ended(0, 3100).get(0).optString("kind"));
+    }
+
+    ScreenTouch turning = new ScreenTouch();
+    turning.resize(1500, 1000, 0, 100, 390, 600, false);
+    turning.resize(1500, 1000, 30, 0, 740, 112, true);
+    same(true, turning.scale * 1500 >= 739);
+
     // The first real move of a trackpad finger counts in full.
     t.trackpad = true;
     double x = t.x;
@@ -371,6 +456,17 @@ public final class ScreenUnits {
     same(1, t.moved(new double[] {210, 200}, 5020).size());
     same(true, t.x > x);
     t.ended(0, 5030);
+  }
+
+  private static void noClick(ScreenTouch t, double x, double y) {
+    t.began(new double[] {x, y}, 1000);
+    same(0, t.tick(1600).size());
+    same(0, t.moved(new double[] {200, 150}, 1700).size());
+    same(0, t.ended(0, 1800).size());
+    t.began(new double[] {200, 200}, 2000);
+    t.began(new double[] {200, 200, x, y}, 2010);
+    same(0, t.ended(1, 2020).size());
+    same(0, t.ended(0, 2030).size());
   }
 
   private static String ticket(char c) {
@@ -383,7 +479,8 @@ public final class ScreenUnits {
     for (String bad :
         new String[] {
           "10.0.0.1:443", "127.0.0.1:443", "100.64.0.1:1", "relay.example:443", "8.8.8.8:0",
-          "8.8.8.8", "8.8.8.300:1"
+          "8.8.8.8", "8.8.8.300:1", "008.8.8.8:443", "8.8.8.8:0443", "28.0.1.2:443",
+          "198.18.1.1:443", "198.19.255.254:443"
         }) same(false, ScreenRelay.valid(obj("address", bad, "ticket", ticket('a'))));
     same(true, ScreenRelay.valid(obj("address", "8.8.8.8:443", "ticket", ticket('a'))));
     same(false, ScreenRelay.valid(obj("address", "8.8.8.8:443", "ticket", ticket('g'))));

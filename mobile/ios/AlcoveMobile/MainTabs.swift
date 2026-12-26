@@ -32,8 +32,8 @@ final class Navigator {
     var answering: PendingQuestion?
     /// 我: the desktop, settings and pairing, over whichever tab.
     var me = false
-    /// 远程桌面: full-screen direct-only P2P screen share + audio + control.
-    var remoteDesktop = false
+    /// The originating stack stays intact under the full-screen viewer.
+    var remoteDesktop: DesktopPresentation?
 
     /// The stack of the tab on screen.
     var path: [Route] {
@@ -102,6 +102,7 @@ final class Navigator {
 
     /// Back to the top of every tab, as on another desktop.
     func reset() {
+        remoteDesktop = nil
         chat = []
         contacts = []
         inbox = []
@@ -112,9 +113,9 @@ final class Navigator {
 
     /// Opens what a notification is about, over whatever is on screen.
     @MainActor func show(_ t: AlertTarget, in model: AppModel) {
-        let covered = me || remoteDesktop || answering != nil
+        let covered = me || remoteDesktop != nil || answering != nil
         me = false
-        remoteDesktop = false
+        remoteDesktop = nil
         answering = nil
         if !covered { PhoneLinks.dismissSheets() }
         let place = t.workspace ?? t.session.flatMap { sid in
@@ -165,7 +166,9 @@ struct MainTabs: View {
         .noticeBanner()
         .sheet(item: $nav.answering) { q in QuestionSheet(question: q) }
         .sheet(isPresented: $nav.me) { MeSheet().environment(nav) }
-        .fullScreenCover(isPresented: $nav.remoteDesktop) { RemoteDesktopView() }
+        .fullScreenCover(item: $nav.remoteDesktop) { item in
+            RemoteDesktopView(controller: item.controller)
+        }
         .onChange(of: model.activeID) { nav.reset(); openTapped() }
         .onChange(of: model.opening, initial: true) { openTapped() }
         .onChange(of: model.workspaces.map(\.id)) { _, ids in

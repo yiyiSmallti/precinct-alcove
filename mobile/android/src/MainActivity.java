@@ -387,7 +387,7 @@ public final class MainActivity extends Activity {
   protected void onDestroy() {
     controls.discard();
     mirror.close();
-    remoteDesktop.close();
+    remoteDesktop.destroy();
     conversation.leave();
     connection.end();
     io.shutdownNow();
@@ -545,6 +545,7 @@ public final class MainActivity extends Activity {
   }
 
   void page() {
+    remoteDesktop.closePreview(getWindow());
     voice.cancel();
     if (scanner != null) {
       scanner.close();
@@ -1206,6 +1207,7 @@ public final class MainActivity extends Activity {
       header.addView(profile);
       grow(header, new Space(this));
       if (tab != 2) {
+        if (tab == 0) pc.desktopButton(false);
         header.addView(
             pc.control(
                 R.drawable.ic_search,

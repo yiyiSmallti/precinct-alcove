@@ -97,6 +97,7 @@ type remoteState struct {
 	pairMsg            string
 	relayInput         string
 	relayLoaded        bool
+	screenRelay        screenRelayForm
 	relayMsg           string
 	punchConsent       bool // the consent shown before punching is turned on
 	groupConsent       bool // the same consent, asked from「我的其他电脑」
@@ -1649,6 +1650,9 @@ func (s *Shell) devicesSettings(c *ui.Context, pal *palette) {
 	// 1b. macOS permissions for remote desktop (Screen Recording & Accessibility).
 	if runtime.GOOS == "darwin" {
 		s.screenPermissionSettings(c, pal)
+		if !s.isRemote() {
+			s.screenRelaySettings(c, pal, m)
+		}
 	}
 
 	// 2. Hole punching through the signaling service (opt-in).

@@ -490,6 +490,28 @@ final class Design {
     return "index";
   }
 
+  boolean offersDesktop() {
+    return a.desktop != null && a.full() && !a.demo();
+  }
+
+  void desktopButton(boolean preview) {
+    if (!offersDesktop()) return;
+    a.header.addView(desktopAction(preview,
+        preview ? () -> a.remoteDesktop.open(a.getWindow(), a.header) : a.remoteDesktop::open));
+  }
+
+  TextView desktopAction(boolean preview, Runnable action) {
+    TextView b = a.button(tr("桌面"), a.WHITE, a.BLUE, action);
+    b.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_desktop, 0, 0, 0);
+    b.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(a.BLUE));
+    b.setCompoundDrawablePadding(dp(4));
+    b.setSingleLine();
+    a.pad(b, 8, 6);
+    b.setContentDescription(
+        (preview ? tr("预览电脑桌面") : tr("远程桌面")) + " · " + a.desktop.optString("name"));
+    return b;
+  }
+
   void chatTitle(String wid, String sid, String caption) {
     String kind = agent(wid, sid);
     // A conversation runs on an executor: the built-in one is shown as
@@ -510,6 +532,7 @@ final class Design {
         title, center((sid.isEmpty() ? "" : caption + " · ") + a.name(wid), 12, a.subtle, false));
     a.action(title, Color.TRANSPARENT, a.controls::chatOptions);
     a.grow(a.header, title);
+    if (!sid.isEmpty()) desktopButton(true);
     if (sid.isEmpty()) a.header.addView(new Space(a), dp(48), 1);
     else a.header.addView(circle(R.drawable.ic_options, tr("会话信息"), a.controls::chatOptions));
   }

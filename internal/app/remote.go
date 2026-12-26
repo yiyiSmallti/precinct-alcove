@@ -776,7 +776,7 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		}
 		list, err := a.Screen.List(ctx)
 		if peer.Role != mesh.RoleFull {
-			list.Windows, list.PhoneDisplay = false, false
+			list.Windows, list.PhoneDisplay, list.CanPreview = false, false, false
 		}
 		return list, err
 
@@ -810,7 +810,13 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if peer.Role != mesh.RoleFull {
 			return nil, errMobileRole
 		}
-		return a.Screen.Windows(ctx, peer.DeviceID)
+		var req mesh.ScreenWindowsRequest
+		if len(params) != 0 {
+			if err := json.Unmarshal(params, &req); err != nil {
+				return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+			}
+		}
+		return a.Screen.ViewerWindows(ctx, peer.DeviceID, jsonrpc.RequestOrder(ctx).Conn(), req)
 
 	case mesh.MethodScreenKeyframe:
 		if a.Screen == nil {
@@ -829,7 +835,7 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		if err := json.Unmarshal(params, &req); err != nil {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
 		}
-		if err := a.Screen.Input(peer.DeviceID, req); err != nil {
+		if err := a.Screen.ViewerInput(peer.DeviceID, jsonrpc.RequestOrder(ctx).Conn(), req); err != nil {
 			return nil, err
 		}
 		return map[string]bool{"ok": true}, nil
@@ -842,14 +848,14 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			return nil, errMobileRole
 		}
 		if method == mesh.MethodScreenClipboardGet {
-			return a.Screen.Clipboard(ctx, peer.DeviceID)
+			return a.Screen.ViewerClipboard(ctx, peer.DeviceID, jsonrpc.RequestOrder(ctx).Conn())
 		}
 		var req mesh.ScreenClipboard
 		if err := json.Unmarshal(params, &req); err != nil {
 			// Not err: it may quote the text.
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "剪贴板内容无效"}
 		}
-		return struct{}{}, a.Screen.SetClipboard(ctx, peer.DeviceID, req.Text)
+		return struct{}{}, a.Screen.SetViewerClipboard(ctx, peer.DeviceID, jsonrpc.RequestOrder(ctx).Conn(), req.Text)
 
 	case mesh.MethodTerminalWatch:
 		var req mesh.TerminalWatchRequest

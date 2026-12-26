@@ -21,6 +21,22 @@ final class RemoteDesktopController {
         var symbol: String
     }
 
+    /// Stays bound to the desktop the user picked, even if a notification
+    /// changes the application's active desktop during the handshake.
+    private let target: TrustedDesktop?
+    private(set) var previewing: Bool
+    private(set) var fullScreenOnly = false
+
+    init(target: TrustedDesktop? = nil, preview: Bool = false) {
+        self.target = target
+        self.previewing = preview
+    }
+
+    private func matches(_ model: AppModel) -> Bool {
+        guard let target else { return true }
+        return model.active?.deviceID == target.deviceID && model.active?.publicKey == target.publicKey && !model.readOnly
+    }
+
     var state: State = .idle
     var transportLabel = ""
     var displays: [ScreenDisplay] = []
@@ -31,6 +47,37 @@ final class RemoteDesktopController {
     var roundTripMs: Int?
     var link = ScreenLinkHealth.Level.good
     private var orderedInput = false
+    private var inputWatch = ScreenInputWatch()
+    @ObservationIgnored private var openedAt = ProcessInfo.processInfo.systemUptime
+    private(set) var firstPictureMs: Int?
+    var inputStatus: String {
+        if !permissions.accessibility { return String(localized: "只看画面") }
+        if inputStalled { return String(localized: "输入待确认") }
+        if !inputWatch.enabled { return String(localized: "电脑未提供回执") }
+        if inputWatch.pending { return String(localized: "等待电脑确认") }
+        if inputWatch.confirmed { return String(localized: "电脑端已收到") }
+        return String(localized: "尚未操作")
+    }
+    var chatPath: String {
+        switch watching?.link {
+        case .online(let transport): NSLocalizedString(transport.label, comment: "")
+        case .connecting: String(localized: "连接中…")
+        default: String(localized: "未连接")
+        }
+    }
+    private(set) var inputStalled = false {
+        didSet {
+            if inputStalled && !oldValue {
+                canvas?.letGo()
+                modifiers = 0
+            }
+        }
+    }
+    private(set) var localCursor = false
+    private(set) var keyLayout: ScreenKeyLayout = .general
+    @ObservationIgnored private var automatic = ScreenAutoQuality()
+    private(set) var saving = false
+    var effectiveQuality: ScreenQuality { saving ? .saver : prefs.quality }
     var bitrateKbps = 0
     var videoFramesReceived = 0
     var audioFramesReceived = 0
@@ -40,6 +87,9 @@ final class RemoteDesktopController {
     var clipboard = false
     var canWindow = false
     var canFit = false
+    var fitting: Bool { windowID == nil ? prefs.fit : prefs.fitWindow }
+    var offersFit: Bool { permissions.accessibility && (windowID == nil ? canFit : canWindow) }
+    var offersDisplay: Bool { displays.count > 1 || canWindow || offersFit }
     /// What the desktop says the picture is of; nil from an older one.
     var source: ScreenSource?
     /// The window chosen to be seen alone, for as long as the page is open.
@@ -60,6 +110,7 @@ final class RemoteDesktopController {
     /// What the canvas is showing, for the buttons around it.
     var fit = ScreenViewport.Fit.whole
     var keyboardUp = false
+    @ObservationIgnored var showingTools = false
     @ObservationIgnored weak var canvas: RemoteDesktopCanvas?
 
     /// Remembered for the computer in front.
@@ -117,13 +168,30 @@ final class RemoteDesktopController {
     // MARK: Coming and going
 
     /// Starts from nothing, as when the page opens or the person retries.
+    /// The preview hands the existing, authenticated connection to the full screen.
+    /// Do not let the old image accept input during the change of target or scale.
+    func openFullScreen(model: AppModel) async {
+        guard matches(model) else { stop(); return }
+        guard previewing else { return await start(model: model) }
+        previewing = false
+        fullScreenOnly = false
+        openedAt = ProcessInfo.processInfo.systemUptime
+        firstPictureMs = nil
+        if case .failed = state { return }
+        guard session != nil, state == .streaming else { return await start(model: model) }
+        pipeline.setMuted(prefs.muted)
+        pipeline.activateAudio()
+        await restream(display: activeDisplayID, wiping: true, model: model)
+    }
+
     func start(model: AppModel) async {
+        guard matches(model) else { stop(); return }
         if computer != model.active?.deviceID {
             computer = nil // Loading is not a change to save.
             prefs = model.active.map { ScreenPreferences.load($0.deviceID) } ?? ScreenPreferences()
             computer = model.active?.deviceID
         }
-        pipeline.setMuted(prefs.muted)
+        pipeline.setMuted(previewing || prefs.muted)
         windowID = nil
         freshTries()
         hasPicture = false
@@ -178,10 +246,11 @@ final class RemoteDesktopController {
     }
 
     private func detach() {
+        canvas?.letGo()
         startGeneration += 1
         let sess = session
         if let sess, !ownsSession, notifToken != nil {
-            Task { try? await sess.screenStop() }
+            sess.postScreenStop()
         }
         cleanupSession()
     }
@@ -208,9 +277,12 @@ final class RemoteDesktopController {
     }
 
     private func begin(model: AppModel, as entry: State, allowFastRelay: Bool = true, upgraded: RemoteSession? = nil) async {
+        guard matches(model) else { upgraded?.close(); stop(); return }
         detach()
+        openedAt = ProcessInfo.processInfo.systemUptime
+        firstPictureMs = nil
         pipeline.reset(keepingPicture: hasPicture)
-        pipeline.activateAudio()
+        if !previewing { pipeline.activateAudio() }
         let gen = startGeneration
         state = entry
         var listed: ScreenPermissions?
@@ -233,6 +305,10 @@ final class RemoteDesktopController {
                 if owned { base.close() }
                 return
             }
+            if let target, base.peer.deviceID != target.deviceID || base.peer.publicKey != target.publicKey || !matches(model) {
+                if owned { base.close() }
+                throw ScreenFailure(.refused)
+            }
             session = base
             ownsSession = owned
             transportLabel = base.canStreamScreen ? NSLocalizedString(base.transport.label, comment: "") : ""
@@ -240,6 +316,8 @@ final class RemoteDesktopController {
             roundTripMs = nil
             link = .good
             health = ScreenLinkHealth()
+            automatic = ScreenAutoQuality()
+            saving = false
             freeze = ScreenFreezeWatch()
             frozen = false
             orderedInput = false
@@ -251,7 +329,9 @@ final class RemoteDesktopController {
             windowBytes = 0
             listenToPipeline()
 
-            let list = try await base.screenList(allowFastRelay: allowFastRelay)
+            // Probe first. A host that predates previews ignores "preview" and
+            // would replace the active viewer. Do not reserve a relay for it.
+            let list = try await base.screenList(allowFastRelay: allowFastRelay && !previewing)
             guard gen == startGeneration else { return }
             displays = list.displays
             permissions = list.permissions
@@ -261,6 +341,15 @@ final class RemoteDesktopController {
             canFit = list.phoneDisplay == true
             if !list.supported {
                 throw list.reason.map { ScreenFailure(host: $0) } ?? ScreenFailure(.unsupported)
+            }
+
+            if previewing && list.canPreview != true {
+                cleanupSession()
+                pipeline.reset()
+                hasPicture = false
+                fullScreenOnly = true
+                state = .idle
+                return
             }
 
             // The control connection can upgrade while the reservation or
@@ -273,8 +362,15 @@ final class RemoteDesktopController {
             var candidate: RemoteSession?
             var noPath: Error?
             if base.transport.isRelayed, directSession() == nil, let identity = model.identity {
-                if allowFastRelay, let offer = list.screenRelay {
-                    candidate = try? await Connector.openScreenRelay(offer, from: base, local: identity)
+                if allowFastRelay {
+                    var offer = list.screenRelay
+                    if previewing {
+                        offer = try? await base.screenList(allowFastRelay: true).screenRelay
+                        guard gen == startGeneration else { return }
+                    }
+                    if let offer, directSession() == nil {
+                        candidate = try? await Connector.openScreenRelay(offer, from: base, local: identity)
+                    }
                 }
                 // An existing control relay may outlive a temporary NAT failure.
                 // Retry P2P once without replacing the shared chat session.
@@ -304,6 +400,7 @@ final class RemoteDesktopController {
             let promoted = upgraded != nil && sess === upgraded
             listen(to: sess, model: model, generation: gen, promoted: promoted)
 
+            guard matches(model) else { stop(); return }
             asking = true
             let started = try await sess.screenStart(request(display: targetDisplay))
             guard gen == startGeneration, session === sess else { return }
@@ -336,6 +433,9 @@ final class RemoteDesktopController {
     }
 
     private func take(_ started: ScreenStartResponse) {
+        inputWatch.reset(enabled: started.inputFeedback == true && !previewing)
+        inputStalled = false
+        localCursor = started.localCursor == true
         activeDisplayID = started.displayId
         videoWidth = max(1, started.width)
         videoHeight = max(1, started.height)
@@ -345,9 +445,14 @@ final class RemoteDesktopController {
     }
 
     private func request(display: UInt32?) -> ScreenStartRequest {
-        var req = ScreenStartRequest.interactive(displayID: display, quality: prefs.quality)
+        if previewing {
+            askedToFit = false
+            return .preview(displayID: display)
+        }
+        var req = ScreenStartRequest.interactive(displayID: display, quality: effectiveQuality)
+        req.localCursor = prefs.trackpad && permissions.accessibility
         if canWindow { req.windowId = windowID }
-        if prefs.fit, windowID != nil ? canWindow : canFit { req.fit(room) }
+        if fitting, offersFit { req.fit(room) }
         askedToFit = req.fitWidth != nil
         return req
     }
@@ -385,6 +490,10 @@ final class RemoteDesktopController {
             Task { @MainActor in
                 guard let self, self.startGeneration == gen else { return }
                 self.freeze.shown(seq, at: at)
+                if !self.asking {
+                    if self.firstPictureMs == nil { self.firstPictureMs = max(0, Int((at - self.openedAt) * 1000)) }
+                    if !self.hasPicture { self.hasPicture = true }
+                }
             }
         }
     }
@@ -407,8 +516,11 @@ final class RemoteDesktopController {
                 Task { @MainActor in
                     guard self.startGeneration == gen, !self.asking else { return }
                     self.freeze.pulse(p, at: at)
+                    if let ack = p.inputAck { self.inputWatch.acknowledge(ack, at: at) }
+                    self.inputStalled = self.inputWatch.stalled(at: at)
+                    self.keyLayout = p.keyLayout.flatMap(ScreenKeyLayout.init) ?? .general
                     let asleep = p.asleep == true
-                    if asleep, !self.asleep { self.say(String(localized: "电脑的屏幕休眠了，轻点画面唤醒它"), "moon.zzz", for: 6) }
+                    if asleep, !self.asleep, !self.previewing, self.hasPicture, self.permissions.accessibility { self.say(String(localized: "电脑的屏幕休眠了，轻点画面唤醒它"), "moon.zzz", for: 6) }
                     self.asleep = asleep
                 }
             case .screenState(let st):
@@ -490,13 +602,14 @@ final class RemoteDesktopController {
     /// unless the first frame went missing.
     private func expectFirstFrame(model: AppModel, generation gen: Int, promoted: Bool) {
         let restarts = usingFastRelay || promoted
+        firstFrame?.cancel()
         firstFrame = Task { [weak self, weak model] in
             do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
-            guard let self, gen == self.startGeneration, self.videoFramesReceived == 0 else { return }
+            guard let self, gen == self.startGeneration, (self.videoFramesReceived == 0 || !self.hasPicture) else { return }
             self.requestKeyframe()
             guard restarts else { return }
             do { try await Task.sleep(for: .milliseconds(4500)) } catch { return }
-            guard let model, gen == self.startGeneration, self.videoFramesReceived == 0,
+            guard let model, gen == self.startGeneration, (self.videoFramesReceived == 0 || !self.hasPicture),
                   model.active?.deviceID == self.session?.peer.deviceID else { return }
             self.firstFrame = nil
             await self.begin(model: model, as: self.hasPicture ? .reconnecting : .connecting, allowFastRelay: promoted)
@@ -543,6 +656,10 @@ final class RemoteDesktopController {
     }
 
     private func cleanupSession() {
+        inputWatch.reset(enabled: false)
+        inputStalled = false
+        localCursor = false
+        keyLayout = .general
         asking = false
         reshaping = false
         frozen = false
@@ -574,15 +691,30 @@ final class RemoteDesktopController {
     // MARK: Choices
 
     func switchDisplay(_ id: UInt32, model: AppModel) async {
-        guard id != activeDisplayID || windowID != nil else { return }
+        guard id != activeDisplayID || windowID != nil || prefs.fit else { return }
+        // A physical display is an explicit way out of the virtual one.
+        prefs.fit = false
         windowID = nil
         if await restream(display: id, wiping: true, model: model) {
             prefs.displayID = displays.first { $0.id == id }?.main == true ? nil : id
         }
     }
 
+    func setTrackpad(_ on: Bool, model: AppModel) async {
+        guard state == .streaming, !previewing, !asking, prefs.trackpad != on else { return }
+        canvas?.letGo()
+        prefs.trackpad = on
+        // The helper must agree to remove its pointer before the phone draws one.
+        if on || localCursor || fitting {
+            await Task.yield()
+            await restream(display: activeDisplayID, wiping: false, model: model)
+        }
+    }
+
     func setQuality(_ quality: ScreenQuality, model: AppModel) async {
-        guard quality != prefs.quality else { return }
+        guard quality != prefs.quality || saving else { return }
+        automatic = ScreenAutoQuality()
+        saving = false
         prefs.quality = quality
         await restream(display: activeDisplayID, wiping: false, model: model)
     }
@@ -595,18 +727,21 @@ final class RemoteDesktopController {
     }
 
     func setFit(_ on: Bool, model: AppModel) async {
-        guard on != prefs.fit else { return }
-        prefs.fit = on
+        guard on != fitting, !on || offersFit else { return }
+        if windowID == nil { prefs.fit = on } else { prefs.fitWindow = on }
         await restream(display: activeDisplayID, wiping: false, model: model)
     }
 
     /// Asked for when the list opens, so it is never an old one. nil: the
     /// reason was said.
-    func listWindows() async -> [ScreenWindow]? {
+    func listWindows(thumbnails: Bool = false) async -> [ScreenWindow]? {
         guard let sess = session, state == .streaming else { return nil }
         do {
-            return try await sess.screenWindows()
+            let result = try await sess.screenWindows(thumbnails: thumbnails)
+            guard !Task.isCancelled, session === sess else { return nil }
+            return result
         } catch {
+            if thumbnails || Task.isCancelled { return nil }
             say(String(localized: "没有拿到电脑上的窗口：\(error.localizedDescription)"), "exclamationmark.triangle")
             return nil
         }
@@ -618,11 +753,11 @@ final class RemoteDesktopController {
         let turned = room != .zero && abs(size.width - room.width) > 1
         guard turned || !keyboardUp else { return }
         room = size
-        guard turned, prefs.fit, state == .streaming else { return }
+        guard !previewing, turned, fitting, state == .streaming else { return }
         turning?.cancel()
         turning = Task { [weak self, weak model] in
             do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
-            guard let self, let model, self.prefs.fit, self.state == .streaming else { return }
+            guard let self, let model, self.fitting, self.state == .streaming else { return }
             // Not cancelled by another turn from here on.
             self.turning = nil
             await self.restream(display: self.activeDisplayID, wiping: false, model: model)
@@ -632,13 +767,18 @@ final class RemoteDesktopController {
     /// Asks for the picture anew over the same connection.
     @discardableResult
     private func restream(display: UInt32, wiping: Bool, model: AppModel) async -> Bool {
-        guard let sess = session, state == .streaming else { return false }
+        guard let sess = session, state == .streaming, matches(model), !previewing else { return false }
         canvas?.letGo()
+        if wiping {
+            hasPicture = false
+            videoFramesReceived = 0
+        }
         pipeline.reset(keepingPicture: !wiping)
         asks += 1
         let mine = asks
         asking = true
-        reshaping = prefs.fit
+        reshaping = fitting || source?.phoneDisplay == true
+        health = ScreenLinkHealth()
         freeze = ScreenFreezeWatch()
         frozen = false
         do {
@@ -647,6 +787,7 @@ final class RemoteDesktopController {
             asking = false
             reshaping = false
             take(started)
+            if wiping { expectFirstFrame(model: model, generation: startGeneration, promoted: false) }
             return true
         } catch {
             guard session === sess, mine == asks else { return false }
@@ -727,7 +868,6 @@ final class RemoteDesktopController {
         // Every frame lands here; only a real change is worth a redraw.
         if let w, w > 0, w != videoWidth { videoWidth = w }
         if let h, h > 0, h != videoHeight { videoHeight = h }
-        if !hasPicture { hasPicture = true }
         videoFramesReceived += 1
         receivedBytes += bytes
         windowBytes += bytes
@@ -755,9 +895,22 @@ final class RemoteDesktopController {
                 if self.bitrateKbps != kbps { self.bitrateKbps = kbps }
                 self.windowBytes = 0
                 last = now
+                self.inputStalled = self.inputWatch.stalled(at: now)
                 self.pipeline.check()
                 self.unfreeze(at: now)
+                await self.adaptQuality()
             }
+        }
+    }
+
+    private func adaptQuality() async {
+        guard !previewing, state == .streaming, !asking, !away, prefs.quality == .auto,
+              hasPicture, !frozen, let model = watching else { return }
+        let idle = !showingTools && canvas?.interacting != true && !keyboardUp && !inputWatch.pending && modifiers == 0
+        guard automatic.update(slow: link == .slow, fps: fps, roundTrip: roundTripMs, idle: idle) else { return }
+        saving = automatic.reduced
+        if await restream(display: activeDisplayID, wiping: false, model: model) {
+            say(saving ? String(localized: "网络较慢，已临时降低画质") : String(localized: "网络已稳定，已恢复画质"), "network")
         }
     }
 
@@ -780,8 +933,14 @@ final class RemoteDesktopController {
 
     func sendInput(_ req: ScreenInputRequest) {
         guard let sess = session, state == .streaming else { return }
-        if !permissions.accessibility, req.kind.hasSuffix("Down") { sayViewOnly() }
+        guard let watching, matches(watching), !previewing, !asking, permissions.accessibility, hasPicture, !reshaping else {
+            if !permissions.accessibility, req.kind.hasSuffix("Down") { sayViewOnly() }
+            return
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard inputWatch.allows(req, at: now) else { return }
         var req = req
+        req.inputID = inputWatch.number(req.kind, at: now)
         if modifiers != 0, req.kind.hasPrefix("left") || req.kind.hasPrefix("right") {
             req.modifiers = modifiers
             if req.kind.hasSuffix("Up") { modifiers = 0 }
@@ -792,6 +951,11 @@ final class RemoteDesktopController {
     func sendKey(_ code: UInt16) {
         for e in MacKey.press(code, modifiers: modifiers) { sendInput(e) }
         modifiers = 0
+    }
+
+    func send(_ action: ScreenKeyLayout.Action) {
+        modifiers = 0
+        for e in MacKey.press(action.code, modifiers: action.modifiers) { sendInput(e) }
     }
 
     func send(_ shortcut: MacShortcut) {

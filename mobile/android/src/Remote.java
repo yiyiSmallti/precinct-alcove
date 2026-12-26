@@ -561,10 +561,21 @@ final class Remote implements Closeable {
       synchronized (demo) {
         return demo.call(method, params);
       }
+    return sendCall(method, params).call();
+  }
+
+  // A caller that needs wire order can do just the send on its serial
+  // executor and wait elsewhere, leaving it free for a prompt stop.
+  Callable<JSONObject> sendCall(String method, JSONObject params) throws Exception {
     CompletableFuture<JSONObject> waiter = new CompletableFuture<>();
     long id = send(method, params, waiter);
-    JSONObject reply;
     long asked = System.nanoTime();
+    return () -> awaitReply(method, id, waiter, asked);
+  }
+
+  private JSONObject awaitReply(String method, long id, CompletableFuture<JSONObject> waiter, long asked)
+      throws Exception {
+    JSONObject reply;
     try {
       reply = waiter.get(timeout(method), TimeUnit.SECONDS);
     } catch (TimeoutException e) {

@@ -17,11 +17,16 @@ final class ScreenRelay {
     if (!offer.optString("address").matches("\\d{1,3}(\\.\\d{1,3}){3}:\\d{1,5}")) return false;
     String[] p = offer.optString("address").split("[.:]");
     int[] n = new int[5];
-    for (int i = 0; i < 5; i++) n[i] = Integer.parseInt(p[i]);
+    for (int i = 0; i < 5; i++) {
+      n[i] = Integer.parseInt(p[i]);
+      if (!p[i].equals(Integer.toString(n[i]))) return false;
+    }
     if (n[4] < 1 || n[4] > 65535) return false;
     for (int i = 0; i < 4; i++) if (n[i] > 255) return false;
     return !(n[0] == 0
         || n[0] == 10
+        || n[0] == 28
+        || n[0] == 198 && (n[1] == 18 || n[1] == 19)
         || n[0] == 127
         || n[0] >= 224
         || n[0] == 100 && n[1] >= 64 && n[1] <= 127

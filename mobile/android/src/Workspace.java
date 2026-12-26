@@ -763,9 +763,10 @@ final class Workspace {
       update.run();
       a.pc.enterSends(input, send);
     }
-    Dialog dialog = c.sheet(name, v);
+    Dialog dialog = c.chatSheet(name, v, false);
     dialog.setOnDismissListener(
         d -> {
+          a.remoteDesktop.closePreview(dialog.getWindow());
           c.dialogs.remove(dialog);
           openBot = null;
           botBody = null;
@@ -940,9 +941,10 @@ final class Workspace {
       update.run();
       a.pc.enterSends(roomInput, send);
     }
-    Dialog dialog = c.page(room.optString("name"), v);
+    Dialog dialog = c.chatSheet(room.optString("name"), v, true);
     dialog.setOnDismissListener(
         d -> {
+          a.remoteDesktop.closePreview(dialog.getWindow());
           c.dialogs.remove(dialog);
           openRoom = null;
           roomHead = roomBody = roomMentions = null;

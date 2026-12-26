@@ -23,6 +23,9 @@ type ScreenListResponse struct {
 	Displays    []ScreenDisplay   `json:"displays"`
 	Permissions ScreenPermissions `json:"permissions"`
 	Reason      string            `json:"reason,omitempty"`
+	// CanPreview means a silent screen.start will not displace another viewer.
+	// Older hosts ignore the preview flag and would start a full session.
+	CanPreview bool `json:"canPreview,omitempty"`
 	// Clipboard says MethodScreenClipboardGet and Set are answered.
 	Clipboard bool `json:"clipboard,omitempty"`
 	// Windows says MethodScreenWindows is answered and that a start may
@@ -31,13 +34,20 @@ type ScreenListResponse struct {
 	PhoneDisplay bool `json:"phoneDisplay,omitempty"`
 }
 
+// ScreenWindowsRequest opts in to a few small images only with the picker open.
+// An empty request retains the original titles-only behaviour.
+type ScreenWindowsRequest struct {
+	Thumbnails bool `json:"thumbnails,omitempty"`
+}
+
 // ScreenWindow is one window on the host's screen.
 type ScreenWindow struct {
-	ID     uint32 `json:"id"`
-	App    string `json:"app"`
-	Title  string `json:"title,omitempty"`
-	Width  int    `json:"width"`
-	Height int    `json:"height"`
+	Thumbnail []byte `json:"thumbnail,omitempty"` // bounded JPEG, never persisted
+	ID        uint32 `json:"id"`
+	App       string `json:"app"`
+	Title     string `json:"title,omitempty"`
+	Width     int    `json:"width"`
+	Height    int    `json:"height"`
 }
 
 // ScreenWindowsResponse answers MethodScreenWindows, front to back.
@@ -57,6 +67,8 @@ type ScreenSource struct {
 // ScreenPulse goes to the viewer every second while its picture runs, so
 // it can tell a still screen from a picture that got stuck.
 type ScreenPulse struct {
+	InputAck  uint64 `json:"inputAck,omitempty"`  // last numbered input processed by the Mac helper
+	KeyLayout string `json:"keyLayout,omitempty"` // browser, terminal, or general. No app name or URL.
 	// Seq is the last video frame sent before this.
 	Seq    uint64 `json:"seq"`
 	Asleep bool   `json:"asleep,omitempty"` // the display is
@@ -64,6 +76,7 @@ type ScreenPulse struct {
 
 // ScreenStartRequest is sent to MethodScreenStart.
 type ScreenStartRequest struct {
+	Preview       bool   `json:"preview,omitempty"` // silent, input disabled, does not take a screen from another viewer
 	FrameFeedback bool   `json:"frameFeedback,omitempty"`
 	DisplayID     uint32 `json:"displayId,omitempty"`
 	MaxWidth      int    `json:"maxWidth,omitempty"`
@@ -86,20 +99,21 @@ type ScreenStartRequest struct {
 
 // ScreenStartResponse is returned by MethodScreenStart.
 type ScreenStartResponse struct {
-	OrderedInput bool              `json:"orderedInput,omitempty"`
-	DisplayID    uint32            `json:"displayId"`
-	Width        int               `json:"width"`
-	Height       int               `json:"height"`
-	FPS          int               `json:"fps"`
-	LocalCursor  bool              `json:"localCursor,omitempty"` // capture excludes the pointer
-	VideoCodec   string            `json:"videoCodec"`            // "h264"
-	AudioCodec   string            `json:"audioCodec,omitempty"`
-	SampleRate   int               `json:"sampleRate,omitempty"`
-	Channels     int               `json:"channels,omitempty"`
-	Permissions  ScreenPermissions `json:"permissions"`
-	Clipboard    bool              `json:"clipboard,omitempty"` // as in ScreenListResponse
-	Source       *ScreenSource     `json:"source,omitempty"`
-	Note         string            `json:"note,omitempty"` // for the person: why Source is not what was asked for
+	InputFeedback bool              `json:"inputFeedback,omitempty"`
+	OrderedInput  bool              `json:"orderedInput,omitempty"`
+	DisplayID     uint32            `json:"displayId"`
+	Width         int               `json:"width"`
+	Height        int               `json:"height"`
+	FPS           int               `json:"fps"`
+	LocalCursor   bool              `json:"localCursor,omitempty"` // capture excludes the pointer
+	VideoCodec    string            `json:"videoCodec"`            // "h264"
+	AudioCodec    string            `json:"audioCodec,omitempty"`
+	SampleRate    int               `json:"sampleRate,omitempty"`
+	Channels      int               `json:"channels,omitempty"`
+	Permissions   ScreenPermissions `json:"permissions"`
+	Clipboard     bool              `json:"clipboard,omitempty"` // as in ScreenListResponse
+	Source        *ScreenSource     `json:"source,omitempty"`
+	Note          string            `json:"note,omitempty"` // for the person: why Source is not what was asked for
 }
 
 // MaxScreenClipboard bounds the clipboard text sent either way, in bytes.
@@ -118,6 +132,7 @@ type ScreenClipboard struct {
 // ScreenInputRequest is sent to MethodScreenInput.
 // Coordinates X and Y are normalized to [0, 1] relative to the captured display.
 type ScreenInputRequest struct {
+	InputID   uint64  `json:"inputID,omitempty"`
 	ProbeID   uint64  `json:"probeID,omitempty"`
 	Kind      string  `json:"kind"` // "move", "leftDown", "leftUp", "rightDown", "rightUp", "scroll", "keyDown", "keyUp", "text"
 	X         float64 `json:"x,omitempty"`

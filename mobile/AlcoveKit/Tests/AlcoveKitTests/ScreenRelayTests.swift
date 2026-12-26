@@ -36,6 +36,7 @@ extension ScreenRelayTests {
             XCTAssertEqual(control.canStreamScreen, kind.isDirectOrPunched)
             guard kind.isRelayed else { continue }
             control.postScreenInput(.init(kind: "move"))
+            control.postScreenStop()
             do {
                 _ = try await control.screenStart(request)
                 XCTFail("started video on the control relay")

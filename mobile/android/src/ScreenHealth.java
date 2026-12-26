@@ -48,6 +48,30 @@ final class ScreenHealth {
     judgedAt = now;
   }
 
+  // Only in automatic mode, after bitrate control has had time to react.
+  // An idle desktop tells us nothing about the next full-size frame.
+  static final class Automatic {
+    boolean reduced;
+    private int poor, stable, recovery = 20;
+
+    boolean update(boolean slow, int fps, long trip, boolean idle) {
+      if (fps == 0) {
+        poor = 0;
+        return false;
+      }
+      poor = slow ? Math.min(5, poor + 1) : 0;
+      stable = !slow && trip > 0 && trip < 180 ? Math.min(recovery, stable + 1) : 0;
+      if (!idle) return false;
+      if (!reduced && poor >= 5) reduced = true;
+      else if (reduced && stable >= recovery) {
+        reduced = false;
+        recovery = Math.min(120, recovery * 2);
+      } else return false;
+      stable = poor = 0;
+      return true;
+    }
+  }
+
   synchronized boolean slow() {
     return slow;
   }

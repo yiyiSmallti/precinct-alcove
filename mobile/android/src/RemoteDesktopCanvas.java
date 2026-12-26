@@ -19,10 +19,13 @@ final class RemoteDesktopCanvas extends ViewGroup {
   private final ImageView still;
   private final InputMethodManager methods;
   final ScreenTouch touch = new ScreenTouch();
-  private final ScreenTouch.Pacer pacer = new ScreenTouch.Pacer();
+  private ScreenTouch.Pacer pacer = new ScreenTouch.Pacer();
   private int contentW, contentH;
   private float areaX, areaY, areaW, areaH;
-  private boolean overKeyboard, ticking;
+  private boolean overKeyboard, ticking, gesture;
+  private final Paint overlay = new Paint(Paint.ANTI_ALIAS_FLAG);
+  private final Path pointer = new Path();
+  private final RectF pad = new RectF();
   // What an input method is still spelling out, and whoever shows it.
   final ScreenTyping typing;
   Runnable composed = () -> {};
@@ -30,6 +33,14 @@ final class RemoteDesktopCanvas extends ViewGroup {
   RemoteDesktopCanvas(RemoteDesktop desk) {
     super(desk.a);
     this.desk = desk;
+    pointer.moveTo(0, 0);
+    pointer.lineTo(0, 20);
+    pointer.lineTo(5, 15);
+    pointer.lineTo(9, 24);
+    pointer.lineTo(13, 22);
+    pointer.lineTo(9, 13);
+    pointer.lineTo(16, 13);
+    pointer.close();
     typing = new ScreenTyping(desk.keys);
     methods = desk.a.getSystemService(InputMethodManager.class);
     setBackgroundColor(Color.BLACK);
@@ -110,6 +121,7 @@ final class RemoteDesktopCanvas extends ViewGroup {
 
   void content(int w, int h) {
     if (w <= 0 || h <= 0 || w == contentW && h == contentH) return;
+    letGo();
     contentW = w;
     contentH = h;
     arrange();
@@ -118,7 +130,8 @@ final class RemoteDesktopCanvas extends ViewGroup {
 
   // The part free of bars and the keyboard, in pixels.
   void area(float x, float y, float w, float h, boolean keyboard) {
-    boolean opened = keyboard && !overKeyboard;
+    boolean opened = keyboard && (!overKeyboard || w != areaW || h != areaH);
+    if (x != areaX || y != areaY || w != areaW || h != areaH) letGo();
     areaX = x;
     areaY = y;
     areaW = w;
@@ -126,17 +139,65 @@ final class RemoteDesktopCanvas extends ViewGroup {
     overKeyboard = keyboard;
     arrange();
     // What is being typed into is most likely where the last click was.
-    if (opened) touch.showPointer();
+    if (opened || touch.trackpad) touch.showPointer();
     place();
+  }
+
+  float padHeight(float w, float h) {
+    return !desk.previewing() && touch.trackpad && h > w && h >= 400 ? Math.min(216, h * .28f) : 0;
   }
 
   private void arrange() {
     float d = density();
-    touch.resize(contentW, contentH, areaX / d, areaY / d, areaW / d, areaH / d, overKeyboard);
+    float padHeight = overKeyboard ? 0 : d * padHeight(areaW / d, areaH / d);
+    if (padHeight > 0) {
+      pad.set(areaX + 10 * d, areaY + areaH - padHeight + 8 * d, areaX + areaW - 10 * d, areaY + areaH - 4 * d);
+    } else pad.setEmpty();
+    touch.padX = pad.left / d;
+    touch.padY = pad.top / d;
+    touch.padWidth = pad.width() / d;
+    touch.padHeight = pad.height() / d;
+    touch.resize(contentW, contentH, areaX / d, areaY / d, areaW / d, (areaH - padHeight) / d, overKeyboard);
     place();
   }
 
+  @Override
+  protected void dispatchDraw(Canvas c) {
+    float d = density();
+    c.save();
+    c.clipRect(areaX, areaY, areaX + areaW, areaY + (float) touch.height * d);
+    super.dispatchDraw(c);
+    c.restore();
+    if (!desk.showingPicture()) return;
+    if (!pad.isEmpty()) {
+      overlay.setStyle(Paint.Style.FILL);
+      overlay.setColor(0xff1e1e1e);
+      c.drawRoundRect(pad, 20 * d, 20 * d, overlay);
+      overlay.setTextAlign(Paint.Align.CENTER);
+      overlay.setColor(0xffc3c3c3);
+      overlay.setTextSize(14 * d);
+      c.drawText(Strings.tr("单指移动指针 · 轻点单击"), pad.centerX(), pad.centerY() + 5 * d, overlay);
+    }
+    if (!desk.localCursor || !touch.trackpad) return;
+    double px = touch.pointerX(), py = touch.pointerY();
+    if (px < touch.areaX || px > touch.areaX + touch.width || py < touch.areaY || py > touch.areaY + touch.height) return;
+    c.save();
+    c.clipRect(areaX, areaY, areaX + areaW, areaY + (float) touch.height * d);
+    c.scale(d, d);
+    c.translate((float) px, (float) py);
+    overlay.setStyle(Paint.Style.FILL);
+    overlay.setColor(Color.BLACK);
+    c.drawPath(pointer, overlay);
+    overlay.setStyle(Paint.Style.STROKE);
+    overlay.setStrokeJoin(Paint.Join.ROUND);
+    overlay.setStrokeWidth(1.5f);
+    overlay.setColor(Color.WHITE);
+    c.drawPath(pointer, overlay);
+    c.restore();
+  }
+
   private void place() {
+    invalidate();
     if (touch.contentW <= 0 || picture.getWidth() == 0) return;
     float d = density();
     picture.setTranslationX((float) (touch.left * d));
@@ -146,6 +207,7 @@ final class RemoteDesktopCanvas extends ViewGroup {
   }
 
   void toggleFit() {
+    letGo();
     touch.toggle();
     if (touch.trackpad) touch.showPointer();
     place();
@@ -153,8 +215,9 @@ final class RemoteDesktopCanvas extends ViewGroup {
   }
 
   void trackpad(boolean on) {
-    send(touch.cancelled());
+    letGo();
     touch.trackpad = on;
+    arrange();
     if (on) touch.showPointer();
     place();
   }
@@ -175,16 +238,26 @@ final class RemoteDesktopCanvas extends ViewGroup {
   void thaw() {
     still.setVisibility(GONE);
     still.setImageDrawable(null);
+    invalidate();
   }
 
-  // Lets go of everything before the picture goes away.
+  boolean interacting() {
+    return touch.touching() || pacer.waiting();
+  }
+
   void letGo() {
+    gesture = false;
     send(touch.cancelled());
+    pacer = new ScreenTouch.Pacer();
   }
 
   @Override
   public boolean onTouchEvent(MotionEvent e) {
-    if (touch.contentW <= 0 || !desk.playing()) return true;
+    // Never turn an UP or extra finger into a click if the first finger
+    // went down before the picture arrived or the layout was replaced.
+    if (e.getActionMasked() == MotionEvent.ACTION_DOWN)
+      gesture = touch.contentW > 0 && desk.showingPicture() && !desk.inputStalled;
+    if (!gesture || !desk.showingPicture() || desk.inputStalled) return true;
     long time = e.getEventTime();
     boolean whole = touch.whole;
     switch (e.getActionMasked()) {
@@ -199,9 +272,11 @@ final class RemoteDesktopCanvas extends ViewGroup {
         break;
       case MotionEvent.ACTION_POINTER_UP:
       case MotionEvent.ACTION_UP:
+        if (e.getActionMasked() == MotionEvent.ACTION_UP) gesture = false;
         send(touch.ended(e.getPointerCount() - 1, time));
         break;
       case MotionEvent.ACTION_CANCEL:
+        gesture = false;
         send(touch.cancelled());
         break;
       default:
