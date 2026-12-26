@@ -9,6 +9,8 @@ on:
       - 'internal/sandbox/**'
       - 'internal/iui/IntelligentUI/**'
       - '.github/workflows/android.yml'
+      - '.github/workflows/android-production.yml'
+      - '.github/workflows/release.yml'
   workflow_dispatch:
 
 permissions:
@@ -50,3 +52,5 @@ jobs:
           for abi in arm64-v8a armeabi-v7a x86_64 x86; do
             unzip -t build/AlcoveGO.apk "lib/$abi/libalcovemesh.so"
           done
+      - name: Test release handling and rejection of the disposable signer
+        run: DISPOSABLE_APK=build/AlcoveGO.apk python3 -B -m unittest discover -s test -p 'production_test.py' -v

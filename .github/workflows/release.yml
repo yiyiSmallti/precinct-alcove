@@ -330,17 +330,15 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-  # The Android app ships with every version: AlcoveGO-<version>.apk, signed
-  # with the preview key (not the key of the original 0.1.x releases, so it
-  # does not install over those). The app finds it on this release. A failed
-  # APK build does not hold the desktop's back; a dry run fails.
+  # The desktop tag carries the existing preview channel. Stable releases
+  # also need this exact application as input to android-production.yml.
   android:
     needs: gate
     if: needs.gate.outputs.release == 'true'
     runs-on: ubuntu-latest
     # Usually 3–4 minutes; publish waits for it, so a stuck one is cut short.
     timeout-minutes: 20
-    continue-on-error: ${{ github.event_name == 'push' }}
+    continue-on-error: ${{ github.event_name == 'push' && needs.gate.outputs.prerelease == 'true' }}
     permissions:
       contents: write
     defaults:
@@ -371,6 +369,11 @@ jobs:
       - name: Install the SDK packages
         timeout-minutes: 13
         run: |
+          if [ -f "$ANDROID_HOME/platforms/android-35/android.jar" ] &&
+             [ -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ] &&
+             [ -x "$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ]; then
+            exit 0
+          fi
           for attempt in 1 2; do
             timeout 6m sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358' && exit 0
             echo "::warning::sdkmanager attempt $attempt failed or took over 6 minutes"
@@ -388,13 +391,21 @@ jobs:
           : "${ALCOVE_STORE_PASS:?Missing the ANDROID_PREVIEW_STORE_PASS secret}"
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
           export ALCOVE_KEYSTORE="$RUNNER_TEMP/preview.p12" ALCOVE_ALIAS=alcovego-preview ALCOVE_KEY_PASS="$ALCOVE_STORE_PASS"
+          umask 077
+          trap 'rm -f "$ALCOVE_KEYSTORE"' EXIT
           printf '%s' "$KEYSTORE" | base64 --decode > "$ALCOVE_KEYSTORE"
+          unset KEYSTORE
           # 1.2.3 is version code 1002003; a prerelease shares its release's.
-          IFS=. read -r major minor patch <<<"${VERSION%%-*}"
-          export ALCOVE_VERSION_NAME=$VERSION ALCOVE_VERSION_CODE=$((major * 1000000 + minor * 1000 + patch))
+          code=$(python3 -B -c 'import sys, production; print(production.version_code(sys.argv[1]))' "${VERSION%%-*}")
+          export ALCOVE_VERSION_NAME=$VERSION ALCOVE_VERSION_CODE=$code
           ./build.sh
           rm -f "$ALCOVE_KEYSTORE"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs build/AlcoveGO.apk | grep -F 'CN=AlcoveGO Preview'
+          unset ALCOVE_STORE_PASS ALCOVE_KEY_PASS
+          if [[ "$VERSION" == *-* ]]; then
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs build/AlcoveGO.apk | grep -F 'CN=AlcoveGO Preview'
+          else
+            python3 -B -c 'import sys, production as p; p.verify(p.Path("build/AlcoveGO.apk"), sys.argv[1], p.PREVIEW)' "$VERSION"
+          fi
           mkdir -p "$RUNNER_TEMP/android"
           mv build/AlcoveGO.apk "$RUNNER_TEMP/android/AlcoveGO-$VERSION.apk"
           (cd "$RUNNER_TEMP/android" && sha256sum "AlcoveGO-$VERSION.apk" > SHA256SUMS)
@@ -415,13 +426,12 @@ jobs:
 
   publish:
     needs: [gate, build, android]
-    # A release goes out without the APK when the Android job failed or timed
-    # out: continue-on-error covers a failure, not a timeout, which would
-    # otherwise skip publish and leave the version a draft. A dry run needs
-    # all of it.
+    # A stable tag must have an APK to sign. Prereleases have no official
+    # channel and can still ship if the preview SDK download timed out.
     if: >-
       !cancelled() && needs.build.result == 'success' &&
-      (needs.android.result == 'success' || github.event_name == 'push')
+      (needs.android.result == 'success' ||
+       (github.event_name == 'push' && needs.gate.outputs.prerelease == 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -458,6 +468,10 @@ jobs:
           dup=$(awk '{print $2}' <<<"$merged" | sort | uniq -d)
           [ -z "$dup" ] || { echo "::error::The builds list different sums for $dup"; exit 1; }
           sort -k2 <<<"$merged" > "$out/SHA256SUMS"
+          if [ "$PRERELEASE" = false ]; then
+            awk '{print $2}' "$out/SHA256SUMS" | grep -qxF "AlcoveGO-$VERSION.apk" \
+              || { echo "::error::Missing the Android input for $VERSION"; exit 1; }
+          fi
           for name in install.sh install.ps1; do
             [ ! -f "$out/$name" ] || grep -qxF "$(cd "$out" && sha256sum "$name")" "$out/SHA256SUMS" \
               || { echo "::error::$name differs from SHA256SUMS"; exit 1; }
@@ -514,6 +528,26 @@ jobs:
             echo "::error::Uploaded files differ from SHA256SUMS:"; echo "$missing"; exit 1
           fi
           gh release edit "$tag" --draft=false --prerelease="$PRERELEASE" --latest="$([ "$PRERELEASE" = true ] && echo false || echo true)"
+
+  # Dispatch from a separate job so a transient error can be retried without
+  # touching a published desktop release. The default branch handles signing.
+  android-production:
+    needs: [gate, publish]
+    if: github.event_name == 'push' && needs.gate.outputs.prerelease == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    steps:
+      - name: Request the matching Android release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.gate.outputs.version }}
+          RELEASE_SHA: ${{ needs.gate.outputs.sha }}
+        run: |
+          gh api --method POST "repos/$GH_REPO/dispatches" -f event_type=android-production \
+            -f "client_payload[version]=$VERSION" -f "client_payload[sha]=$RELEASE_SHA"
 
   mirror-legacy:
     needs: [gate, publish]
