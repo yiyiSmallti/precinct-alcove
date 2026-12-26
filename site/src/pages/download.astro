@@ -7,10 +7,10 @@ import {
   INSTALL_MAC,
   INSTALL_WIN,
   RELEASES_URL,
-  android,
 } from '../lib/release';
 
 const release = await latestRelease();
+const { android } = release;
 const ext = (file: string) => file.slice(file.lastIndexOf('.'));
 ---
 <Base title="下载" current="download" description={`下载 Alcove ${release.version}：macOS（Apple 芯片、Intel）与 Windows x64 安装包，以及 AlcoveGO Android 安装包与 iPhone 公测版。`}>
