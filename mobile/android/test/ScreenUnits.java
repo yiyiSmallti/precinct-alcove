@@ -260,8 +260,18 @@ public final class ScreenUnits {
 
     same("+55/8 +48/8 -48/8 -55/0", keys(k.press(ScreenKeys.TAB, ScreenKeys.COMMAND)));
     same("+48/1 -48/1", keys(k.press(ScreenKeys.TAB, ScreenKeys.SHIFT)));
-    same(ScreenKeys.SHORTCUTS.length, ScreenKeys.shortcuts().length);
-    same(ScreenKeys.SHORTCUTS.length, ScreenKeys.SHORTCUT_KEYS.length);
+    ScreenKeys.Quick[] shortcuts = ScreenKeys.shortcuts();
+    same(12, shortcuts.length);
+    Set<String> gestures = new HashSet<>();
+    for (ScreenKeys.Quick item : shortcuts) {
+      same(false, item.label.isEmpty());
+      same(true, gestures.add(item.keys));
+      same(item.keys.startsWith("⇧") ? 9 : 8, item.modifiers);
+    }
+    same(5, ScreenKeys.FAVORITES);
+    same(8, shortcuts[0].code);
+    same(ScreenKeys.TAB, shortcuts[3].code);
+    same("+6/9 -6/9", keys(k.press(shortcuts[6].code, shortcuts[6].modifiers)));
 
     k.toggle(ScreenKeys.SHIFT);
     JSONObject move = obj("kind", "move", "x", .5, "y", .5);
@@ -383,6 +393,8 @@ public final class ScreenUnits {
     same(true, watch.stalled(8000));
     same(0, ScreenKeys.quick("general").length);
     same(33, ScreenKeys.quick("browser")[0].code);
+    same(17, ScreenKeys.quick("browser")[4].code);
+    same(ScreenKeys.COMMAND, ScreenKeys.quick("browser")[4].modifiers);
     same(ScreenKeys.CONTROL, ScreenKeys.quick("terminal")[0].modifiers);
     same(false, ScreenOptions.canPreview(obj()));
     same(false, ScreenOptions.canPreview(obj("canPreview", false)));
@@ -396,8 +408,10 @@ public final class ScreenUnits {
     same(false, preview.has("fitWidth"));
     same(false, preview.has("windowId"));
     ScreenTouch t = new ScreenTouch();
-    // Bars above: the picture fills what is below them.
+    // The desktop starts whole, and fills on request.
     t.resize(1500, 1000, 0, 100, 400, 700, false);
+    same(true, t.whole);
+    t.toggle();
     same(.7, t.scale);
     same(100d, t.top);
     same(-325d, Math.rint(t.left));
@@ -417,6 +431,87 @@ public final class ScreenUnits {
     same(true, t.whole);
     same(80d, t.left);
     same(0d, t.top);
+
+    ScreenTouch initial = new ScreenTouch();
+    initial.resize(1920, 1080, 0, 114, 430, 320, false);
+    initial.resize(1920, 1080, 0, 114, 430, 496, false);
+    same(true, initial.whole);
+    same(215L, Math.round(initial.pointerX()));
+    same(362L, Math.round(initial.pointerY()));
+    same(430L, Math.round(initial.scale * initial.contentW));
+    initial.toggle();
+    same(496L, Math.round(initial.scale * initial.contentH));
+    same(initial.scale, initial.pointerScale());
+    initial.toggle();
+    initial.resize(1920, 1080, 0, 114, 430, 480, false);
+    same(true, initial.whole);
+    same(8L, Math.round(initial.pointerScale() * 24));
+    initial.zoom(100, initial.pointerX(), initial.pointerY());
+    same(30L, Math.round(initial.pointerScale() * 24));
+    initial.resize(540, 1050, 0, 114, 430, 496, false);
+    same(true, initial.whole);
+    same(true, initial.press(ScreenTouch.PointerButton.LEFT).isEmpty());
+
+    ScreenTouch docked = new ScreenTouch();
+    docked.resize(1920, 1080, 0, 106, 390, 490, false, true);
+    same(true, docked.whole);
+    same(106d, docked.top);
+    same(325.375, docked.padTop());
+    docked.zoom(1.4, docked.pointerX(), docked.pointerY());
+    same(106 + 219.375 * 1.4, docked.padTop());
+    docked.toggle();
+    docked.toggle();
+    same(195L, Math.round(docked.pointerX()));
+    same(596L, Math.round(docked.padTop()));
+    docked.toggle();
+    docked.resize(1920, 1080, 0, 106, 390, 490, false, false);
+    same(351L, Math.round(docked.pointerY()));
+    docked.resize(1920, 1080, 0, 106, 390, 490, false, true);
+    same(325.375, docked.padTop());
+
+    ScreenTouch padButtons = new ScreenTouch();
+    padButtons.resize(1500, 1000, 0, 100, 400, 700, false);
+    padButtons.toggle();
+    padButtons.trackpad = true;
+    padButtons.padX = 12;
+    padButtons.padY = 812;
+    padButtons.padWidth = 376;
+    padButtons.padHeight = 148;
+    padButtons.began(new double[] {376, 880}, 100);
+    same(true, padButtons.tick(600).isEmpty());
+    same(true, padButtons.ended(0, 650).isEmpty());
+    padButtons.began(new double[] {376, 880}, 700);
+    List<JSONObject> strip = padButtons.moved(new double[] {328, 856}, 800);
+    same(1, strip.size());
+    same("scroll", strip.get(0).optString("kind"));
+    same(0d, strip.get(0).optDouble("deltaX"));
+    same(-24 / padButtons.scale, strip.get(0).optDouble("deltaY"));
+    same(true, padButtons.ended(0, 900).isEmpty());
+    same(.5, padButtons.x);
+    same(.5, padButtons.y);
+    padButtons.began(new double[] {172, 880, 228, 880}, 1000);
+    padButtons.moved(new double[] {158, 880, 242, 880}, 1020);
+    padButtons.moved(new double[] {116, 880, 284, 880}, 1040);
+    same(true, padButtons.ended(0, 1100).isEmpty());
+    same(200L, Math.round(padButtons.pointerX()));
+    same(450L, Math.round(padButtons.pointerY()));
+    same(1.4, padButtons.scale);
+    for (ScreenTouch.PointerButton b : ScreenTouch.PointerButton.values()) {
+      List<JSONObject> events = padButtons.press(b);
+      String button = b == ScreenTouch.PointerButton.RIGHT ? "right" : "left";
+      same(b == ScreenTouch.PointerButton.DOUBLE ? 5 : 3, events.size());
+      same("move", events.get(0).optString("kind"));
+      for (int i = 1; i < events.size(); i++) {
+        same(button + (i % 2 == 1 ? "Down" : "Up"), events.get(i).optString("kind"));
+        same(padButtons.x, events.get(i).optDouble("x"));
+        same(padButtons.y, events.get(i).optDouble("y"));
+      }
+    }
+    padButtons.began(new double[] {180, 880}, 1500);
+    padButtons.tick(2100);
+    padButtons.moved(new double[] {216, 880}, 2150);
+    same(true, padButtons.press(ScreenTouch.PointerButton.DOUBLE).isEmpty());
+    same("leftUp", padButtons.cancelled().get(0).optString("kind"));
 
     for (boolean pad : new boolean[] {false, true}) {
       ScreenTouch u = new ScreenTouch();

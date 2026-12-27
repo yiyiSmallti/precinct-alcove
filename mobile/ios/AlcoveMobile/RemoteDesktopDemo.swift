@@ -8,8 +8,8 @@ import VideoToolbox
 /// `-remoteDesktopDemo streaming`. The picture is drawn and encoded here and
 /// takes the real way through the decoder. Not in release builds.
 enum RemoteDesktopDemo: String {
-    case streaming, slow, still, keys, info, reconnecting, viewonly
-    case waiting, connecting
+    case streaming, slow, still, keys, info, reconnecting, viewonly, trackpad, stalled
+    case waiting, connecting, browser, terminal
     case norecording, offline, outdated, nopath, nonetwork, unsupported, refused, replaced, broken
 
     static var requested: RemoteDesktopDemo? {
@@ -27,18 +27,22 @@ enum RemoteDesktopDemo: String {
         ctrl.transportLabel = String(localized: "局域网直连")
         ctrl.displays = try! JSONDecoder().decode([ScreenDisplay].self, from: Data(
             #"[{"id":1,"name":"主显示器","width":1512,"height":982,"main":true},{"id":2,"name":"显示器 2","width":2560,"height":1440}]"#.utf8))
-        ctrl.activeDisplayID = 1
-        (ctrl.videoWidth, ctrl.videoHeight) = (1512, 982)
+        // Exercise both a laptop panel and a 16:9 external display whose
+        // encoded video is smaller than the desktop's logical coordinates.
+        let pad = [.trackpad, .stalled, .browser, .terminal].contains(self)
+        ctrl.activeDisplayID = pad ? 2 : 1
+        (ctrl.videoWidth, ctrl.videoHeight) = pad ? (1920, 1080) : (1512, 982)
+        let size = CGSize(width: ctrl.videoWidth, height: ctrl.videoHeight)
         ctrl.clipboard = true
         ctrl.permissions.accessibility = self != .viewonly
         ctrl.state = .streaming
-        ctrl.demo { ctrl, gen in
+        ctrl.demo(trackpad: pad, stalled: self == .stalled, layout: ScreenKeyLayout(rawValue: rawValue) ?? .general) { ctrl, gen in
             guard self != .waiting else { return }
-            let frames = DemoFrames(size: CGSize(width: 1512, height: 982))
+            let frames = DemoFrames(size: size)
             Task { @MainActor in
                 var seq = 0
                 let start = ProcessInfo.processInfo.systemUptime
-                while ctrl.state == .streaming, let image = DemoFrames.desktop(tick: seq) {
+                while ctrl.state == .streaming, let image = frames.desktop(tick: seq, cursor: !ctrl.localCursor) {
                     let at = ProcessInfo.processInfo.systemUptime - start
                     if let push = await frames.push(image, seq: seq + 1, at: at, roundTrip: self == .slow ? 380 : 28) {
                         ctrl.receive(push, generation: gen)
@@ -87,11 +91,10 @@ private final class DemoFrames: @unchecked Sendable {
     }
 
     @MainActor
-    static func desktop(tick: Int) -> CGImage? {
+    func desktop(tick: Int, cursor: Bool) -> CGImage? {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
-        let size = CGSize(width: 1512, height: 982)
         return UIGraphicsImageRenderer(size: size, format: format).image { c in
             let g = CGGradient(colorsSpace: nil, colors: [UIColor(red: 0.16, green: 0.32, blue: 0.5, alpha: 1).cgColor,
                                                           UIColor(red: 0.85, green: 0.6, blue: 0.5, alpha: 1).cgColor] as CFArray, locations: nil)!
@@ -102,7 +105,8 @@ private final class DemoFrames: @unchecked Sendable {
             UIColor(white: 1, alpha: 0.55).setFill()
             c.fill(CGRect(x: 0, y: 0, width: size.width, height: 30))
             text("Finder   File   Edit   View   Go   Window   Help", 44, 6, 14, .black, .medium)
-            text("21:4\(tick / 15 % 10)", 1440, 6, 14, .black)
+            text("21:4\(tick / 15 % 10)", size.width - 72, 6, 14, .black)
+            c.cgContext.translateBy(x: (size.width - 1512) / 2, y: (size.height - 982) / 2)
             for (x, y, w, h, name) in [(120.0, 90.0, 760.0, 560.0, "Notes"), (640.0, 260.0, 740.0, 560.0, "Untitled.txt")] {
                 UIColor.white.setFill()
                 UIBezierPath(roundedRect: CGRect(x: x, y: y, width: w, height: h), cornerRadius: 12).fill()
@@ -115,14 +119,17 @@ private final class DemoFrames: @unchecked Sendable {
                 text(name, x + 100, y + 12, 16, .darkGray, .semibold)
                 for line in 0..<14 { text("Line \(line + 1)  The quick brown fox jumps over the lazy dog", x + 28, y + 64 + Double(line) * 34, 18, .black) }
             }
+            c.cgContext.translateBy(x: 0, y: (size.height - 982) / 2)
             UIColor(white: 1, alpha: 0.4).setFill()
             UIBezierPath(roundedRect: CGRect(x: 456, y: 896, width: 600, height: 72), cornerRadius: 20).fill()
             for i in 0..<9 {
                 UIColor(hue: CGFloat(i) / 9, saturation: 0.6, brightness: 0.9, alpha: 1).setFill()
                 UIBezierPath(roundedRect: CGRect(x: 472 + i * 64, y: 906, width: 52, height: 52), cornerRadius: 12).fill()
             }
-            UIColor.black.setFill()
-            c.cgContext.fillEllipse(in: CGRect(x: 760 + 120 * cos(Double(tick) / 12), y: 480 + 90 * sin(Double(tick) / 12), width: 14, height: 14))
+            if cursor {
+                UIColor.black.setFill()
+                c.cgContext.fillEllipse(in: CGRect(x: 760 + 120 * cos(Double(tick) / 12), y: 480 + 90 * sin(Double(tick) / 12), width: 14, height: 14))
+            }
         }.cgImage
     }
 

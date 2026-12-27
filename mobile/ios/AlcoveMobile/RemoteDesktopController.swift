@@ -131,12 +131,12 @@ final class RemoteDesktopController {
     @ObservationIgnored private var health = ScreenLinkHealth()
     @ObservationIgnored private var freeze = ScreenFreezeWatch()
     /// Between asking for a picture and being told that it started.
-    @ObservationIgnored private var asking = false
+    private var asking = false
     @ObservationIgnored private var asleep = false
     @ObservationIgnored private var askedToFit = false
     @ObservationIgnored private var asks = 0
     /// The phone's room for the picture.
-    @ObservationIgnored private var room = CGSize.zero
+    @ObservationIgnored private var room: RemoteDesktopLayout?
     private var turning: Task<Void, Never>?
 
     private var remainingRetries = Connector.directRetries[...]
@@ -452,7 +452,13 @@ final class RemoteDesktopController {
         var req = ScreenStartRequest.interactive(displayID: display, quality: effectiveQuality)
         req.localCursor = prefs.trackpad && permissions.accessibility
         if canWindow { req.windowId = windowID }
-        if fitting, offersFit { req.fit(room) }
+        if fitting, offersFit, var layout = room {
+            // A screen list or mode change can precede the next SwiftUI
+            // layout pass. Size the request for the controls we will show.
+            layout.input = permissions.accessibility
+            layout.trackpad = prefs.trackpad
+            req.fit(layout.picture)
+        }
         askedToFit = req.fitWidth != nil
         return req
     }
@@ -706,7 +712,6 @@ final class RemoteDesktopController {
         prefs.trackpad = on
         // The helper must agree to remove its pointer before the phone draws one.
         if on || localCursor || fitting {
-            await Task.yield()
             await restream(display: activeDisplayID, wiping: false, model: model)
         }
     }
@@ -749,10 +754,10 @@ final class RemoteDesktopController {
 
     /// Without the keyboard. A phone turned the other way needs another
     /// shape; one that is still turning can wait.
-    func room(_ size: CGSize, model: AppModel) {
-        let turned = room != .zero && abs(size.width - room.width) > 1
+    func room(_ layout: RemoteDesktopLayout, model: AppModel) {
+        let turned = room.map { abs(layout.picture.width - $0.picture.width) > 1 } ?? false
         guard turned || !keyboardUp else { return }
-        room = size
+        room = layout
         guard !previewing, turned, fitting, state == .streaming else { return }
         turning?.cancel()
         turning = Task { [weak self, weak model] in
@@ -931,6 +936,10 @@ final class RemoteDesktopController {
 
     // MARK: Input
 
+    var canInput: Bool {
+        state == .streaming && hasPicture && permissions.accessibility && !previewing && !asking && !reshaping && !inputStalled
+    }
+
     func sendInput(_ req: ScreenInputRequest) {
         guard let sess = session, state == .streaming else { return }
         guard let watching, matches(watching), !previewing, !asking, permissions.accessibility, hasPicture, !reshaping else {
@@ -976,7 +985,15 @@ final class RemoteDesktopController {
 
     #if DEBUG
     /// Shows frames made on the phone, through the same decoder.
-    func demo(_ show: (RemoteDesktopController, Int) -> Void) {
+    func demo(trackpad: Bool, stalled: Bool, layout: ScreenKeyLayout, _ show: (RemoteDesktopController, Int) -> Void) {
+        prefs.trackpad = trackpad
+        localCursor = trackpad
+        keyLayout = layout
+        if stalled {
+            inputWatch.reset(enabled: true)
+            _ = inputWatch.number("leftUp", at: ProcessInfo.processInfo.systemUptime - 4)
+            inputStalled = true
+        }
         listenToPipeline()
         show(self, startGeneration)
         if state == .streaming { tick(generation: startGeneration) }

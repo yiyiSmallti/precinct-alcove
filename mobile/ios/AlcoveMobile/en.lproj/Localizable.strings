@@ -920,6 +920,11 @@
 "F1 到 F12" = "F1 to F12";
 "向前删除" = "Forward delete";
 "快捷键" = "Shortcuts";
+"左键" = "Left click";
+"双击" = "Double click";
+"剪切" = "Cut";
+"重做" = "Redo";
+"查找" = "Find";
 "电脑剪贴板里是密码管理器标记的内容，没有复制" = "The computer's clipboard holds something a password manager marked, so it was not copied";
 "内容太长，只复制了前 256 KB" = "Too long: only the first 256 KB were copied";
 "已复制到手机" = "Copied to the phone";
@@ -1009,8 +1014,11 @@
 "前进" = "Forward";
 "地址栏" = "Address bar";
 "刷新" = "Reload";
-"单指移动指针 · 轻点单击" = "Slide to move · Tap to click";
+"单指移动指针 · 轻点单击 · 右侧滚动" = "Move · Tap to click · Scroll on right";
 "触控板" = "Trackpad";
+"收起触控板" = "Hide trackpad";
+"新标签页" = "New tab";
+"展开触控板" = "Show trackpad";
 "显示与窗口" = "Display & windows";
 "在 Mac 上创建临时显示器，移动可调整的窗口。记住这台电脑的选择，断开后尝试还原。" = "Creates a temporary Mac display and moves resizable windows to it. This choice is remembered for this Mac. Alcove tries to restore windows after disconnecting.";
 "在 Mac 上调整所选窗口的大小。记住这台电脑的选择，断开后尝试还原。" = "Resizes the selected Mac window. This choice is remembered for this Mac. Alcove tries to restore the window after disconnecting.";
@@ -1028,7 +1036,7 @@
 "画面连接" = "Screen connection";
 "输入确认" = "Input receipt";
 "首帧就绪" = "First frame ready";
-"窗口列表暂不可用，重新打开「显示」再试" = "Window list unavailable. Reopen Display to try again.";
+"窗口列表暂不可用，重新打开「显示与窗口」再试" = "Window list unavailable. Reopen Display & windows to try again.";
 "还没有画面" = "No picture yet";
 "更新电脑端可预览" = "Update to preview";
 "全屏连接" = "Open desktop";

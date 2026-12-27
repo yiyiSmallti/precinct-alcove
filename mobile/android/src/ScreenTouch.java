@@ -28,6 +28,7 @@ final class ScreenTouch {
   }
 
   static final double SLOP = 8, POINT_SLOP = 3;
+  static final int SCROLL_STRIP = 30;
   static final long HOLD = 420;
   private static final long STOPPED_GLIDE = -1;
 
@@ -36,7 +37,8 @@ final class ScreenTouch {
   double scale = 1, left, top;
   double padX, padY, padWidth, padHeight;
   boolean whole;
-  private boolean custom;
+  private boolean custom, automatic = true, pinchingPad;
+  private boolean padBelow;
 
   boolean trackpad, knowsPointer;
   double x = .5, y = .5; // the pointer, as a fraction of the picture
@@ -61,21 +63,30 @@ final class ScreenTouch {
       double width,
       double height,
       boolean keyboard) {
+    resize(contentW, contentH, x, y, width, height, keyboard, false);
+  }
+
+  void resize(double contentW, double contentH, double x, double y,
+              double width, double height, boolean keyboard, boolean padBelow) {
     if (contentW <= 0 || contentH <= 0 || width <= 0 || height <= 0) return;
     boolean other =
         contentW != this.contentW || contentH != this.contentH || Math.abs(width - this.width) > 1;
-    if (!other && height == this.height && x == areaX && y == areaY) return;
+    if (!other && height == this.height && x == areaX && y == areaY && padBelow == this.padBelow) return;
     // What was in the middle, before the area changes under it.
-    double nx = across(areaX + this.width / 2), ny = down(areaY + this.height / 2);
+    double nx = across(areaX + this.width / 2), ny = middleY();
+    this.padBelow = padBelow;
     this.contentW = contentW;
     this.contentH = contentH;
     this.width = width;
     this.height = height;
     areaX = x;
     areaY = y;
-    // A phone held upright would show a whole desktop too small to read.
-    if (other) show(!keyboard && width >= height, nx, ny);
-    else if (custom || keyboard) clamp();
+    // Centre the initial picture independently of the order in which the
+    // video, bars and pad appear. Keep an explicit zoom across height changes.
+    if (other || automatic && !keyboard) {
+      automatic = true;
+      show(!keyboard, .5, .5);
+    } else if (custom || keyboard) clamp();
     else show(whole, nx, ny);
   }
 
@@ -91,12 +102,23 @@ final class ScreenTouch {
     return Math.max(2, Math.max(fillScale() * 1.5, wholeScale() * 4));
   }
 
-  void toggle() {
-    if (contentW > 0) show(!whole);
+  // The arrow is 24 desktop points tall, bounded to 8–30 dp on the phone.
+  double pointerScale() {
+    return Math.min(1.25, Math.max(1.0 / 3, scale));
   }
 
-  private void show(boolean whole) {
-    show(whole, across(areaX + width / 2), down(areaY + height / 2));
+  void toggle() {
+    if (contentW <= 0) return;
+    automatic = false;
+    show(!whole, across(areaX + width / 2), middleY());
+  }
+
+  private double middleY() {
+    return contentH * scale <= height ? .5 : down(areaY + height / 2);
+  }
+
+  double padTop() {
+    return Math.min(areaY + height, top + contentH * scale);
   }
 
   private void show(boolean whole, double nx, double ny) {
@@ -114,6 +136,7 @@ final class ScreenTouch {
     left = px - (px - left) * next / scale;
     top = py - (py - top) * next / scale;
     scale = next;
+    automatic = false;
     whole = next == wholeScale();
     custom = !whole;
     clamp();
@@ -127,7 +150,7 @@ final class ScreenTouch {
 
   private void clamp() {
     left = areaX + held(left - areaX, contentW * scale, width);
-    top = areaY + held(top - areaY, contentH * scale, height);
+    top = padBelow && contentH * scale <= height ? areaY : areaY + held(top - areaY, contentH * scale, height);
   }
 
   private static double held(double at, double size, double room) {
@@ -201,6 +224,12 @@ final class ScreenTouch {
       }
     }
     if (n == 1 && phase == Phase.IDLE) {
+      // An edge scroll never arms a tap or long press.
+      if (padOnly && f[0] >= padX + padWidth - SCROLL_STRIP) {
+        phase = Phase.SCROLLING;
+        begin(f[0], f[1], time);
+        return done();
+      }
       phase = Phase.PRESSED;
       // A finger that stops a glide only stops it; it may still drag.
       startedAt = caught ? STOPPED_GLIDE : time;
@@ -214,6 +243,7 @@ final class ScreenTouch {
       startedAt = phase == Phase.IDLE || phase == Phase.PRESSED ? time : STOPPED_GLIDE;
       phase = Phase.TWO_PRESSED;
       spread = spread(f);
+      pinchingPad = padOnly;
       begin((f[0] + f[2]) / 2, (f[1] + f[3]) / 2, time);
     } else phase = Phase.SPENT;
     return done();
@@ -251,7 +281,7 @@ final class ScreenTouch {
           break;
         }
       case SCROLLING:
-        scroll(follow(px, py, time));
+        scroll(follow(trackpad ? startX : px, py, time));
         break;
       case POINTING:
         movePointer(follow(px, py, time));
@@ -285,9 +315,10 @@ final class ScreenTouch {
       case PINCHING:
         if (two) {
           double[] d = follow(px, py, time);
-          pan(d[0], d[1]);
+          if (!pinchingPad) pan(d[0], d[1]);
           double now = spread(f);
-          if (spread > 1) zoom(now / spread, px, py);
+          if (spread > 1) zoom(now / spread, pinchingPad ? pointerX() : px, pinchingPad ? pointerY() : py);
+          if (pinchingPad) showPointer();
           spread = now;
         }
         break;
@@ -361,9 +392,16 @@ final class ScreenTouch {
     return done();
   }
 
-  // A click at the pointer, for a button on the screen.
-  List<JSONObject> press(String button) {
-    click(button);
+  enum PointerButton { LEFT, DOUBLE, RIGHT }
+
+  // Click the arrow's location, never the position of the button on the phone.
+  List<JSONObject> press(PointerButton button) {
+    if (!trackpad || touching() || contentW <= 0) return done();
+    gliding = false;
+    showPointer();
+    mouse("move");
+    click(button == PointerButton.RIGHT ? "right" : "left");
+    if (button == PointerButton.DOUBLE) click("left");
     return done();
   }
 
