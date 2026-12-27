@@ -1,5 +1,4 @@
 import BorderBeamKit
-import BotAvatarsKit
 import DistortionWavesKit
 import MetalFxKit
 import SwiftUI
@@ -100,24 +99,6 @@ struct ActivityOrb: View {
     }
 }
 
-struct AssistantPortrait: View {
-    @Environment(\.effectsEnabled) private var motion
-    let id: String
-    let status: String?
-    let size: CGFloat
-
-    var body: some View {
-        let faces: [BotAvatarType] = [.clover, .cloud, .drop, .pebble, .flower, .star]
-        let hash = id.utf8.reduce(UInt32(0)) { ($0 &* 31) &+ UInt32($1) }
-        let busy = status == "busy"
-        BotAvatarsKit.BotAvatar(type: faces[Int(hash) % faces.count],
-                                state: busy ? .working : status == "disabled" ? .sleeping : .default,
-                                size: size, saturation: 1, paused: !motion || !busy, seed: Double(hash),
-                                interactive: false)
-            .allowsHitTesting(false).accessibilityHidden(true)
-    }
-}
-
 /// Reuse the existing capture's level. Neither renderer owns a microphone.
 struct ListeningLine: View {
     @Environment(\.effectsEnabled) private var motion
@@ -192,7 +173,7 @@ struct ConversationFilter: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            option(false, "按助手", "person.2")
+            option(false, "通讯录", "person.2")
             option(true, "最近会话", "clock")
         }
         .background {

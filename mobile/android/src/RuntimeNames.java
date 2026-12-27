@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Predicate;
 import org.json.*;
 
 // Names for executors as the phone shows them: runtime kind "index" (and
@@ -27,6 +28,37 @@ final class RuntimeNames {
     JSONArray a = state == null ? null : state.optJSONArray("assistantSessions");
     if (a != null) for (int i = 0; i < a.length(); i++) out.add(a.optString(i));
     return out;
+  }
+
+  // A bot only owns the requests from the tasks the computer assigned it.
+  // Index's own sessions are separate from tasks run by the built-in executor.
+  static boolean ownsRequest(JSONObject state, String bot, JSONObject pending) {
+    JSONObject req = pending.optJSONObject("request");
+    String sid = req == null ? "" : req.optString("sessionId");
+    if (bot.isEmpty() || sid.isEmpty() || state == null) return false;
+    if (BUTLER_BOT.equals(bot)) return butler(state) && butlerSessions(state).contains(sid);
+    JSONObject tasks = state.optJSONObject("tasks");
+    if (tasks == null) return false;
+    for (JSONObject task : Rules.rows(tasks, pending.optString("workspaceId")))
+      if (sid.equals(task.optString("id")) && bot.equals(task.optString("botId"))) return true;
+    return false;
+  }
+
+  // The contact opens the same task it previews. A request comes first,
+  // then an active task. Break ties by the list's newest-first order.
+  static JSONObject preferredChat(List<JSONObject> chats, Predicate<JSONObject> waiting,
+      Predicate<JSONObject> running) {
+    JSONObject selected = null;
+    int best = -1;
+    for (JSONObject chat : chats) {
+      int rank = (waiting.test(chat) ? 2 : 0) + (running.test(chat) ? 1 : 0);
+      if (rank > best) {
+        selected = chat;
+        best = rank;
+        if (best == 3) break;
+      }
+    }
+    return selected;
   }
 
   // Where 消息's own composer sends. To Index's conversation when the
@@ -108,6 +140,9 @@ final class RuntimeNames {
       String title = m.optJSONObject("card").optString("title");
       text = text.isEmpty() ? title : title + " · " + text;
     }
+    JSONObject card = m.optJSONObject("card");
+    if (card != null && text.isEmpty()) text = card.optString("question").trim();
+    if (card != null && text.isEmpty()) text = card.optString("body").trim();
     return text.isEmpty() ? Strings.tr("（卡片消息）") : text;
   }
 
@@ -138,6 +173,15 @@ final class RuntimeNames {
     if (providerTitle != null && !providerTitle.isEmpty()) return providerTitle;
     if (k.equals("claude")) return "Claude Code";
     return k.substring(0, 1).toUpperCase(Locale.ROOT) + k.substring(1);
+  }
+
+  // With no writable provider, keep the direct chat. Its clock can
+  // still show older tasks without creating a second row for the CLI.
+  static String directAgent(JSONObject bot, JSONArray runtimes) {
+    if (!"local-agent".equals(bot.optString("source")) || hideLocalAgentBot(bot, runtimes))
+      return "";
+    String id = key(bot.optString("id"));
+    return id.equals("index") ? "" : id;
   }
 
   // A coding CLI's synced bot (source local-agent) is left out of 消息 when

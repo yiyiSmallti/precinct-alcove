@@ -61,40 +61,58 @@ private struct ActivityBar: View {
 
 struct TurnProgress: View {
     let activity: TurnActivity
+    let reveal: () -> Void
     @State private var filter: String?
+    @State private var expanded = false
 
     var body: some View {
         if activity.count > 0 {
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("本轮执行 · \(activity.count) 步").font(.footnote.weight(.semibold)).foregroundStyle(Pc.ink)
-                    Spacer()
+                Button {
+                    expanded.toggle()
+                    if expanded { reveal() } else { filter = nil }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "chart.bar.xaxis").accessibilityHidden(true)
+                        Text("本轮执行 · \(activity.count) 步")
+                        if activity.failed > 0 { StatusChip(text: "有失败", tone: .failed) }
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                            .font(.caption2.bold()).accessibilityHidden(true)
+                        Spacer(minLength: 0)
+                    }
+                    .font(.footnote.weight(.medium)).foregroundStyle(Pc.ink2)
+                    .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("turn-activity")
+                if expanded {
                     if filter != nil {
                         Button("收起步骤") { filter = nil }.font(.footnote).foregroundStyle(Pc.accent)
                     }
-                }
-                ActivityBar(parts: [
-                    ActivityPart("成功", activity.done, Pc.done), ActivityPart("进行中", activity.running, Pc.accent),
-                    ActivityPart("出错", activity.failed, Pc.danger), ActivityPart("已停止", activity.stopped, Pc.ink3)
-                ], selected: $filter)
-                if let filter {
-                    let matches = activity.steps.filter { $0.stepState.rawValue == filter }
-                    if matches.isEmpty { Text("当前没有\(NSLocalizedString(filter, comment: ""))的步骤").font(.footnote).foregroundStyle(Pc.ink2) }
-                    ForEach(matches) { row in
-                        let verb = ToolVerb.of(row.toolName)
-                        HStack(alignment: .firstTextBaseline) {
-                            Label(row.agent.isEmpty ? verb.verb : String(localized: "子代理"), systemImage: verb.icon).foregroundStyle(Pc.ink)
-                            Text(ToolArgs.summary(row.args, tool: row.toolName)).foregroundStyle(Pc.ink2).lineLimit(2)
+                    ActivityBar(parts: [
+                        ActivityPart("成功", activity.done, Pc.done), ActivityPart("进行中", activity.running, Pc.accent),
+                        ActivityPart("出错", activity.failed, Pc.danger), ActivityPart("已停止", activity.stopped, Pc.ink3)
+                    ], selected: $filter)
+                    if let filter {
+                        let matches = activity.steps.filter { $0.stepState.rawValue == filter }
+                        if matches.isEmpty { Text("当前没有\(NSLocalizedString(filter, comment: ""))的步骤").font(.footnote).foregroundStyle(Pc.ink2) }
+                        ForEach(matches) { row in
+                            let verb = ToolVerb.of(row.toolName)
+                            HStack(alignment: .firstTextBaseline) {
+                                Label(row.agent.isEmpty ? verb.verb : String(localized: "子代理"), systemImage: verb.icon).foregroundStyle(Pc.ink)
+                                Text(ToolArgs.summary(row.args, tool: row.toolName)).foregroundStyle(Pc.ink2).lineLimit(2)
+                            }
+                            .font(.footnote).accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("step-detail")
                         }
-                        .font(.footnote).accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("step-detail")
+                    }
+                    if activity.agents > 0 {
+                        Text("\(activity.agents) 个子代理 · 内部执行 \(activity.childSteps) 步").font(.caption).foregroundStyle(Pc.ink2)
                     }
                 }
-                if activity.agents > 0 {
-                    Text("\(activity.agents) 个子代理 · 内部执行 \(activity.childSteps) 步").font(.caption).foregroundStyle(Pc.ink2)
-                }
             }
-            .onChange(of: activity.steps.first?.id) { filter = nil }
+            .onChange(of: filter) { if filter != nil { reveal() } }
+            .onChange(of: activity.steps.first?.id) { filter = nil; expanded = false }
         }
     }
 }
@@ -103,14 +121,14 @@ enum ProjectFilter: Equatable {
     case status(String)
     case day(Date)
 
-    @MainActor static func status(of task: TaskMeta, in model: AppModel) -> String {
-        if model.waiting(task.id) { return "待处理" }
+    @MainActor static func status(of task: TaskMeta, workspace: String, in model: AppModel) -> String {
+        if model.waiting(task.id, in: workspace) { return "待处理" }
         return model.isRunning(task.id) ? "进行中" : "未运行"
     }
 
-    @MainActor func matches(_ task: TaskMeta, in model: AppModel) -> Bool {
+    @MainActor func matches(_ task: TaskMeta, workspace: String, in model: AppModel) -> Bool {
         switch self {
-        case .status(let name): return Self.status(of: task, in: model) == name
+        case .status(let name): return Self.status(of: task, workspace: workspace, in: model) == name
         case .day(let date): return task.updatedAt.map { Calendar.current.isDate($0, inSameDayAs: date) } ?? false
         }
     }
@@ -125,13 +143,14 @@ enum ProjectFilter: Equatable {
 
 struct ProjectOverview: View {
     @Environment(AppModel.self) private var model
+    let workspace: String
     let tasks: [TaskMeta]
     @Binding var filter: ProjectFilter?
     @State private var expanded = false
 
     var body: some View {
         if !tasks.isEmpty {
-            let counts = Dictionary(grouping: tasks) { ProjectFilter.status(of: $0, in: model) }
+            let counts = Dictionary(grouping: tasks) { ProjectFilter.status(of: $0, workspace: workspace, in: model) }
             VStack(alignment: .leading, spacing: 10) {
                 Button {
                     withAnimation(.snappy) { expanded.toggle() }

@@ -1,18 +1,15 @@
 import AlcoveKit
 import SwiftUI
 
-/// A conversation drawn as on the desktop: the user's words in a 笺 bubble,
-/// each agent turn under one header, consecutive tool steps in one block.
+/// The toolbar names the agent. The transcript groups consecutive tool calls.
 enum ConversationItem: Identifiable, Equatable {
-    case header(Int)
     case row(TranscriptRow)
     case steps([TranscriptRow])
 
-    enum Key: Hashable { case header(Int), row(Int), steps(Int) }
+    enum Key: Hashable { case row(Int), steps(Int) }
 
     var id: Key {
         switch self {
-        case .header(let i): return .header(i)
         case .row(let r): return .row(r.id)
         case .steps(let rs): return .steps(rs.first?.id ?? 0)
         }
@@ -20,7 +17,6 @@ enum ConversationItem: Identifiable, Equatable {
 
     func holds(_ row: Int) -> Bool {
         switch self {
-        case .header: return false
         case .row(let r): return r.id == row
         case .steps(let rs): return rs.contains { $0.id == row }
         }
@@ -49,34 +45,16 @@ enum ConversationItem: Identifiable, Equatable {
     static func build(_ rows: ArraySlice<TranscriptRow>) -> [ConversationItem] {
         var out: [ConversationItem] = []
         var steps: [TranscriptRow] = []
-        var inTurn = false
         func flush() {
             if !steps.isEmpty { out.append(.steps(steps)) }
             steps = []
         }
         for r in rows {
-            switch r.kind {
-            case .user:
-                flush()
-                inTurn = false
-                out.append(.row(r))
-            case .notice, .compaction, .mode:
-                // A mode switch sits inside the turn: what follows stays
-                // under its header.
+            if r.kind == .tool, r.agent.isEmpty {
+                steps.append(r)
+            } else {
                 flush()
                 out.append(.row(r))
-            case .assistant, .reasoning, .tool:
-                if !inTurn {
-                    flush()
-                    out.append(.header(r.id))
-                    inTurn = true
-                }
-                if r.kind == .tool, r.agent.isEmpty {
-                    steps.append(r)
-                } else {
-                    flush()
-                    out.append(.row(r))
-                }
             }
         }
         flush()
@@ -91,7 +69,6 @@ enum ConversationItem: Identifiable, Equatable {
     private(set) var items: [ConversationItem] = []
     /// The replies that close a turn (ConversationItem.turnEnds).
     private(set) var ends = Set<Int>()
-    private(set) var lastHeader: ConversationItem.Key?
     private(set) var activity = TurnActivity(rows: [])
     /// The last call still running.
     private(set) var busy: TranscriptRow?
@@ -134,7 +111,6 @@ enum ConversationItem: Identifiable, Equatable {
             turns[turn].row = i
         }
         ends.formUnion(ConversationItem.turnEnds(tail, running: now))
-        lastHeader = items.last { if case .header = $0 { return true } else { return false } }?.id
         count()
     }
 
@@ -146,17 +122,11 @@ enum ConversationItem: Identifiable, Equatable {
 
 struct ConversationItemView: View, Equatable {
     var item: ConversationItem
-    var agent: String
-    var phase: IndexMark.Phase
-    /// What the turn waits on you for, beside its header while it waits.
-    var waitText = String(localized: "等你确认")
     /// The reply that closes a finished turn carries its actions.
     var actions = false
 
     var body: some View {
         switch item {
-        case .header:
-            AgentHeader(name: agent, phase: phase, waitText: waitText)
         case .steps(let rows):
             StepsBlock(rows: rows)
         case .row(let row):
@@ -200,29 +170,7 @@ struct ConversationItemView: View, Equatable {
     }
 }
 
-/// The agent's name at the start of its turn, with its picture as the
-/// desktop shows it.
-private struct AgentHeader: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.chatAgent) private var chatAgent
-    var name: String
-    var phase: IndexMark.Phase
-    var waitText: String
-
-    var body: some View {
-        HStack(spacing: 4) {
-            AgentAvatar(agent: chatAgent ?? model.contact(for: Permission.indexKind), size: 22)
-            Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(Pc.ink)
-            if phase == .waiting {
-                Text(waitText).font(.caption).foregroundStyle(Pc.wait)
-            }
-        }
-        .padding(.top, 4)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-private struct UserBubble: View {
+struct UserBubble: View {
     let text: String
     private let style = ChatStyle()
 
@@ -451,7 +399,7 @@ private struct ReplyActions: View {
                 Image(systemName: copied ? "checkmark" : "doc.on.doc")
                     .scaledFont(13, weight: .medium, relativeTo: .footnote)
                     .foregroundStyle(copied ? Pc.done : Pc.ink3)
-                    .frame(minWidth: 32, minHeight: 28)
+                    .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -502,7 +450,7 @@ private struct StepsBlock: View {
 
     var body: some View {
         let busy = rows.contains { $0.busy }
-        let folds = rows.count > 3 && !busy
+        let folds = rows.count > 1 && !busy
         VStack(alignment: .leading, spacing: 0) {
             if folds, !expanded {
                 Button {
@@ -520,19 +468,16 @@ private struct StepsBlock: View {
                             }
                         }
                         .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("做了 \(rows.count) 步").font(.footnote.weight(.medium)).foregroundStyle(Pc.ink)
-                            Text(summary).font(.caption).foregroundStyle(Pc.ink3).lineLimit(1)
-                        }
+                        Text(summary).font(.footnote.weight(.medium)).foregroundStyle(Pc.ink2).lineLimit(1)
                         Spacer(minLength: 0)
                         if rows.contains(where: { $0.isError }) { StatusChip(text: "有失败", tone: .failed) }
                         Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(Pc.ink3).accessibilityHidden(true)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+                    .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("expand-tools")
             } else {
                 ForEach(Array(rows.enumerated()), id: \.element.id) { i, r in
                     StepRow(row: r, first: i == 0, last: i == rows.count - 1).equatable()
@@ -541,16 +486,16 @@ private struct StepsBlock: View {
                     Button {
                         withAnimation(.snappy(duration: 0.25)) { expanded = false }
                     } label: {
-                        Text("收起").font(.caption.weight(.medium)).foregroundStyle(Pc.ink3)
-                            .frame(maxWidth: .infinity).frame(minHeight: 30)
+                        Text("收起").font(.footnote.weight(.medium)).foregroundStyle(Pc.ink2)
+                            .frame(maxWidth: .infinity).frame(minHeight: 44)
                     }
                     .buttonStyle(.plain)
                 }
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, folds && !expanded ? 0 : 3)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Pc.well, in: RoundedRectangle(cornerRadius: Pc.rCard, style: .continuous))
+        .background(folds && !expanded ? Color.clear : Pc.well, in: RoundedRectangle(cornerRadius: Pc.rCard, style: .continuous))
     }
 
     /// "运行命令 ×3 · 读取文件 ×2"
@@ -611,7 +556,7 @@ private struct StepRow: View, Equatable {
                             .rotationEffect(.degrees(open ? 90 : 0))
                             .accessibilityHidden(true)
                     }
-                    .frame(minHeight: 24)
+                    .frame(minHeight: 40)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

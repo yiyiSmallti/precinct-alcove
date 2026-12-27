@@ -100,23 +100,18 @@ final class Attachments {
     render();
   }
 
-  void pick() {
-    a.controls.select(
-        tr("添加附件"),
-        Arrays.asList(tr("图片"), tr("文件")),
-        i -> {
-          picking = a.draftKey();
-          Intent intent =
-              new Intent(Intent.ACTION_GET_CONTENT)
-                  .addCategory(Intent.CATEGORY_OPENABLE)
-                  .setType(i == 0 ? "image/*" : "*/*")
-                  .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-          try {
-            a.startActivityForResult(intent, PICK);
-          } catch (ActivityNotFoundException e) {
-            a.toast(tr("手机上没有可用的文件选择器"));
-          }
-        });
+  void pick(boolean picture) {
+    picking = a.draftKey();
+    Intent intent = new Intent(Intent.ACTION_GET_CONTENT)
+        .addCategory(Intent.CATEGORY_OPENABLE)
+        .setType(picture ? "image/*" : "*/*")
+        .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+    try {
+      a.startActivityForResult(intent, PICK);
+    } catch (ActivityNotFoundException e) {
+      picking = null;
+      a.toast(tr("手机上没有可用的文件选择器"));
+    }
   }
 
   void picked(int result, Intent data) {

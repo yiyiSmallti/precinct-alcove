@@ -44,10 +44,8 @@ extension AppModel {
 
     /// Whether a conversation waits on the user (an approval, a question, or
     /// a terminal session waiting on TUI input).
-    func waiting(_ sessionID: String) -> Bool {
-        approvals.contains { $0.request.sessionId == sessionID }
-            || questions.contains { $0.request.sessionId == sessionID }
-            || terminalInfos[sessionID]?.needsTerminal == true
+    func waiting(_ sessionID: String, in workspace: String) -> Bool {
+        waitLabel(sessionID, in: workspace) != nil
     }
 
     func terminalInfo(_ sessionID: String) -> TerminalSessionInfo? {

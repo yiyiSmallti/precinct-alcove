@@ -2,12 +2,14 @@ package app
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"image"
 	_ "image/gif" // avatars the owner uploads
 	_ "image/jpeg"
 	"image/png"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +21,7 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/fsutil"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/stoneface"
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 )
 
 // PlushNexoAvatar is the bot.json identifier for the bundled Plush character.
@@ -121,4 +124,69 @@ func squareAvatar(file string) ([]byte, error) {
 		return nil, err
 	}
 	return out.Bytes(), nil
+}
+
+// contactThumbnails only reads the 256px PNGs produced by SetBotAvatar.
+// Bound the extra snapshot traffic even for a large address book. Subsequent
+// snapshots skip pictures already on the phone and fill in the rest.
+func (a *App) contactThumbnails(list []mesh.BotSummary, known map[string]string) {
+	const budget = 768 << 10
+	left := budget
+	root, err := os.OpenRoot(a.Bots.Dir)
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	for i := range list {
+		b := &list[i]
+		if b.Home != a.Identity.ID || b.Source == bots.SourceOrg || bots.ValidID(b.ID) != nil {
+			continue
+		}
+		raw := readContactPNG(root, b.ID)
+		if len(raw) == 0 {
+			continue
+		}
+		tag := fmt.Sprintf("%x", sha256.Sum256(raw))
+		if known[b.ID] == tag {
+			b.AvatarTag = tag
+			continue
+		}
+		if left < 40<<10 {
+			continue
+		}
+		img, err := png.Decode(bytes.NewReader(raw))
+		if err != nil {
+			continue
+		}
+		thumb := image.NewRGBA(image.Rect(0, 0, 96, 96))
+		draw.CatmullRom.Scale(thumb, thumb.Bounds(), img, img.Bounds(), draw.Src, nil)
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, thumb); err == nil && buf.Len() <= left {
+			b.AvatarTag, b.AvatarPNG = tag, buf.Bytes()
+			left -= buf.Len()
+		}
+	}
+}
+
+func readContactPNG(root *os.Root, id string) []byte {
+	const maxSize = 320 << 10
+	name := filepath.Join(id, "avatar.png")
+	fi, err := root.Lstat(name)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > maxSize {
+		return nil
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, maxSize+1))
+	if err != nil || len(raw) > maxSize {
+		return nil
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(raw))
+	if err != nil || cfg.Width != AvatarSize || cfg.Height != AvatarSize {
+		return nil
+	}
+	return raw
 }

@@ -9,7 +9,7 @@ import SwiftUI
 struct ChatTab: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
-    @State private var recent = false
+    @AppStorage("messages.recent") private var recent = false
     @State private var query = ""
     @State private var draft = ""
     @FocusState private var focused: Bool
@@ -17,29 +17,41 @@ struct ChatTab: View {
     var body: some View {
         @Bindable var nav = nav
         NavigationStack(path: $nav.chat) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    LinkStatus { nav.push(.pair) }
-                    if query.trimmingCharacters(in: .whitespaces).isEmpty {
-                        if model.waitingCount > 0 {
-                            WaitingLine(count: model.waitingCount) { nav.showWaiting() }
-                                .padding(.top, 8)
-                                .padding(.bottom, 4)
+            VStack(spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        LinkStatus { nav.push(.pair) }
+                        if query.trimmingCharacters(in: .whitespaces).isEmpty {
+                            ConversationFilter(recent: $recent)
+                                .padding(.vertical, 6)
+                            if recent {
+                                ConversationList()
+                                    .id(model.activeID)
+                            } else {
+                                if model.waitingCount > 0 { WaitingConversations() }
+                                threads
+                            }
+                        } else {
+                            results
                         }
-                        ConversationFilter(recent: $recent)
-                            .padding(.vertical, 8)
-                        if recent { results } else { threads }
-                    } else {
-                        results
                     }
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 12)
                 }
-                .padding(.horizontal, 18)
-                .padding(.bottom, 12)
+                .scrollDismissesKeyboard(.interactively)
+                // To Index where the desktop has her conversation; else a
+                // new task on the built-in executor (ComposerTarget).
+                if model.composerTarget.isButler {
+                    Composer(mode: .butler, draft: $draft, focused: $focused) { _, sid in
+                        if sid == butlerBotID { nav.push(.butler) }
+                    }
+                } else {
+                    Composer(mode: .new($nav.target), draft: $draft, focused: $focused) { ws, sid in nav.open(ws, sid) }
+                }
             }
-            .scrollDismissesKeyboard(.interactively)
             .background(Pc.paper.ignoresSafeArea())
             .navigationTitle("消息")
-            .navigationBarTitleDisplayMode(.large)
+            .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, prompt: "搜索会话、项目或助手")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { MeButton() }
@@ -58,17 +70,6 @@ struct ChatTab: View {
                     .tint(Pc.accent)
                     .accessibilityLabel("新会话")
                     .accessibilityIdentifier("new-task")
-                }
-            }
-            .safeAreaInset(edge: .bottom) {
-                // To Index where the desktop has her conversation; else a
-                // new task on the built-in executor (ComposerTarget).
-                if model.composerTarget.isButler {
-                    Composer(mode: .butler, draft: $draft, focused: $focused) { _, sid in
-                        if sid == butlerBotID { nav.push(.butler) }
-                    }
-                } else {
-                    Composer(mode: .new($nav.target), draft: $draft, focused: $focused) { ws, sid in nav.open(ws, sid) }
                 }
             }
             .navigationDestination(for: Route.self) { RouteDestination(route: $0, path: $nav.chat) }
@@ -211,44 +212,60 @@ private struct AgentThreadRow: View {
 
     private var executorRow: some View {
         let convs = model.conversations(by: agent.kind)
-        let latest = convs.first
+        let latest = convs.first { model.waiting($0.task.id, in: $0.workspace) } ?? convs.first
         let running = convs.filter { model.isRunning($0.task.id) }.count
-        let waiting = convs.filter { model.waiting($0.task.id) }.count
-        return Button {
-            if let latest { nav.open(latest.workspace, latest.task.id) } else { startNew() }
-        } label: {
-            HStack(spacing: 12) {
-                AgentAvatar(agent: agent, size: 50)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(agent.title).font(.body.weight(.semibold)).foregroundStyle(Pc.ink).lineLimit(1)
-                        Spacer(minLength: 4)
-                        if let latest {
-                            Text(model.isRunning(latest.task.id) ? String(localized: "进行中") : When.ago(latest.task.updatedAt))
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(model.isRunning(latest.task.id) ? Pc.accent : Pc.ink3)
+        let waiting = convs.filter { model.waiting($0.task.id, in: $0.workspace) }.count
+        return HStack(spacing: 4) {
+            Button {
+                if let latest { nav.open(latest.workspace, latest.task.id) } else { startNew() }
+            } label: {
+                HStack(spacing: 12) {
+                    AgentAvatar(agent: agent, size: 50)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(agent.title).font(.body.weight(.semibold)).foregroundStyle(Pc.ink).lineLimit(1)
+                            Spacer(minLength: 4)
+                            if let latest, waiting == 0 {
+                                Text(model.isRunning(latest.task.id) ? String(localized: "进行中") : When.ago(latest.task.updatedAt))
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(model.isRunning(latest.task.id) ? Pc.accent : Pc.ink3)
+                            }
                         }
-                    }
-                    HStack(spacing: 6) {
-                        Text(preview(latest)).font(.subheadline).foregroundStyle(Pc.ink3).lineLimit(1)
-                        Spacer(minLength: 4)
-                        if waiting > 0 {
-                            StatusChip(text: String(localized: "\(waiting) 待处理"), tone: .waiting)
-                        } else if running > 1 {
-                            StatusChip(text: String(localized: "\(running) 个进行中"), tone: .running)
-                        } else if running == 1 {
-                            StatusMark(tone: .running, size: 12)
+                        HStack(spacing: 6) {
+                            Text(preview(latest)).font(.subheadline).foregroundStyle(Pc.ink3).lineLimit(1)
+                            Spacer(minLength: 4)
+                            if waiting > 0 {
+                                StatusChip(text: String(localized: "\(waiting) 待处理"), tone: .waiting)
+                            } else if running > 1 {
+                                StatusChip(text: String(localized: "\(running) 个进行中"), tone: .running)
+                            } else if running == 1 {
+                                StatusMark(tone: .running, size: 12)
+                            }
                         }
                     }
                 }
+                .padding(.vertical, 11)
+                .contentShape(Rectangle())
             }
-            .padding(.vertical, 11)
-            .contentShape(Rectangle())
+            .buttonStyle(RowPress())
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("agent-\(agent.kind)")
+            if !convs.isEmpty {
+                Button { nav.push(.agent(agent.kind)) } label: {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(Pc.ink2)
+                        .frame(width: 44, height: 48).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("全部会话（\(convs.count)）")
+                .accessibilityIdentifier("agent-history-\(agent.kind)")
+            }
         }
-        .buttonStyle(RowPress())
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("agent-\(agent.kind)")
         .contextMenu {
+            if canStart {
+                Button("新会话", systemImage: "square.and.pencil", action: startNew)
+            }
             if !convs.isEmpty {
                 Button("全部会话（\(convs.count)）", systemImage: "clock.arrow.circlepath") { nav.push(.agent(agent.kind)) }
             }
@@ -275,33 +292,45 @@ private struct AgentThreadRow: View {
     }
 }
 
-/// Who a page talks with, as its header shows: the agent's mark and name
-/// in a pill, where it runs under them.
+/// Lead with the task. Two conversations with the same agent need distinct titles.
 private struct ChatHeader: View {
     var agent: AgentContact
     var place: String
+    var title: String? = nil
     var phase: IndexMark.Phase = .idle
+    var waiting: String? = nil
 
     var body: some View {
-        VStack(spacing: 1) {
-            HStack(spacing: 5) {
-                AgentAvatar(agent: agent, size: 20)
-                Text(agent.title).font(.subheadline.weight(.semibold)).foregroundStyle(Pc.ink).lineLimit(1)
-                Image(systemName: "chevron.down").scaledFont(9, weight: .bold, relativeTo: .subheadline).foregroundStyle(Pc.ink3).accessibilityHidden(true)
+        VStack(spacing: 2) {
+            HStack(spacing: 3) {
+                Text(title ?? agent.title).font(.subheadline.weight(.semibold)).foregroundStyle(Pc.ink).lineLimit(1)
+                if title != nil {
+                    Image(systemName: "chevron.down").scaledFont(9, weight: .bold, relativeTo: .subheadline)
+                        .foregroundStyle(Pc.ink3).accessibilityHidden(true)
+                }
             }
             HStack(spacing: 4) {
-                if phase == .working { StatusMark(tone: .running, size: 9) }
-                if phase == .waiting { StatusMark(tone: .waiting, size: 9) }
-                Text(place).font(.caption2).foregroundStyle(Pc.ink3).lineLimit(1)
+                if phase == .waiting, let waiting {
+                    Text(waiting).foregroundStyle(Pc.wait).layoutPriority(1)
+                } else if phase == .working {
+                    StatusMark(tone: .running, size: 10)
+                    Text("进行中").foregroundStyle(Pc.accent).layoutPriority(1)
+                }
+                if title == nil {
+                    Text(place).foregroundStyle(Pc.ink2)
+                } else {
+                    AgentAvatar(agent: agent, size: 14)
+                    Text(place.isEmpty ? agent.title : "\(agent.title) · \(place)").foregroundStyle(Pc.ink2)
+                }
             }
+            .font(.caption2).lineLimit(1)
         }
-        .frame(maxWidth: 230)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
     }
 }
 
-/// One conversation: the agent on top, which opens the conversation's own
-/// page (mode, model, changes, terminal, the agent's other conversations),
-/// a new conversation with the same agent beside it.
+/// The conversation title opens its settings, changes and history.
 struct ConversationPage: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
@@ -322,16 +351,21 @@ struct ConversationPage: View {
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     Button { info = true } label: {
-                        ChatHeader(agent: agent, place: subtitle, phase: phase)
+                        ChatHeader(agent: agent, place: model.place(c.workspace), title: title, phase: phase,
+                                   waiting: model.waitLabel(c.session, in: c.workspace))
                             .accessibilityElement(children: .combine)
                     }
                     .buttonStyle(.plain)
                     .accessibilityHint("会话信息")
                     .accessibilityIdentifier("conversation-header")
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("会话设置与改动", systemImage: "slider.horizontal.3") { info = true }
-                        .accessibilityIdentifier("conversation-options")
+                // The title already opens the same sheet. Leave room for
+                // the desktop preview control on a paired phone.
+                if model.desktopTarget == nil && !canToggleTerminal {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("会话设置与改动", systemImage: "slider.horizontal.3") { info = true }
+                            .accessibilityIdentifier("conversation-options")
+                    }
                 }
                 if canToggleTerminal {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -355,13 +389,6 @@ struct ConversationPage: View {
             }
     }
 
-    /// The title and where it runs; a title that only repeats the agent's
-    /// name (a terminal's) is left out.
-    private var subtitle: String {
-        let place = model.place(conversation.workspace)
-        return title == agent.title ? place : "\(title) · \(place)"
-    }
-
     private var agent: AgentContact {
         let c = conversation
         guard let t = model.task(c.workspace, c.session) else { return model.contact(for: Permission.indexKind) }
@@ -370,7 +397,7 @@ struct ConversationPage: View {
 
     private var phase: IndexMark.Phase {
         if !model.online { return .stopped }
-        if model.waiting(conversation.session) { return .waiting }
+        if model.waiting(conversation.session, in: conversation.workspace) { return .waiting }
         return model.isRunning(conversation.session) ? .working : .idle
     }
 
@@ -577,35 +604,6 @@ struct MeSheet: View {
     }
 }
 
-/// What waits on you, as one line that leads to 待办.
-private struct WaitingLine: View {
-    var count: Int
-    var action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: "tray.full.fill")
-                    .foregroundStyle(Pc.wait)
-                    .dynamicTypeSize(...DynamicTypeSize.xLarge)
-                    .frame(width: 34, height: 34)
-                    .background(Pc.wait.opacity(0.13), in: Circle())
-                    .accessibilityHidden(true)
-                Text("\(count) 件事等你处理").font(.subheadline.weight(.semibold)).foregroundStyle(Pc.ink)
-                Spacer(minLength: 4)
-                Text("去待办").font(.footnote.weight(.semibold)).foregroundStyle(Pc.wait)
-                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(Pc.ink3).accessibilityHidden(true)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .background(Pc.wait.opacity(0.075), in: RoundedRectangle(cornerRadius: Pc.rPaper))
-            .overlay(RoundedRectangle(cornerRadius: Pc.rPaper).strokeBorder(Pc.wait.opacity(0.18)))
-        }
-        .buttonStyle(CardPress())
-        .accessibilityIdentifier("waiting-line")
-    }
-}
-
 /// The link to the desktop as one small mark: connected, connecting, or not.
 struct LinkDot: View {
     @Environment(AppModel.self) private var model
@@ -634,37 +632,6 @@ struct CardPress: ButtonStyle {
 
 // MARK: - Synced Desktop Bots
 
-/// A synced desktop bot's avatar: agent logo for local-agent bots, else
-/// the desktop stone face when set, or a stable generated portrait.
-struct BotAvatar: View {
-    var bot: BotSummary
-    var size: CGFloat = 50
-
-    private var localAgentKind: String? {
-        if let avatar = bot.avatar, avatar.hasPrefix("agent:") {
-            let kind = String(avatar.dropFirst("agent:".count))
-            return kind.isEmpty ? nil : kind
-        }
-        if bot.source == "local-agent", (bot.avatar ?? "").isEmpty {
-            return bot.id
-        }
-        return nil
-    }
-
-    var body: some View {
-        Group {
-            if let kind = localAgentKind {
-                AgentAvatar(agent: AgentContact(kind: kind, title: bot.name, runtime: nil), size: size)
-            } else if (bot.avatar ?? "").isEmpty {
-                AssistantPortrait(id: bot.id, status: bot.status, size: size)
-            } else {
-                StoneFaceView(face: StoneFace.resolve(avatar: bot.avatar, id: bot.id), size: size)
-            }
-        }
-        .accessibilityHidden(true)
-    }
-}
-
 /// One row for a synced desktop bot in 消息.
 private struct BotThreadRow: View {
     @Environment(AppModel.self) private var model
@@ -674,7 +641,12 @@ private struct BotThreadRow: View {
     var body: some View {
         let last = model.botMessages[bot.id]?.last
         let preview: String = {
-            if let t = last?.text?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty { return t }
+            if let last {
+                let lines = [last.card?.question, last.card?.title, last.card?.body, last.shownText]
+                if let t = lines.compactMap({ $0?.trimmingCharacters(in: .whitespacesAndNewlines) }).first(where: { !$0.isEmpty }) {
+                    return t
+                }
+            }
             if let sig = bot.signature, !sig.isEmpty { return sig }
             return String(localized: "电脑上的助手")
         }()
@@ -715,7 +687,6 @@ struct BotChatPage: View {
     var botID: String
     @State private var draft = ""
     @State private var sending = false
-    @State private var opened = false
     @FocusState private var focused: Bool
     private var style = ChatStyle()
 
@@ -763,83 +734,62 @@ struct BotChatPage: View {
         let questions = isButler ? model.butlerRequests.questions : model.questions.filter { q in
             related.contains { $0.workspace == q.workspaceId && $0.task.id == q.request.sessionId }
         }
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    if let sig = bot?.signature, !sig.isEmpty {
-                        Text(sig)
-                            .font(.footnote)
-                            .foregroundStyle(Pc.ink3)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .padding(.top, 8)
+        MessageHistory(latest: messages.last?.id, sentByMe: messages.last?.from == "me", focused: focused) {
+            await model.refresh()
+            await model.loadBotHistory(botID)
+        } messages: {
+            if let sig = bot?.signature, !sig.isEmpty {
+                Text(sig)
+                    .font(.footnote)
+                    .foregroundStyle(Pc.ink3)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.top, 8)
+            }
+            if loading && messages.isEmpty {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 36)
+            } else if messages.isEmpty {
+                Text("还没有对话，发一条消息开始吧")
+                    .font(.footnote)
+                    .foregroundStyle(Pc.ink3)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 36)
+            } else {
+                ForEach(Array(messages.enumerated()), id: \.element.id) { index, msg in
+                    BotMessageBubble(message: msg, answered: index < lastReply, disabled: disabled || sending) { option in
+                        submit { _ = await model.sendToBot(botID, text: option) }
+                    } action: { id in
+                        submit { await model.performBotAction(botID, messageID: msg.id, action: id) }
                     }
-                    if loading && messages.isEmpty {
-                        ProgressView()
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 36)
-                    } else if messages.isEmpty {
-                        Text("还没有对话，发一条消息开始吧")
-                            .font(.footnote)
-                            .foregroundStyle(Pc.ink3)
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 36)
-                    } else {
-                        ForEach(Array(messages.enumerated()), id: \.element.id) { index, msg in
-                            BotMessageBubble(message: msg, answered: index < lastReply, disabled: disabled || sending) { option in
-                                submit { _ = await model.sendToBot(botID, text: option) }
-                            } action: { id in
-                                submit { await model.performBotAction(botID, messageID: msg.id, action: id) }
-                            }
-                            .environment(\.visualDraft, disabled ? nil : $draft)
-                            .id(msg.id)
-                        }
-                    }
-                    ForEach(approvals) { a in
-                        ApprovalCard(approval: a) { nav.open(a.workspaceId, a.request.sessionId) }
-                    }
-                    ForEach(questions) { q in
-                        QuestionCard(question: q) { nav.answering = q }
-                    }
-                    Color.clear.frame(height: 1).id("bot-bottom")
+                    .environment(\.visualDraft, disabled ? nil : $draft)
+                    .id(msg.id)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
             }
-            .scrollDismissesKeyboard(.interactively)
-            .background(Pc.paper.ignoresSafeArea())
-            .refreshable {
-                await model.refresh()
-                await model.loadBotHistory(botID)
+            ForEach(approvals) { a in
+                ApprovalCard(approval: a) { nav.open(a.workspaceId, a.request.sessionId) }
             }
-            .onChange(of: messages.last?.id) {
-                withAnimation(.snappy) { proxy.scrollTo("bot-bottom", anchor: .bottom) }
-            }
-            .onAppear {
-                guard !opened else { return }
-                opened = true
-                DispatchQueue.main.async { proxy.scrollTo("bot-bottom", anchor: .bottom) }
+            ForEach(questions) { q in
+                QuestionCard(question: q) { nav.answering = q }
             }
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .modifier(ConversationDesktop())
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if isButler {
+        .toolbar {
+            ToolbarItem(placement: .principal) {
                 HStack(spacing: 6) {
-                    AgentAvatar(agent: .butler(model.agentName), size: 20)
-                    Text(model.agentName).font(.subheadline.weight(.semibold)).foregroundStyle(Pc.ink)
-                    Spacer()
-                    if !related.isEmpty { Button("全部任务") { nav.push(.agent(Permission.indexKind)) } }
+                    if isButler { AgentAvatar(agent: .butler(model.agentName), size: 28) }
+                    else if let bot { BotAvatar(bot: bot, size: 28) }
+                    Text(title).font(.headline).foregroundStyle(Pc.ink).lineLimit(1)
                 }
-                .font(.subheadline)
-                .tint(Pc.accent)
-                .padding(.horizontal, 16)
-                .frame(minHeight: 44)
-                .background(Pc.well)
-            } else {
-                BotTaskBar(tasks: related)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier(isButler ? "butler-page" : "bot-page")
             }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if !related.isEmpty { BotTaskBar(tasks: related) }
         }
         .safeAreaInset(edge: .bottom) {
             if !model.readOnly {
@@ -852,6 +802,7 @@ struct BotChatPage: View {
                         .focused($focused)
                         .sendsOnReturn($draft, focused: focused, send: send)
                         .disabled(disabled)
+                        .accessibilityIdentifier("bot-input")
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                     let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -861,6 +812,7 @@ struct BotChatPage: View {
                     .buttonStyle(.plain)
                     .disabled(empty || disabled || sending)
                     .accessibilityLabel("发送")
+                    .accessibilityIdentifier("bot-send")
                 }
                 .padding(6)
                 .modifier(ComposerSurface(focused: focused && !disabled, sending: sending))
@@ -873,7 +825,6 @@ struct BotChatPage: View {
             await model.loadBotHistory(botID)
             await model.refresh()
         }
-        .accessibilityIdentifier(isButler ? "butler-page" : "bot-page")
     }
 }
 
@@ -884,7 +835,7 @@ private struct BotTaskBar: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            if let current = tasks.first(where: { model.waiting($0.task.id) }) ?? tasks.first {
+            if let current = tasks.first(where: { model.waiting($0.task.id, in: $0.workspace) }) ?? tasks.first {
                 Button {
                     nav.open(current.workspace, current.task.id)
                 } label: {
@@ -892,10 +843,11 @@ private struct BotTaskBar: View {
                         Image(systemName: "doc.text").accessibilityHidden(true)
                         Text(current.task.title).lineLimit(1).foregroundStyle(Pc.ink)
                         Spacer(minLength: 0)
-                        Text(model.waitLabel(current.task.id) ?? String(localized: "打开任务"))
+                        Text(model.waitLabel(current.task.id, in: current.workspace) ?? String(localized: "打开任务"))
                             .fontWeight(.semibold)
                         Image(systemName: "chevron.right").accessibilityHidden(true)
                     }
+                    .frame(minHeight: 44).contentShape(Rectangle())
                 }
                 .accessibilityIdentifier("bot-open-task")
                 if tasks.count > 1 {
@@ -905,16 +857,13 @@ private struct BotTaskBar: View {
                                 nav.open(item.workspace, item.task.id)
                             } label: {
                                 Text(item.task.title)
-                                Text(model.waitLabel(item.task.id) ?? model.place(item.workspace))
+                                Text(model.waitLabel(item.task.id, in: item.workspace) ?? model.place(item.workspace))
                             }
                         }
                     } label: {
                         Text("全部任务")
                     }
                 }
-            } else {
-                Spacer()
-                Button { nav.showWaiting() } label: { Label("待办", systemImage: "tray") }
             }
         }
         .font(.subheadline)
@@ -931,7 +880,6 @@ private struct BotMessageBubble: View {
     let disabled: Bool
     let choose: (String) -> Void
     let action: (String) -> Void
-    private let style = ChatStyle()
 
     var body: some View {
         let isMe = message.from == "me"
@@ -941,15 +889,7 @@ private struct BotMessageBubble: View {
         let card = message.card
         VStack(alignment: isMe ? .trailing : .leading, spacing: 6) {
             if isMe {
-                Text(text)
-                    .font(style.body)
-                    .lineSpacing(style.bubbleLine)
-                    .foregroundStyle(Pc.onAccent)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(Pc.accent, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .padding(.leading, 44)
+                UserBubble(text: text)
             } else {
                 if let title = card?.title, !title.isEmpty {
                     Text(title).font(.headline).foregroundStyle(Pc.ink)
@@ -963,7 +903,12 @@ private struct BotMessageBubble: View {
                 if card?.kind == "choice" {
                     if !answered {
                         ForEach(Array((card?.options ?? []).enumerated()), id: \.offset) { _, option in
-                            Button(option) { choose(option) }.buttonStyle(.bordered).disabled(disabled)
+                            Button { choose(option) } label: {
+                                Text(option).font(.body.weight(.medium)).multilineTextAlignment(.leading)
+                                    .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+                                    .padding(.horizontal, 14).background(Pc.well, in: RoundedRectangle(cornerRadius: 12))
+                            }
+                            .buttonStyle(RowPress()).foregroundStyle(Pc.accent).disabled(disabled)
                         }
                     }
                 } else {
@@ -971,6 +916,7 @@ private struct BotMessageBubble: View {
                         Button(item.label) { action(item.id) }
                             .disabled(disabled)
                             .buttonStyle(.bordered)
+                            .controlSize(.large)
                             .tint(item.style == "danger" ? Pc.danger : Pc.accent)
                     }
                 }

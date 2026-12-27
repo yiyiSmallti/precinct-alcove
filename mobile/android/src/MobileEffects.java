@@ -1,6 +1,5 @@
 package cloud.precinct.alcovego;
 
-import static cloud.precinct.alcovego.Remote.obj;
 import static cloud.precinct.alcovego.Strings.tr;
 
 import android.animation.ValueAnimator;
@@ -118,29 +117,7 @@ final class MobileEffects {
   }
 
   static View portrait(MainActivity a, JSONObject bot, int size) {
-    String avatar = bot.optString("avatar", "");
-    if (avatar.startsWith("agent:")) return a.pc.avatar(avatar.substring(6), size);
-    if ("local-agent".equals(bot.optString("source"))) return a.pc.avatar(bot.optString("id"), size);
-    if (!avatar.isEmpty()) return a.pc.avatar(bot.optString("name"), size);
-    int[] colors = {0xff65c9b5, 0xffada2fa, 0xff8ac7f4, 0xfffac475};
-    int color = colors[Math.floorMod(bot.optString("id").hashCode(), colors.length)];
-    View face = new View(a) {
-      final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-
-      protected void onDraw(Canvas canvas) {
-        float r = getWidth() / 2f;
-        paint.setColor(color);
-        canvas.drawCircle(r, r, r * .91f, paint);
-        paint.setColor(0xff192d38);
-        for (int i = -1; i <= 1; i += 2) {
-          float x = r + i * r * .29f;
-          canvas.drawOval(x - r * .09f, r * .8f, x + r * .09f, r * 1.16f, paint);
-        }
-      }
-    };
-    face.setLayoutParams(new LinearLayout.LayoutParams(a.dp(size), a.dp(size)));
-    face.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-    return face;
+    return a.pc.portraits.bot(bot, size);
   }
 
   // A group's picture: up to three of its members' faces on one round
@@ -176,13 +153,14 @@ final class MobileEffects {
     return face;
   }
 
-  // One member's face: the assistant's, a local coding CLI's logo, a stone by
-  // the avatar the desktop named, or a portrait of its own.
+  // Prefer the full contact, which also has uploads and program badges.
   static View memberFace(MainActivity a, JSONObject m, int size) {
     String id = m.optString("id"), avatar = m.optString("avatar", "");
     if (id.equals("index") || avatar.equals("index")) return a.pc.indexAvatar(size);
+    for (JSONObject bot : Rules.rows(a.state, "bots"))
+      if (id.equals(bot.optString("id"))) return portrait(a, bot, size);
     if (avatar.startsWith("agent:")) return a.pc.avatar(avatar.substring(6), size);
-    return portrait(a, obj("id", id, "name", m.optString("name"), "avatar", avatar), size);
+    return portrait(a, m, size);
   }
 
   // The message list is rebuilt on selection. Animate only the new

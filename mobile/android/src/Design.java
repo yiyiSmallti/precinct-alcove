@@ -8,7 +8,6 @@ import android.graphics.drawable.*;
 import android.text.*;
 import android.view.*;
 import android.widget.*;
-import java.io.*;
 import java.time.*;
 import java.util.*;
 import java.util.function.*;
@@ -17,9 +16,11 @@ import org.json.*;
 // Layout and colors follow mobile/ios/AlcoveMobile/{Theme,MainTabs,Agents}.swift.
 final class Design {
   final MainActivity a;
+  final ContactPortraits portraits;
 
   Design(MainActivity a) {
     this.a = a;
+    portraits = new ContactPortraits(a);
   }
 
   int dp(int n) {
@@ -126,8 +127,6 @@ final class Design {
     return v;
   }
 
-  final Map<String, Bitmap> logos = new HashMap<>();
-
   static String key(String kind) {
     return RuntimeNames.key(kind);
   }
@@ -150,68 +149,12 @@ final class Design {
         : name.substring(0, name.offsetByCodePoints(0, 1)).toUpperCase(Locale.ROOT);
   }
 
-  // Index's own portrait, for her contact row, settings card and brand spots.
   View indexAvatar(int size) {
-    Bitmap logo = logos.get("index");
-    if (logo == null) {
-      try (InputStream src = a.getAssets().open("agents/index.png")) {
-        logo = BitmapFactory.decodeStream(src);
-        if (logo != null) logos.put("index", logo);
-      } catch (IOException ignored) {
-      }
-    }
-    View v;
-    if (logo != null) {
-      ImageView pic = new ImageView(a);
-      pic.setScaleType(ImageView.ScaleType.CENTER_CROP);
-      pic.setImageBitmap(logo);
-      pic.setBackground(a.shape(Color.WHITE, size));
-      pic.setClipToOutline(true);
-      v = pic;
-    } else {
-      v = center(indexName().substring(0, 1).toUpperCase(Locale.ROOT), size * 2 / 5, a.MUTED, true);
-      v.setBackground(a.shape(a.well, size / 4));
-    }
-    v.setLayoutParams(new LinearLayout.LayoutParams(dp(size), dp(size)));
-    return quiet(v);
+    return portraits.index(size);
   }
 
   View avatar(String kind, int size) {
-    String k = key(kind);
-    View v;
-    if (k.equals("index")) {
-      // The built-in executor as an executor: a neutral mark, not Index's face.
-      FrameLayout f = new FrameLayout(a);
-      f.setBackground(a.shape(a.well, size / 4));
-      int mark = size * 3 / 5;
-      f.addView(icon(R.drawable.ic_person, mark, a.MUTED),
-                new FrameLayout.LayoutParams(dp(mark), dp(mark), Gravity.CENTER));
-      v = f;
-    } else if (k.equals("shell") || k.equals("terminal")) {
-      v = icon(R.drawable.ic_terminal, size, 0xffe3e9ec);
-      a.pad(v, size / 4, size / 4);
-      v.setBackground(a.shape(0xff121a1f, size / 4));
-    } else {
-      if (k.matches("[a-z0-9_-]{1,40}") && !logos.containsKey(k)) {
-        try (InputStream src = a.getAssets().open("agents/" + k + ".png")) {
-          logos.put(k, BitmapFactory.decodeStream(src));
-        } catch (IOException ignored) {
-        }
-      }
-      if (logos.get(k) != null) {
-        ImageView pic = new ImageView(a);
-        pic.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        pic.setImageBitmap(logos.get(k));
-        pic.setBackground(a.shape(Color.WHITE, size / 4));
-        pic.setClipToOutline(true);
-        v = pic;
-      } else {
-        v = center(initial(kind), size * 2 / 5, a.MUTED, true);
-        v.setBackground(a.shape(a.well, size / 4));
-      }
-    }
-    v.setLayoutParams(new LinearLayout.LayoutParams(dp(size), dp(size)));
-    return quiet(v);
+    return portraits.executor(key(kind), size);
   }
 
   View project(String wid, String agent) {
@@ -271,11 +214,16 @@ final class Design {
         lastFilter = i;
       }
       backdrop.addView(highlight, new LinearLayout.LayoutParams(0, -1, 1));
-      TextView label = center(value ? tr("最近会话") : tr("按助手"), 14, selected ? a.BLUE : a.INK, true);
-      label.setSelected(selected);
-      label.setMinHeight(dp(48));
-      a.action(label, Color.TRANSPARENT, () -> { if (!selected) change.accept(value); });
-      a.grow(controls, label);
+      int ink = selected ? a.BLUE : a.INK;
+      LinearLayout tab = a.row();
+      tab.setGravity(Gravity.CENTER);
+      tab.addView(quiet(icon(value ? R.drawable.ic_clock : R.drawable.ic_group, 18, ink)));
+      gap(tab, 6);
+      tab.addView(center(value ? tr("最近会话") : tr("通讯录"), 14, ink, true));
+      tab.setSelected(selected);
+      tab.setMinimumHeight(dp(48));
+      a.action(tab, Color.TRANSPARENT, () -> { if (!selected) change.accept(value); });
+      a.grow(controls, tab);
     }
     a.fill(box, track);
   }
@@ -345,24 +293,16 @@ final class Design {
 
   void waiting(int pending) {
     LinearLayout row = a.row();
-    a.pad(row, 14, 0);
-    row.setMinimumHeight(dp(58));
-    a.action(
-        row,
-        a.well,
-        () -> {
-          a.workspace.group = 0;
-          a.switchTab(2);
-        });
-    row.setBackground(surface(tint(a.waitColor), 18));
-    row.addView(icon(R.drawable.ic_tray, 23, a.waitColor));
-    gap(row, 10);
-    a.grow(row, line(tr("%d 件事等你处理", pending), 15, a.INK, true));
-    row.addView(line(tr("去待办"), 13, a.waitColor, true));
+    row.setMinimumHeight(dp(48));
+    a.action(row, Color.TRANSPARENT, () -> {
+      a.workspace.group = 0;
+      a.switchTab(2);
+    });
+    a.grow(row, line(tr("%d 件事等你处理", pending), 14, a.waitColor, true));
+    row.addView(line(tr("去待办"), 14, a.BLUE, true));
     gap(row, 5);
-    row.addView(icon(R.drawable.ic_chevron, 14, a.subtle));
+    row.addView(icon(R.drawable.ic_chevron, 14, a.BLUE));
     a.fill(a.body, row);
-    a.gap(a.body, 12);
   }
 
   TextView badge(String label) {
@@ -402,7 +342,7 @@ final class Design {
     gap(row, 6);
     LinearLayout end = a.column();
     end.setGravity(Gravity.END);
-    if (running || !time.isEmpty()) {
+    if (badge.isEmpty() && (running || !time.isEmpty())) {
       TextView when = line(running ? tr("进行中") : time, 12, running ? a.BLUE : a.subtle, false);
       end.addView(time.contains("〉") && !running ? quiet(when) : when, -2, -2);
     }
@@ -411,7 +351,6 @@ final class Design {
       end.addView(new Orb(a, Orb.WORKING, a.dark), dp(16), dp(16));
     }
     if (!badge.isEmpty()) {
-      a.gap(end, 4);
       end.addView(badge(badge), -2, -2);
     }
     row.addView(end, -2, -2);
@@ -514,27 +453,43 @@ final class Design {
 
   void chatTitle(String wid, String sid, String caption) {
     String kind = agent(wid, sid);
-    // A conversation runs on an executor: the built-in one is shown as
-    // that, never as Index (her conversation is its own page).
-    boolean butler = key(kind).equals("index");
     a.header.addView(circle(R.drawable.ic_back, tr("返回"), a::back));
-    LinearLayout title = a.column(), top = a.row();
-    top.setGravity(Gravity.CENTER);
-    top.addView(avatar(kind, 19));
-    gap(top, 5);
-    TextView name = line(agentName(kind), 16, a.INK, true);
+    LinearLayout title = a.column();
+    title.setMinimumHeight(dp(48));
+    title.setGravity(Gravity.CENTER);
+    TextView name = center(sid.isEmpty() ? tr("新会话") : caption, 16, a.INK, true);
     heading(name);
-    top.addView(name);
-    top.addView(icon(R.drawable.ic_expand, 16, a.subtle));
-    a.fill(title, top);
-    a.gap(title, 1);
-    a.fill(
-        title, center((sid.isEmpty() ? "" : caption + " · ") + a.name(wid), 12, a.subtle, false));
+    Drawable arrow = a.getDrawable(R.drawable.ic_expand).mutate();
+    arrow.setTint(a.MUTED);
+    arrow.setBounds(0, 0, dp(16), dp(16));
+    name.setCompoundDrawablesRelative(null, null, arrow, null);
+    name.setCompoundDrawablePadding(dp(3));
+    title.addView(name, -2, -2);
+    a.gap(title, 2);
+    LinearLayout detail = a.row();
+    detail.setGravity(Gravity.CENTER);
+    TextView status = line("", 11, a.BLUE, true);
+    status.setTag("chat-status");
+    detail.addView(status, -2, -2);
+    detail.addView(avatar(kind, 16));
+    gap(detail, 4);
+    detail.addView(line(agentName(kind) + " · " + a.name(wid), 12, a.MUTED, false));
+    a.fill(title, detail);
     a.action(title, Color.TRANSPARENT, a.controls::chatOptions);
     a.grow(a.header, title);
+    chatStatus(sid);
     if (!sid.isEmpty()) desktopButton(true);
     if (sid.isEmpty()) a.header.addView(new Space(a), dp(48), 1);
-    else a.header.addView(circle(R.drawable.ic_options, tr("会话信息"), a.controls::chatOptions));
+    else if (!offersDesktop()) a.header.addView(circle(R.drawable.ic_options, tr("会话信息"), a.controls::chatOptions));
+  }
+
+  void chatStatus(String sid) {
+    TextView status = a.header.findViewWithTag("chat-status");
+    if (status == null || sid.isEmpty()) return;
+    String wait = a.workspace.waitLabel(a.project, sid);
+    String text = !wait.isEmpty() ? wait : a.running(sid) ? tr("进行中") : "";
+    status.setTextColor(wait.isEmpty() ? a.BLUE : a.waitColor);
+    status.setText(text.isEmpty() ? "" : text + "  ");
   }
 
   void newChat(LinearLayout box, String wid) {
@@ -588,10 +543,38 @@ final class Design {
     if (chat) a.fill(wrap, strip);
     MobileEffects.composer(a, row, field);
     if (prefs != null) row.addView(control(R.drawable.ic_options, tr("这次怎么做"), a.MUTED, prefs));
-    if (chat && a.offers(Capabilities.SEND_FILES, a.project))
-      row.addView(control(R.drawable.ic_attach, tr("添加附件"), a.MUTED, a.attachments::pick));
-    if (prefs == null)
+    if (chat && !a.workspace.terminal(a.session)) {
+      HorizontalScrollView tray = new HorizontalScrollView(a);
+      tray.setHorizontalScrollBarEnabled(false);
+      LinearLayout actions = a.row();
+      tray.addView(actions, -2, -2);
+      tray.setVisibility(View.GONE);
+      a.fill(wrap, tray);
+      ImageView toggle = control(R.drawable.ic_plus, tr("消息工具"), a.MUTED, () -> {});
+      Runnable close = () -> {
+        tray.setVisibility(View.GONE);
+        toggle.setRotation(0);
+        toggle.setContentDescription(tr("消息工具"));
+      };
+      toggle.setOnClickListener(v -> {
+        if (tray.getVisibility() == View.VISIBLE) close.run();
+        else {
+          tray.setVisibility(View.VISIBLE);
+          toggle.setRotation(45);
+          toggle.setContentDescription(tr("收起工具"));
+        }
+      });
+      if (a.offers(Capabilities.SEND_FILES, a.project)) {
+        actions.addView(a.button(tr("图片"), 0, a.BLUE, () -> { close.run(); a.attachments.pick(true); }));
+        actions.addView(a.button(tr("文件"), 0, a.BLUE, () -> { close.run(); a.attachments.pick(false); }));
+      }
+      actions.addView(a.button(tr("可视化回复"), 0, a.BLUE, () -> { close.run(); a.reader.prompt(); }));
+      if (prefs == null)
+        actions.addView(a.button(tr("运行方式"), 0, a.BLUE, () -> { close.run(); a.controls.settings(); }));
+      row.addView(toggle);
+    } else if (chat && prefs == null) {
       row.addView(control(R.drawable.ic_mode, tr("运行方式"), a.MUTED, a.controls::settings));
+    }
     a.grow(row, field);
     if (a.voice.available()) {
       ImageView mic = control(R.drawable.ic_mic, tr("语音输入"), a.MUTED, () -> a.voice.toggle(field));
@@ -621,6 +604,7 @@ final class Design {
               !typed && stop != null && !a.offline && a.session != null && a.running(a.session);
           boolean enabled = field.isEnabled() && (typed || cancelling);
           submit.setImageResource(cancelling ? R.drawable.ic_stop : R.drawable.ic_send);
+          a.pad(submit, cancelling ? 17 : 13, cancelling ? 17 : 13);
           submit.setContentDescription(cancelling ? tr("停止本轮") : tr("发送"));
           submit.setColorFilter(enabled ? a.onAccent : a.subtle);
           submit.setBackground(MobileEffects.submit(a, enabled, cancelling));

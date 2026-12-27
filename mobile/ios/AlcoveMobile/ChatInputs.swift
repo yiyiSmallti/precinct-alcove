@@ -9,6 +9,7 @@ struct ChatInputs: View {
     @Binding var text: String
     @Binding var files: [ChatFile]
     let address: ChatAddress
+    @Binding var expanded: Bool
     @State private var importing = false
     @State private var photo: PhotosPickerItem?
     @State private var speech = PhoneSpeech()
@@ -30,15 +31,15 @@ struct ChatInputs: View {
                     }
                 }
             }
-            HStack(spacing: 12) {
-                PhotosPicker(selection: $photo, matching: .images) { Label("图片", systemImage: "photo") }
-                Button("文件", systemImage: "paperclip") { importing = true }
-                voiceButton
-                if speech.phase != .idle { Button("取消") { speech.cancel() } }
-                Spacer(minLength: 0)
-                if count > 0 { Button("待发 \(count)") { outbox = true } }
+            if expanded || speech.phase != .idle {
+                ViewThatFits(in: .horizontal) {
+                    controls.fixedSize(horizontal: true, vertical: false)
+                    ScrollView(.horizontal, showsIndicators: false) { controls }
+                }
             }
-            .frame(minHeight: 40)
+            if count > 0 {
+                Button("待发 \(count)") { outbox = true }.frame(minHeight: 44)
+            }
             switch speech.phase {
             case .idle: EmptyView()
             case .starting: ProgressView()
@@ -49,7 +50,7 @@ struct ChatInputs: View {
         }
         .font(.footnote)
         .padding(.horizontal, 16)
-        .padding(.top, 6)
+        .padding(.top, expanded || !files.isEmpty ? 6 : 0)
         .tint(Pc.accent)
         .sheet(isPresented: $outbox) { NavigationStack { OutboxPanel() } }
         .onDisappear { speech.cancel() }
@@ -87,10 +88,23 @@ struct ChatInputs: View {
         }
     }
 
+    private var controls: some View {
+        HStack(spacing: 14) {
+            PhotosPicker(selection: $photo, matching: .images) { Label("图片", systemImage: "photo").frame(minHeight: 44) }
+            Button { importing = true } label: { Label("文件", systemImage: "paperclip").frame(minHeight: 44) }
+            voiceButton.frame(minHeight: 44)
+            if speech.phase != .idle { Button("取消") { speech.cancel() }.frame(minHeight: 44) }
+            VisualMenu(draft: $text)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Pc.accent)
+    }
+
     private func add(_ file: ChatFile) throws {
         var value = ChatDraft(text, files: files)
         try value.add(file)
         files = value.files
+        expanded = false
     }
 
     @ViewBuilder private var voiceButton: some View {

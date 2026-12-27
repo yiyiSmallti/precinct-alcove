@@ -491,10 +491,12 @@ final class Connection implements Link.Screen {
     loading = true;
     JSONObject ask = chat == null ? null : chat.ask(wid, sid);
     boolean first = !fresh, full = a.full();
+    ContactFaces.Photos photos = state ? new ContactFaces.Photos(a.state, r.desktop.optString("id")) : null;
     a.io.execute(
         () -> {
           try {
-            JSONObject snap = state ? r.call("snapshot", null) : null;
+            JSONObject snap = photos == null ? null : r.call("snapshot", photos.request());
+            if (snap != null) photos.restore(snap);
             boolean mayWrite = snap != null && "full".equals(snap.optString("role"));
             Capabilities found =
                 snap == null || r.transport.equals("demo") || !first && mayWrite == full
@@ -575,6 +577,7 @@ final class Connection implements Link.Screen {
       }
     fresh = true;
     remember(snap);
+    a.workspace.botChanged();
     a.loadRooms();
     if (!a.demo()) link.seen(snap);
     a.controls.updateSignal();

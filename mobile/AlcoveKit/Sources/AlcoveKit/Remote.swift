@@ -314,6 +314,16 @@ public final class RemoteSession: @unchecked Sendable {
         return try await rpc.call("remote.push.register", Registration(token: token, mute: mute), as: Reply.self).filters == true
     }
 
+    /// Only the foreground app asks for photos. Keep this request's own
+    /// cache, even if another refresh finishes before the response.
+    public func snapshot(withContactsFrom previous: RemoteSnapshot?) async throws -> RemoteSnapshot {
+        struct Request: Encodable { let avatarTags: [String: String] }
+        let photos = ContactPhotos(previous?.device.deviceId == peer.deviceID ? previous?.bots ?? [] : [])
+        var fresh = try await rpc.call(RemoteMethod.snapshot, Request(avatarTags: photos.tags), as: RemoteSnapshot.self)
+        if fresh.device.deviceId == peer.deviceID { photos.restore(into: &fresh.bots) }
+        return fresh
+    }
+
     public func snapshot() async throws -> RemoteSnapshot {
         try await rpc.call(RemoteMethod.snapshot, Optional<RPCConnection.Empty>.none, as: RemoteSnapshot.self)
     }

@@ -2,6 +2,18 @@
 
 iOS 与 Android 在现有加密连接上使用这些 JSON-RPC 方法。方法名区分大小写，空参数用 {}。所有项目操作都传 workspaceId，宿主只解析已登记的个人项目。只读设备可调用下表标记为「读」的方法。其余操作需要完全控制，宿主拒绝其他身份。修改成功默认返回 `{"ok":true}`，失败返回 RPC 错误，不能以空列表代替错误。
 
+## 通讯录头像
+
+iOS 和 Android 在前台调用 `remote.snapshot` 时随请求传 `avatarTags`。首次传空对象，之后传当前电脑上已缓存的助手 ID 和图片标识。省略这个参数时，电脑不传图片。返回的 `bots` 里，当前电脑的本地助手有上传头像时带 `avatarTag`。图片有变化时再带 `avatarPNG`，内容为 96 × 96 的 PNG，经 Base64 编码。每次快照最多传 768 KiB 的原始缩略图，余下的在后续刷新中补齐。没有标识就不复用旧图。电脑、助手、归属设备和标识一致才会复用。群聊按成员 ID 复用联系人头像。
+
+没有上传头像时，手机显示电脑端绘制的静态图。两端共用 `ios/AlcoveMobile/ContactFaces.png` 和同名 JSON 索引。电脑端调整头像、配色或执行者目录后，在仓库根目录运行以下命令更新两份资源。
+
+```sh
+ALCOVE_UPDATE_CONTACT_FACES=1 go test ./internal/shell -run '^TestMobileContactFaces$' -count=1
+```
+
+## 远程操作方法
+
 | 方法 | 权限 | 其他参数 | 返回值和约定 |
 | --- | --- | --- | --- |
 | remote.files.list | 读 | path | entries 数组，每项包含 path、directory、size。根目录传空字符串，路径以 / 分隔，不跟随链接，不显示点开头的文件和目录 |

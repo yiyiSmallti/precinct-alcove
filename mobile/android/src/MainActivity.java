@@ -1179,7 +1179,13 @@ public final class MainActivity extends Activity {
   // False when what is being typed kept it as it was.
   boolean home(boolean reset) {
     int y = reset ? 0 : scroll.getScrollY();
+    if (!reset && workspace.searching && workspace.updateSearch != null
+        && session == null && project == null && tab == 0) {
+      workspace.updateSearch.run();
+      return true;
+    }
     if (!reset && (workspace.typing() || workspace.searching || voice.listening())) return false;
+    workspace.updateSearch = null;
     conversation.leave();
     input = code = null;
     updateSend = null;
@@ -1205,7 +1211,12 @@ public final class MainActivity extends Activity {
       dot.setTranslationZ(dp(3));
       profile.addView(dot, lp);
       header.addView(profile);
-      grow(header, new Space(this));
+      if (tab == 0) {
+        TextView heading = pc.line(tr(TABS[tab]), 19, INK, true);
+        pc.heading(heading);
+        pad(heading, 10, 0);
+        grow(header, heading);
+      } else grow(header, new Space(this));
       if (tab != 2) {
         if (tab == 0) pc.desktopButton(false);
         header.addView(
@@ -1224,11 +1235,13 @@ public final class MainActivity extends Activity {
           header.addView(b);
         }
       }
-      TextView title = pc.line(tr(TABS[tab]), 28, INK, true);
-      pc.heading(title);
-      title.setTypeface(Typeface.DEFAULT_BOLD);
-      fill(body, title);
-      gap(body, 14);
+      if (tab != 0) {
+        TextView title = pc.line(tr(TABS[tab]), 28, INK, true);
+        pc.heading(title);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        fill(body, title);
+        gap(body, 14);
+      }
     }
     if (!full()) label(body, tr("当前连接只有查看权限"));
     if (cached())

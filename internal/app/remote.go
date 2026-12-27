@@ -598,7 +598,15 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 	case mesh.MethodSnapshot:
 		snap, err := a.BuildSnapshot(peer.Role)
 		if err == nil && snap != nil {
-			a.withOrg(snap, peer, params)
+			var req mesh.SnapshotRequest
+			if len(params) > 0 {
+				_ = json.Unmarshal(params, &req)
+			}
+			// Only the local contacts in this snapshot may supply photos.
+			if req.AvatarTags != nil {
+				a.contactThumbnails(snap.Bots, req.AvatarTags)
+			}
+			a.withOrg(snap, peer, req)
 		}
 		return snap, err
 

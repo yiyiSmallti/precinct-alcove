@@ -154,7 +154,7 @@ private struct ProjectContactRow: View {
 
     var body: some View {
         let tasks = model.tasks(in: workspace)
-        let waiting = tasks.filter { model.waiting($0.id) }.count
+        let waiting = tasks.filter { model.waiting($0.id, in: workspace) }.count
         let running = tasks.filter { model.isRunning($0.id) }.count
         ContactRow(title: model.place(workspace), subtitle: tasks.isEmpty ? (model.workspace(workspace)?.dir ?? "") : String(localized: "\(tasks.count) 个会话 · \(When.ago(tasks.first?.updatedAt))")) {
             ProjectAvatar(workspace: workspace, size: 46)
@@ -276,7 +276,7 @@ struct ProjectPage: View {
         let w = model.workspace(workspace)
         let isScratch = workspace == model.scratchID
         let tasks = model.tasks(in: workspace)
-        let visible = activityFilter.map { filter in tasks.filter { filter.matches($0, in: model) } } ?? tasks
+        let visible = activityFilter.map { filter in tasks.filter { filter.matches($0, workspace: workspace, in: model) } } ?? tasks
         ContactPage(title: model.place(workspace), detail: w?.dir ?? "",
                     conversations: visible.map { (workspace: workspace, task: $0) },
                     showWhere: false, canStart: false, start: {}, open: nav.open,
@@ -284,7 +284,7 @@ struct ProjectPage: View {
             ProjectAvatar(workspace: workspace, size: 72)
         } actions: {
             ProjectTools(workspace: workspace)
-            ProjectOverview(tasks: tasks, filter: $activityFilter)
+            ProjectOverview(workspace: workspace, tasks: tasks, filter: $activityFilter)
         }
         .safeAreaInset(edge: .bottom) {
             if !model.readOnly {

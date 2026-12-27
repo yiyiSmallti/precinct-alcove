@@ -181,15 +181,21 @@ struct RoomAvatar: View {
     }
 }
 
-/// One member's face: the assistant's portrait, a local coding CLI's
-/// logo, a stone the desktop named, or a stable portrait of its own.
+/// Prefer the current contact, including its photo and local agent badge.
 struct RoomMemberFace: View {
+    @Environment(AppModel.self) private var model
     var member: RoomMember
     var size: CGFloat = 50
 
     var body: some View {
-        if member.avatar == "index" || member.id == "index" {
+        if member.id == RoomMention.everyone.id {
+            Image(systemName: "person.3.fill")
+                .font(.system(size: size * 0.70, weight: .medium))
+                .frame(width: size, height: size).accessibilityHidden(true)
+        } else if member.avatar == "index" || member.id == "index" {
             AgentAvatar(agent: AgentContact(kind: Permission.indexKind, title: member.name, runtime: nil), size: size)
+        } else if let bot = model.bot(id: member.id) {
+            BotAvatar(bot: bot, size: size)
         } else {
             BotAvatar(bot: BotSummary(id: member.id, name: member.name, signature: nil, avatar: member.avatar,
                                       source: (member.avatar ?? "").hasPrefix("agent:") ? "local-agent" : "self",
@@ -206,7 +212,6 @@ struct RoomMemberFace: View {
 struct RoomChatPage: View {
     @Environment(AppModel.self) private var model
     var roomID: String
-    @State private var opened = false
     @State private var draft = ""
     @State private var sending = false
     @State private var mention: (start: Int, word: String)?
@@ -246,51 +251,41 @@ struct RoomChatPage: View {
 
     var body: some View {
         let r = room
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    if posts.isEmpty && outbox.isEmpty && model.roomHistoryLoading.contains(roomID) {
-                        ProgressView().frame(maxWidth: .infinity).padding(.top, 36)
-                    } else if posts.isEmpty && outbox.isEmpty {
-                        Text("还没有消息，发一条开始吧")
-                            .font(.footnote).foregroundStyle(Pc.ink3)
-                            .frame(maxWidth: .infinity).padding(.top, 36)
-                    }
-                    ForEach(posts) { p in
-                        RoomPostBubble(post: p, members: r?.roster ?? [])
-                            .id(p.id)
-                    }
-                    ForEach(outbox) { item in
-                        RoomOutboxBubble(item: item,
-                                         retry: { submit { await model.retryRoom(item, in: roomID) } },
-                                         drop: { model.dropRoom(item, in: roomID) })
-                            .id("outbox-" + item.id)
-                    }
-                    Color.clear.frame(height: 1).id("room-bottom")
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
+        MessageHistory(latest: outbox.last.map { "outbox-" + $0.id } ?? posts.last?.id,
+                       sentByMe: !outbox.isEmpty || posts.last?.isMine == true, focused: focused) {
+            await model.refresh()
+            await model.loadRoomHistory(roomID)
+        } messages: {
+            if posts.isEmpty && outbox.isEmpty && model.roomHistoryLoading.contains(roomID) {
+                ProgressView().frame(maxWidth: .infinity).padding(.top, 36)
+            } else if posts.isEmpty && outbox.isEmpty {
+                Text("还没有消息，发一条开始吧")
+                    .font(.footnote).foregroundStyle(Pc.ink3)
+                    .frame(maxWidth: .infinity).padding(.top, 36)
             }
-            .scrollDismissesKeyboard(.interactively)
-            .background(Pc.paper.ignoresSafeArea())
-            .refreshable {
-                await model.refresh()
-                await model.loadRoomHistory(roomID)
+            ForEach(posts) { p in
+                RoomPostBubble(post: p, members: r?.roster ?? [])
+                    .id(p.id)
             }
-            .onChange(of: posts.last?.id) {
-                withAnimation(.snappy) { proxy.scrollTo("room-bottom", anchor: .bottom) }
-            }
-            .onChange(of: outbox.last?.id) {
-                withAnimation(.snappy) { proxy.scrollTo("room-bottom", anchor: .bottom) }
-            }
-            .onAppear {
-                guard !opened else { return }
-                opened = true
-                DispatchQueue.main.async { proxy.scrollTo("room-bottom", anchor: .bottom) }
+            ForEach(outbox) { item in
+                RoomOutboxBubble(item: item,
+                                 retry: { submit { await model.retryRoom(item, in: roomID) } },
+                                 drop: { model.dropRoom(item, in: roomID) })
+                    .id("outbox-" + item.id)
             }
         }
         .modifier(ConversationDesktop())
         .navigationTitle(r?.name ?? String(localized: "群聊"))
+        .toolbar {
+            if let r {
+                ToolbarItem(placement: .principal) {
+                    HStack(spacing: 6) {
+                        RoomAvatar(room: r, size: 28)
+                        Text(r.name).font(.headline).lineLimit(1)
+                    }
+                }
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         // Pinned above the messages, so 继续 and 看过了，继续 are in view
@@ -420,16 +415,10 @@ struct RoomPostBubble: View {
     var body: some View {
         if post.isMine {
             VStack(alignment: .trailing, spacing: 4) {
-                Text(post.text)
-                    .font(ChatStyle().body)
-                    .foregroundStyle(Pc.onAccent)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .background(Pc.accent, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                UserBubble(text: post.text)
                 if let at = post.at { Text(When.ago(at)).font(.caption2).foregroundStyle(Pc.ink3) }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
-            .padding(.leading, 44)
             .accessibilityElement(children: .combine)
             .accessibilityLabel(String(localized: "我：\(post.text)"))
         } else {
@@ -446,12 +435,9 @@ struct RoomPostBubble: View {
                             .font(.footnote).foregroundStyle(Pc.danger).textSelection(.enabled)
                     } else {
                         AssistantText(text: post.text, streaming: false)
-                            .padding(.horizontal, 14).padding(.vertical, 10)
-                            .background(Pc.raised, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }
                 }
             }
-            .padding(.trailing, 44)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
             .accessibilityLabel(String(localized: "\(post.sender)：\(post.text)"))

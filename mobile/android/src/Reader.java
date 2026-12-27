@@ -98,9 +98,6 @@ final class Reader {
       case Turns.USER:
         user(v, r.text);
         break;
-      case Turns.HEAD:
-        head(v, !r.text.isEmpty());
-        break;
       case Turns.TOOLS:
         tools(v, r, was != null && was.getTag() instanceof Boolean && (Boolean) was.getTag());
         break;
@@ -234,7 +231,7 @@ final class Reader {
     return true;
   }
 
-  private void user(LinearLayout v, String text) {
+  void user(LinearLayout v, String text) {
     TextView bubble = a.text(text, a.prefs.chatSize(), a.INK, false);
     if (!WebLinks.find(text).isEmpty()) {
       bubble.setText(linked(text));
@@ -256,53 +253,46 @@ final class Reader {
     v.addView(bubble, lp);
   }
 
-  private void head(LinearLayout v, boolean waiting) {
-    Design pc = a.pc;
-    String agent = pc.agent(a.project, a.session);
-    boolean butler = Design.key(agent).equals("index");
-    LinearLayout head = a.row();
-    head.addView(butler ? pc.indexAvatar(21) : pc.avatar(agent, 21));
-    pc.gap(head, 5);
-    TextView name = pc.line(butler ? pc.indexName() : pc.agentName(agent), 15, a.INK, true);
-    pc.heading(name);
-    head.addView(name);
-    if (waiting) {
-      pc.gap(head, 6);
-      head.addView(pc.line(tr("等你处理"), 12, a.waitColor, true));
-    }
-    a.fill(v, head);
-    a.gap(v, 11);
-  }
-
   private void tools(LinearLayout v, Turns.Row r, boolean open) {
     LinearLayout tools = a.column();
     tools.setBackground(a.shape(a.well, 12));
     a.pad(tools, 9, 4);
-    boolean done = true;
+    boolean done = true, failed = false;
+    Map<String, Integer> counts = new LinkedHashMap<>();
     for (JSONObject e : r.entries) {
-      tool(tools, e);
       done &= e.optBoolean("done");
+      failed |= e.optBoolean("isError");
+      String name = Turns.toolLabel(e.optString("toolName", tr("工具")));
+      counts.put(name, counts.getOrDefault(name, 0) + 1);
     }
     v.setTag(open);
-    if (done && r.entries.size() > 3) {
-      TextView toggle =
-          a.button(tr("做了 ") + r.entries.size() + tr(" 步"), a.well, a.MUTED, () -> {});
-      Runnable draw =
-          () -> {
-            boolean now = (Boolean) v.getTag();
-            tools.setVisibility(now ? View.VISIBLE : View.GONE);
-            a.pc.state(toggle, now ? tr("已展开") : tr("已收起"));
-          };
-      toggle.setOnClickListener(
-          x -> {
-            v.setTag(!(Boolean) v.getTag());
-            draw.run();
-          });
+    if (done && r.entries.size() > 1) {
+      LinearLayout toggle = a.row();
+      toggle.setMinimumHeight(a.dp(48));
+      List<String> names = new ArrayList<>();
+      for (Map.Entry<String, Integer> count : counts.entrySet())
+        names.add(count.getKey() + (count.getValue() > 1 ? " ×" + count.getValue() : ""));
+      TextView summary = a.pc.line(String.join(" · ", names), 14, a.MUTED, false);
+      a.grow(toggle, summary);
+      if (failed) toggle.addView(a.pc.line(tr("有失败"), 12, a.RED, true));
+      ImageView arrow = a.pc.icon(R.drawable.ic_expand, 18, a.MUTED);
+      toggle.addView(arrow);
+      Runnable draw = () -> {
+        boolean now = (Boolean) v.getTag();
+        if (now && tools.getChildCount() == 0) for (JSONObject e : r.entries) tool(tools, e);
+        tools.setVisibility(now ? View.VISIBLE : View.GONE);
+        arrow.setRotation(now ? 180 : 0);
+        a.pc.state(summary, now ? tr("已展开") : tr("已收起"));
+      };
+      a.action(toggle, 0, () -> {
+        v.setTag(!(Boolean) v.getTag());
+        draw.run();
+      });
       draw.run();
       a.fill(v, toggle);
-    }
+    } else for (JSONObject e : r.entries) tool(tools, e);
     a.fill(v, tools);
-    a.gap(v, 13);
+    a.gap(v, 10);
   }
 
   void tool(LinearLayout box, JSONObject e) {
@@ -335,7 +325,7 @@ final class Reader {
     a.pc.gap(row, 9);
     a.grow(
         row,
-        a.pc.line(name + "   " + detail, 13, e.optBoolean("isError") ? a.RED : a.MUTED, false));
+        a.pc.line(Turns.toolLabel(name) + "   " + detail, 13, e.optBoolean("isError") ? a.RED : a.MUTED, false));
     row.addView(a.pc.icon(R.drawable.ic_chevron, 15, a.subtle));
     a.fill(box, row);
     a.action(

@@ -305,10 +305,12 @@ extension AppModel {
     }
 
     /// How a conversation waits on the user, if it does.
-    func waitLabel(_ sessionID: String) -> String? {
-        if approvals.contains(where: { $0.request.sessionId == sessionID }) { return String(localized: "待确认") }
-        if questions.contains(where: { $0.request.sessionId == sessionID }) { return String(localized: "待回答") }
-        if terminalInfo(sessionID)?.needsTerminal == true { return String(localized: "终端等待") }
+    func waitLabel(_ sessionID: String, in workspace: String) -> String? {
+        if approvals.contains(where: { $0.workspaceId == workspace && $0.request.sessionId == sessionID }) { return String(localized: "待确认") }
+        if questions.contains(where: { $0.workspaceId == workspace && $0.request.sessionId == sessionID }) { return String(localized: "待回答") }
+        if let terminal = terminalInfo(sessionID), terminal.workspaceId == workspace, terminal.needsTerminal == true {
+            return String(localized: "终端等待")
+        }
         return nil
     }
 
@@ -352,12 +354,17 @@ struct ChatRow: View {
     var workspace: String
     var task: TaskMeta
     var showWhere = true
+    var compact = false
 
     var body: some View {
         let running = model.isRunning(task.id)
-        let wait = model.waitLabel(task.id)
+        let wait = model.waitLabel(task.id, in: workspace)
         HStack(spacing: 12) {
-            ChatAvatar(workspace: workspace, task: task)
+            if compact {
+                AgentAvatar(agent: model.executorContact(workspace, task), size: 36)
+            } else {
+                ChatAvatar(workspace: workspace, task: task)
+            }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(task.title.isEmpty ? String(localized: "新会话") : task.title)
@@ -365,22 +372,28 @@ struct ChatRow: View {
                         .foregroundStyle(Pc.ink)
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    Text(running ? String(localized: "进行中") : When.ago(task.updatedAt))
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(running ? Pc.accent : Pc.ink3)
+                    if wait == nil {
+                        Text(running ? String(localized: "进行中") : When.ago(task.updatedAt))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(running ? Pc.accent : Pc.ink3)
+                    }
                 }
                 HStack(spacing: 6) {
-                    Text(subtitle).font(.subheadline).foregroundStyle(Pc.ink3).lineLimit(1)
+                    Text(subtitle).font(compact ? .footnote : .subheadline).foregroundStyle(Pc.ink2).lineLimit(1)
                     Spacer(minLength: 4)
-                    if let wait {
-                        StatusChip(text: wait, tone: .waiting)
-                    } else if running {
+                    if wait == nil && running {
                         StatusMark(tone: .running, size: 12)
                     }
                 }
             }
+            if let wait {
+                Text(wait).foregroundStyle(Pc.wait).font(.footnote.weight(.semibold))
+                    .fixedSize(horizontal: true, vertical: false)
+                Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
+                    .foregroundStyle(Pc.ink3).accessibilityHidden(true)
+            }
         }
-        .padding(.vertical, 10)
+        .padding(.vertical, compact ? 8 : 10)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }

@@ -419,6 +419,13 @@ final class Strings {
     put("我先看看现在的校验逻辑。", "Let me look at the current validation first.");
     put("登录页输入 a@b 这种邮箱也能通过校验，帮我修一下。", "The login page accepts emails like a@b. Please fix it.");
     put("读取文件", "Read file");
+    put("写入文件", "Write file");
+    put("查看目录", "List folder");
+    put("搜索", "Search");
+    put("子代理", "Subagent");
+    put("访问网页", "Visit page");
+    put("操作网页", "Interact with page");
+    put("提交计划", "Submit plan");
     put("修改文件", "Edit file");
     put("已修改 src/login.ts（+4 −1）", "Edited src/login.ts (+4 −1)");
     put(
@@ -748,11 +755,18 @@ final class Strings {
     put("未命名会话", "Untitled chat");
     put("已结束", "Done");
     put("搜索会话、项目或助手", "Search chats, projects or assistants");
-    put("按助手", "By assistant");
+    put("没有匹配的会话或助手", "No matching chats or assistants");
+    put("通讯录", "Contacts");
+    put("全部项目", "All projects");
+    put("还没有会话", "No chats yet");
+    put("待按键", "Input needed");
+    put("有失败", "Some failed");
+    put("收起工具", "Hide tools");
+    put("消息工具", "Message tools");
     put("最近会话", "Recent");
     put("开始新会话", "Start a new chat");
     put("请先创建项目", "Create a project first");
-    put("%s 的会话", "%s chats");
+    put("%s的会话", "%s chats");
     put("全部会话", "All chats");
     put("助手  ", "Assistants  ");
     put("成员正在回复", "Members are replying");

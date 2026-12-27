@@ -1,5 +1,7 @@
 package cloud.precinct.alcovego;
 
+import static cloud.precinct.alcovego.Strings.tr;
+
 import java.util.*;
 import org.json.*;
 
@@ -9,13 +11,33 @@ final class Turns {
   static final int EARLIER = 0,
       NOTICE = 1,
       USER = 2,
-      HEAD = 3,
       TOOLS = 4,
       REPLY = 5,
       NOTE = 6,
       ACTIONS = 7,
       STEPS = 8,
       NOW = 9;
+
+  // Match ToolVerb on iOS. Keep unfamiliar tool names visible, and the
+  // exact call in the details, even when multiple calls share one label.
+  static String toolLabel(String tool) {
+    switch (tool.toLowerCase(Locale.ROOT)) {
+      case "bash": case "shell": case "exec": case "exec_command":
+      case "run": case "terminal": case "command": return tr("运行命令");
+      case "read": case "read_file": case "view": case "cat": return tr("读取文件");
+      case "write": case "write_file": case "create": case "create_file": return tr("写入文件");
+      case "edit": case "multiedit": case "apply_patch": case "patch":
+      case "str_replace": case "edit_file": return tr("修改文件");
+      case "ls": case "list": case "list_dir": case "list_directory": case "glob": return tr("查看目录");
+      case "grep": case "search": case "find": case "rg": case "search_files": return tr("搜索");
+      case "task": case "agent": case "subagent": case "spawn_agent": return tr("子代理");
+      case "fetch": case "web_fetch": case "webfetch": case "web_search":
+      case "websearch": case "browse": case "navigate": case "open_url": return tr("访问网页");
+      case "click": case "type": case "press": case "key": case "scroll": case "hover": return tr("操作网页");
+      case "exit_plan_mode": return tr("提交计划");
+      default: return tool;
+    }
+  }
 
   static final class Row {
     final int type;
@@ -64,9 +86,8 @@ final class Turns {
     return print;
   }
 
-  static List<Row> of(List<JSONObject> entries, boolean running, boolean waiting) {
+  static List<Row> of(List<JSONObject> entries, boolean running) {
     List<Row> rows = new ArrayList<>();
-    boolean start = true;
     int n = entries.size();
     for (int i = 0; i < n; i++) {
       JSONObject e = entries.get(i);
@@ -75,11 +96,8 @@ final class Turns {
       if (!tool && text.trim().isEmpty()) continue;
       if (kind.equals("user")) {
         rows.add(new Row(USER, text));
-        start = true;
         continue;
       }
-      if (start) rows.add(new Row(HEAD, waiting ? "waiting" : ""));
-      start = false;
       if (tool) {
         int first = i;
         boolean done = e.optBoolean("done");

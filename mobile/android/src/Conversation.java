@@ -74,7 +74,7 @@ final class Conversation {
                 : tr("继续说…"));
     a.input.setText(a.mail.draft(a.draftKey()));
     a.input.setSelection(a.input.length());
-    jump();
+    new ChatScroll(a, a.scroll, a.body, a.bottom);
     a.composer =
         a.pc.composer(
             a.input,
@@ -99,20 +99,6 @@ final class Conversation {
           },
           180);
     }
-  }
-
-  private void jump() {
-    ScrollView scroll = a.scroll;
-    ImageView jump =
-        a.pc.circle(R.drawable.ic_expand, tr("回到最新"), () -> scroll.fullScroll(View.FOCUS_DOWN));
-    LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(a.dp(48), a.dp(48));
-    at.gravity = Gravity.END;
-    at.rightMargin = a.dp(16);
-    a.bottom.addView(jump, at);
-    jump.setVisibility(View.GONE);
-    scroll.setOnScrollChangeListener(
-        (v, x, y, oldX, oldY) ->
-            jump.setVisibility(below(scroll, a.body) > a.dp(110) ? View.VISIBLE : View.GONE));
   }
 
   private static int below(ScrollView scroll, View body) {
@@ -209,7 +195,7 @@ final class Conversation {
           new Turns.Row(Turns.NOTICE, tr("离线数据 · %s保存在手机上，只有最近的内容", Strings.ago(age))));
     } else if (transcript.earlier()) plan.add(new Turns.Row(Turns.EARLIER, ""));
     if (shown.isEmpty()) plan.add(new Turns.Row(Turns.NOTICE, tr("暂无已保存的对话，稍后刷新查看。")));
-    plan.addAll(Turns.of(shown, running, needs));
+    plan.addAll(Turns.of(shown, running));
     List<JSONObject> steps = Turns.steps(shown);
     if (!steps.isEmpty()) plan.add(new Turns.Row(Turns.STEPS, "", steps, false));
     if (running && !needs) plan.add(new Turns.Row(Turns.NOW, String.valueOf(Orb.now(shown))));
@@ -223,10 +209,11 @@ final class Conversation {
       if (a.session.equals(task.optString("id")) && MainActivity.locked(task)) writable = false;
     a.composer.setVisibility(writable ? View.VISIBLE : View.GONE);
     a.updateSend.run();
+    a.pc.chatStatus(a.session);
     if (a.session.isEmpty() || history == null) return;
     long from = SystemClock.elapsedRealtime();
     boolean running = a.remote != null && a.running(a.session);
-    List<Turns.Row> plan = plan(running, a.workspace.needs(a.session));
+    List<Turns.Row> plan = plan(running, !a.workspace.waitLabel(a.project, a.session).isEmpty());
     List<String> now = new ArrayList<>();
     for (Turns.Row r : plan) now.add(r.print);
     String ask = requests.print(a.project, a.session) + writable + a.full();
@@ -376,7 +363,7 @@ final class Conversation {
     List<JSONObject> entries = t.shown();
     entries.removeIf(Turns::streaming);
     StringBuilder all = new StringBuilder(task.optString("title"));
-    for (Turns.Row r : Turns.of(entries, false, false)) all.append(r.print);
+    for (Turns.Row r : Turns.of(entries, false)) all.append(r.print);
     String print = Rows.print(all.toString());
     if (print.equals(kept)) return;
     kept = print;
@@ -566,5 +553,9 @@ final class Conversation {
 
   void requests(LinearLayout target) {
     requests.show(target);
+  }
+
+  void botRequests(LinearLayout target, String bot) {
+    requests.show(target, bot);
   }
 }
