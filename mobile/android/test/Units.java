@@ -835,8 +835,10 @@ public class Units {
     t.toggle();
     same(t.wholeScale(), t.scale);
 
-    // Upright fills the height: sideways pans, up and down scrolls.
+    // When zoomed to fill: sideways pans, up and down scrolls.
     t.resize(1500, 1000, 400, 700);
+    same(true, t.whole);
+    t.toggle();
     same(.7, t.scale);
     double left = t.left;
     t.began(at(200, 400), 10000);

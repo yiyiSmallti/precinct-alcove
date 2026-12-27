@@ -54,6 +54,27 @@ final class ScreenTouchTests: XCTestCase {
         }
     }
 
+    func testPadEdgeScrollNeverClicksOrMovesThePointer() {
+        var t = touch(upright, .trackpad)
+        t.viewport.resize(area: upright, padHeight: 116)
+        t.padArea = t.viewport.padFrame
+        let edge = CGPoint(x: t.padArea.maxX - 12, y: t.padArea.midY)
+        let cursor = t.cursor
+        _ = t.began([edge], at: 1)
+        XCTAssertTrue(t.tick(at: 1.8).isEmpty)
+        XCTAssertTrue(t.ended(left: 0, at: 2).isEmpty)
+        _ = t.began([edge], at: 3)
+        let drag = t.moved([CGPoint(x: edge.x - 48, y: edge.y - 24)], at: 3.1)
+        XCTAssertEqual(kinds(drag), ["scroll"])
+        XCTAssertEqual(drag.first?.deltaX, 0)
+        XCTAssertEqual(drag.first?.deltaY, -24 / t.viewport.scale)
+        XCTAssertTrue(t.ended(left: 0, at: 3.3).isEmpty)
+        XCTAssertEqual(t.cursor, cursor)
+        // Below the pad the mouse row handles clicks exclusively.
+        _ = t.began([CGPoint(x: edge.x, y: t.padArea.maxY + 6)], at: 4)
+        XCTAssertTrue(t.ended(left: 0, at: 4.1).isEmpty)
+    }
+
     func testOneFingerOnThePadAndOneOnThePictureCannotRightClick() {
         var t = touch(sideways, .trackpad)
         t.padArea = CGRect(x: 16, y: 418, width: 380, height: 164)
@@ -102,19 +123,129 @@ final class ScreenTouchTests: XCTestCase {
 
     func testShortcutLayouts() {
         XCTAssertTrue(ScreenKeyLayout.general.actions.isEmpty)
-        XCTAssertEqual(ScreenKeyLayout.browser.actions.map(\.code), [33, 30, 37, 15])
+        XCTAssertEqual(ScreenKeyLayout.browser.actions.map(\.code), [33, 30, 37, 15, 17])
+        XCTAssertTrue(ScreenKeyLayout.browser.actions.allSatisfy { $0.modifiers == MacKey.command })
         XCTAssertEqual(ScreenKeyLayout.terminal.actions.first?.modifiers, MacKey.control)
     }
 
     func testStartingFit() {
-        let tall = ScreenViewport(content: mac, area: upright)
-        XCTAssertEqual(tall.fit, .fill)
+        var tall = ScreenViewport(content: mac, area: upright)
+        XCTAssertEqual(tall.fit, .whole)
+        XCTAssertEqual(tall.frame.width, 400, accuracy: 0.01)
+        XCTAssertFalse(tall.overflowsX)
+        tall.show(.fill)
         XCTAssertEqual(tall.frame.height, 700, accuracy: 0.01)
         XCTAssertTrue(tall.overflowsX)
         XCTAssertFalse(tall.overflowsY)
         let wide = ScreenViewport(content: mac, area: sideways)
         XCTAssertEqual(wide.fit, .whole)
         XCTAssertEqual(wide.frame, CGRect(x: 110, y: 0, width: 600, height: 400))
+    }
+
+    func testFirstLayoutIsCenteredRegardlessOfArrivalOrder() {
+        let desktop = CGSize(width: 1920, height: 1080)
+        let room = CGRect(x: 0, y: 114, width: 430, height: 496)
+        let temporary = CGRect(x: 0, y: 114, width: 430, height: 320)
+        let first = ScreenViewport(content: desktop, area: room)
+        XCTAssertEqual(first.frame.midX, room.midX, accuracy: 0.01)
+        XCTAssertEqual(first.frame.midY, room.midY, accuracy: 0.01)
+        XCTAssertEqual(first.frame.width, room.width, accuracy: 0.01)
+        XCTAssertEqual(first.frame.width / first.frame.height, 16.0 / 9, accuracy: 0.001)
+        var late = ScreenViewport(content: .zero, area: .zero)
+        late.resize(area: temporary)
+        late.resize(content: desktop)
+        late.resize(area: room)
+        XCTAssertEqual(late, first)
+        var early = ScreenViewport(content: desktop, area: .zero)
+        early.resize(area: room)
+        XCTAssertEqual(early, first)
+
+        late.show(.fill)
+        late.resize(area: temporary)
+        late.resize(area: room)
+        XCTAssertEqual(late.fit, .fill)
+        XCTAssertEqual(late.frame.height, room.height, accuracy: 0.01)
+        XCTAssertEqual(late.frame.midX, room.midX, accuracy: 0.01)
+        let portrait = ScreenViewport(content: CGSize(width: 540, height: 1050), area: room)
+        XCTAssertEqual(portrait.fit, .whole)
+        XCTAssertFalse(portrait.overflowsY)
+    }
+
+    func testPadFollowsTheUncroppedDesktopWithoutCoveringTheKeys() {
+        let desktop = CGSize(width: 1920, height: 1080)
+        let room = CGRect(x: 0, y: 106, width: 390, height: 490)
+        var v = ScreenViewport(content: .zero, area: .zero)
+        v.resize(area: room, padHeight: 116)
+        v.resize(content: desktop)
+        let overview = v.frame
+        XCTAssertEqual(overview, CGRect(x: 0, y: 106, width: 390, height: 219.375))
+        XCTAssertEqual(v.padFrame.minY, overview.maxY + 8)
+        let bottom = room.maxY + 116 - 4
+        XCTAssertEqual(v.padFrame.maxY, bottom)
+        v.zoom(by: 1.4, around: v.point(CGPoint(x: 0.5, y: 0.5)))
+        XCTAssertEqual(v.padFrame.minY, v.frame.maxY + 8)
+        XCTAssertEqual(v.padFrame.maxY, bottom)
+        v.show(.fill)
+        XCTAssertEqual(v.frame.midX, room.midX, accuracy: 0.001)
+        XCTAssertEqual(v.padFrame.minY, room.maxY + 8, accuracy: 0.001)
+        XCTAssertEqual(v.padFrame.maxY, bottom)
+        v.show(.whole)
+        v.resize(area: upright)
+        XCTAssertTrue(v.padFrame.isEmpty)
+        XCTAssertEqual(v.frame.midY, upright.midY)
+        v.resize(area: room, padHeight: 116)
+        XCTAssertEqual(v.frame, overview)
+    }
+
+    func testPointerFollowsScaleWithoutMovingItsTip() {
+        var v = ScreenViewport(content: CGSize(width: 2560, height: 1440), area: upright)
+        let pointer = CGPoint(x: 0.54, y: 0.6)
+        v.show(.whole)
+        XCTAssertEqual(v.pointerScale * 24, 8, accuracy: 0.01)
+        let tip = v.point(pointer)
+        var letterboxed = v
+        letterboxed.zoom(by: 3, around: tip)
+        XCTAssertEqual(letterboxed.frame.midY, upright.midY, accuracy: 0.001)
+        XCTAssertEqual(letterboxed.normalized(letterboxed.point(pointer)).y, pointer.y, accuracy: 0.001)
+        // While letterboxed, the image is centred on the short axis. At
+        // 4x both axes can pan, so both can preserve the exact anchor.
+        v.zoom(by: 4, around: tip)
+        XCTAssertEqual(v.pointerScale, v.scale, accuracy: 0.001)
+        XCTAssertEqual(v.point(pointer).x, tip.x, accuracy: 0.001)
+        XCTAssertEqual(v.point(pointer).y, tip.y, accuracy: 0.001)
+        v.zoom(by: 100, around: tip)
+        XCTAssertEqual(v.pointerScale * 24, 30, accuracy: 0.01)
+        XCTAssertEqual(v.normalized(tip).x, pointer.x, accuracy: 0.001)
+        XCTAssertEqual(v.normalized(tip).y, pointer.y, accuracy: 0.001)
+    }
+
+    func testPadPinchZoomsAtThePointerAndButtonsUseThatLocation() {
+        var t = touch(upright, .trackpad)
+        t.viewport.show(.fill)
+        t.padArea = CGRect(x: 12, y: 812, width: 376, height: 148)
+        _ = t.began([CGPoint(x: 150, y: 890)], at: 0)
+        _ = t.moved([CGPoint(x: 194, y: 880)], at: 0.1)
+        _ = t.ended(left: 0, at: 0.2)
+        let before = t.viewport.point(t.cursor)
+        let pair = { (gap: CGFloat) in [CGPoint(x: 200 - gap, y: 880), CGPoint(x: 200 + gap, y: 880)] }
+        _ = t.began(pair(28), at: 1)
+        _ = t.moved(pair(42), at: 1.02)
+        _ = t.moved(pair(84), at: 1.04)
+        XCTAssertEqual(t.ended(left: 0, at: 1.1), [])
+        XCTAssertEqual(t.viewport.point(t.cursor).x, before.x, accuracy: 0.01)
+        XCTAssertEqual(t.viewport.point(t.cursor).y, before.y, accuracy: 0.01)
+        XCTAssertEqual(kinds(t.press(.left)), ["move", "leftDown", "leftUp"])
+        XCTAssertEqual(kinds(t.press(.right)), ["move", "rightDown", "rightUp"])
+        let events = t.press(.double)
+        XCTAssertEqual(kinds(events), ["move", "leftDown", "leftUp", "leftDown", "leftUp"])
+        XCTAssertTrue(events.allSatisfy { $0.x == t.cursor.x && $0.y == t.cursor.y })
+        _ = t.began([CGPoint(x: 152, y: 850)], at: 2)
+        _ = t.tick(at: 2.6)
+        _ = t.moved([CGPoint(x: 185, y: 850)], at: 2.7)
+        XCTAssertTrue(t.press(.double).isEmpty)
+        XCTAssertEqual(kinds(t.cancelled()), ["leftUp"])
+        t.mode = .direct
+        XCTAssertTrue(t.press(.left).isEmpty)
     }
 
     func testZoomKeepsTheSpotUnderTheFingersAndStaysInBounds() {
@@ -145,7 +276,7 @@ final class ScreenTouchTests: XCTestCase {
         v.resize(area: sideways)
         XCTAssertEqual(v.frame, CGRect(x: 110, y: 0, width: 600, height: 400))
         v.resize(area: upright)
-        XCTAssertEqual(v.fit, .fill)
+        XCTAssertEqual(v.fit, .whole)
     }
 
     func testTurningWhileTypingKeepsTextAndPointerVisible() {
@@ -174,6 +305,7 @@ final class ScreenTouchTests: XCTestCase {
 
     func testOneFingerPansWhereThePictureOverflowsAndScrollsWhereNot() {
         var t = touch(upright)
+        t.viewport.show(.fill)
         _ = t.began([CGPoint(x: 200, y: 400)], at: 1)
         _ = t.moved([CGPoint(x: 180, y: 400)], at: 1.02)
         let x = t.viewport.origin.x
@@ -247,6 +379,7 @@ final class ScreenTouchTests: XCTestCase {
 
     func testTrackpadMovesThePointerAndThePictureFollows() {
         var t = touch(upright, .trackpad)
+        t.viewport.show(.fill)
         let before = t.viewport.origin.x
         _ = t.began([CGPoint(x: 50, y: 300)], at: 1)
         _ = t.moved([CGPoint(x: 60, y: 300)], at: 1.02)
@@ -292,6 +425,7 @@ final class ScreenTouchTests: XCTestCase {
 extension ScreenTouchTests {
     func testTrackpadFirstStrokeAndTapJitter() {
         var t = touch(upright, .trackpad)
+        t.viewport.show(.fill)
         _ = t.began([CGPoint(x: 25, y: 300)], at: 1)
         XCTAssertTrue(t.moved([CGPoint(x: 27, y: 300)], at: 1.01).isEmpty)
         XCTAssertEqual(kinds(t.ended(left: 0, at: 1.02)), ["move", "leftDown", "leftUp"])

@@ -277,9 +277,12 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(copy.code, MacKey.code(for: "c"))
         XCTAssertEqual(MacKey.press(copy.code, modifiers: copy.modifiers).map(\.modifiers), [8, 8])
         for (shortcut, letter) in [(MacShortcut.paste, "v"), (.undo, "z"), (.selectAll, "a"), (.spotlight, " "),
-                                   (.closeWindow, "w"), (.screenshot, "3")] {
+                                   (.closeWindow, "w"), (.screenshot, "3"), (.cut, "x"), (.redo, "z"), (.find, "f"), (.save, "s")] {
             XCTAssertEqual(shortcut.key.code, MacKey.code(for: Character(letter)))
         }
+        XCTAssertEqual(MacShortcut.redo.key.modifiers, MacKey.command | MacKey.shift)
+        XCTAssertEqual(Set(MacShortcut.allCases.map(\.keys)).count, MacShortcut.allCases.count)
+        XCTAssertEqual(MacShortcut.favorites, [.copy, .paste, .undo, .switchApp, .selectAll])
         let next = MacShortcut.switchApp.key
         let events = MacKey.press(next.code, modifiers: next.modifiers)
         XCTAssertEqual(events.map(\.keyCode), [55, 48, 48, 55])

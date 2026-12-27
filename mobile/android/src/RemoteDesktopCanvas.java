@@ -21,7 +21,7 @@ final class RemoteDesktopCanvas extends ViewGroup {
   final ScreenTouch touch = new ScreenTouch();
   private ScreenTouch.Pacer pacer = new ScreenTouch.Pacer();
   private int contentW, contentH;
-  private float areaX, areaY, areaW, areaH;
+  private float areaX, areaY, areaW, areaH, padHeight;
   private boolean overKeyboard, ticking, gesture;
   private final Paint overlay = new Paint(Paint.ANTI_ALIAS_FLAG);
   private final Path pointer = new Path();
@@ -129,13 +129,14 @@ final class RemoteDesktopCanvas extends ViewGroup {
   }
 
   // The part free of bars and the keyboard, in pixels.
-  void area(float x, float y, float w, float h, boolean keyboard) {
+  void area(float x, float y, float w, float h, boolean keyboard, float padHeight) {
     boolean opened = keyboard && (!overKeyboard || w != areaW || h != areaH);
-    if (x != areaX || y != areaY || w != areaW || h != areaH) letGo();
+    if (x != areaX || y != areaY || w != areaW || h != areaH || this.padHeight != padHeight) letGo();
     areaX = x;
     areaY = y;
     areaW = w;
     areaH = h;
+    this.padHeight = padHeight;
     overKeyboard = keyboard;
     arrange();
     // What is being typed into is most likely where the last click was.
@@ -143,21 +144,12 @@ final class RemoteDesktopCanvas extends ViewGroup {
     place();
   }
 
-  float padHeight(float w, float h) {
-    return !desk.previewing() && touch.trackpad && h > w && h >= 400 ? Math.min(216, h * .28f) : 0;
-  }
-
   private void arrange() {
     float d = density();
-    float padHeight = overKeyboard ? 0 : d * padHeight(areaW / d, areaH / d);
-    if (padHeight > 0) {
-      pad.set(areaX + 10 * d, areaY + areaH - padHeight + 8 * d, areaX + areaW - 10 * d, areaY + areaH - 4 * d);
-    } else pad.setEmpty();
-    touch.padX = pad.left / d;
-    touch.padY = pad.top / d;
-    touch.padWidth = pad.width() / d;
-    touch.padHeight = pad.height() / d;
-    touch.resize(contentW, contentH, areaX / d, areaY / d, areaW / d, (areaH - padHeight) / d, overKeyboard);
+    boolean whole = touch.whole;
+    touch.resize(contentW, contentH, areaX / d, areaY / d, areaW / d, (areaH - padHeight) / d,
+        overKeyboard, padHeight > 0);
+    if (whole != touch.whole) desk.stage.fitChanged();
     place();
   }
 
@@ -172,11 +164,10 @@ final class RemoteDesktopCanvas extends ViewGroup {
     if (!pad.isEmpty()) {
       overlay.setStyle(Paint.Style.FILL);
       overlay.setColor(0xff1e1e1e);
-      c.drawRoundRect(pad, 20 * d, 20 * d, overlay);
-      overlay.setTextAlign(Paint.Align.CENTER);
-      overlay.setColor(0xffc3c3c3);
-      overlay.setTextSize(14 * d);
-      c.drawText(Strings.tr("单指移动指针 · 轻点单击"), pad.centerX(), pad.centerY() + 5 * d, overlay);
+      // The buttons have their own hit targets on the bottom of the pad.
+      float row = RemoteDesktopStage.MOUSE_ROW * d;
+      c.drawRoundRect(pad.left, pad.top, pad.right, pad.bottom + row, 16 * d, 16 * d, overlay);
+      if (!desk.inputStalled) padHint(c, d, row);
     }
     if (!desk.localCursor || !touch.trackpad) return;
     double px = touch.pointerX(), py = touch.pointerY();
@@ -185,6 +176,8 @@ final class RemoteDesktopCanvas extends ViewGroup {
     c.clipRect(areaX, areaY, areaX + areaW, areaY + (float) touch.height * d);
     c.scale(d, d);
     c.translate((float) px, (float) py);
+    float pointerScale = (float) touch.pointerScale();
+    c.scale(pointerScale, pointerScale);
     overlay.setStyle(Paint.Style.FILL);
     overlay.setColor(Color.BLACK);
     c.drawPath(pointer, overlay);
@@ -196,10 +189,33 @@ final class RemoteDesktopCanvas extends ViewGroup {
     c.restore();
   }
 
+  private void padHint(Canvas c, float d, float row) {
+    overlay.setTextAlign(Paint.Align.CENTER);
+    overlay.setColor(0xffc3c3c3);
+    String hint = Strings.tr("单指移动指针 · 轻点单击 · 右侧滚动");
+    overlay.setTextSize(12 * d);
+    float free = pad.width() - 2 * ScreenTouch.SCROLL_STRIP * d;
+    if (free > 0) overlay.setTextSize(12 * d * Math.min(1, free / overlay.measureText(hint)));
+    c.drawText(hint, pad.centerX(), pad.centerY() + row / 2 + 4 * d, overlay);
+    float x = pad.right - ScreenTouch.SCROLL_STRIP * d / 2;
+    float half = Math.min(36 * d, pad.height() * .275f);
+    overlay.setColor(0x3dffffff);
+    c.drawRoundRect(x - 1.5f * d, pad.centerY() - half, x + 1.5f * d, pad.centerY() + half,
+        1.5f * d, 1.5f * d, overlay);
+  }
+
   private void place() {
     invalidate();
     if (touch.contentW <= 0 || picture.getWidth() == 0) return;
     float d = density();
+    if (padHeight > 0) {
+      pad.set(areaX + 10 * d, (float) (touch.padTop() + 8) * d,
+          areaX + areaW - 10 * d, areaY + areaH - 4 * d);
+    } else pad.setEmpty();
+    touch.padX = pad.left / d;
+    touch.padY = pad.top / d;
+    touch.padWidth = pad.width() / d;
+    touch.padHeight = pad.height() / d;
     picture.setTranslationX((float) (touch.left * d));
     picture.setTranslationY((float) (touch.top * d));
     picture.setScaleX((float) (touch.contentW * touch.scale * d / picture.getWidth()));
@@ -212,6 +228,12 @@ final class RemoteDesktopCanvas extends ViewGroup {
     if (touch.trackpad) touch.showPointer();
     place();
     desk.stage.fitChanged();
+  }
+
+  void press(ScreenTouch.PointerButton button) {
+    if (!desk.showingPicture() || !desk.mayControl || desk.inputStalled) return;
+    send(touch.press(button));
+    place();
   }
 
   void trackpad(boolean on) {

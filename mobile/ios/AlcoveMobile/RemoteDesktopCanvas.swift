@@ -3,10 +3,31 @@ import AVFoundation
 import SwiftUI
 import UIKit
 
+/// One allocation for SwiftUI, the video, local hit testing, and the optional
+/// Mac display. The software keyboard temporarily replaces the bottom rows.
+struct RemoteDesktopLayout: Equatable {
+    static let row: CGFloat = 44
+    static let mouseRow: CGFloat = 48
+    let upright: Bool
+    let size: CGSize
+    var input: Bool
+    var trackpad: Bool
+    var padHidden = false
+
+    var shortcuts: Bool { upright && input }
+    var canShowPad: Bool { shortcuts && trackpad && size.height >= 400 }
+    var padHeight: CGFloat { canShowPad && !padHidden ? 116 : 0 }
+    var bottom: CGFloat { (shortcuts ? Self.row : 0) + (padHeight > 0 ? Self.mouseRow : 0) }
+
+    var picture: CGSize {
+        upright ? CGSize(width: size.width, height: size.height - Self.row - bottom - padHeight)
+                : CGSize(width: size.width - Self.row, height: size.height)
+    }
+}
+
 struct RemoteDesktopStage: UIViewRepresentable {
     let ctrl: RemoteDesktopController
-    let trackpad: Bool
-    let upright: Bool
+    let layout: RemoteDesktopLayout
     let content: CGSize
     let localCursor: Bool
 
@@ -17,7 +38,7 @@ struct RemoteDesktopStage: UIViewRepresentable {
     }
 
     func updateUIView(_ view: RemoteDesktopCanvas, context: Context) {
-        view.show(content: content, trackpad: trackpad, upright: upright, localCursor: localCursor)
+        view.show(content: content, layout: layout, localCursor: localCursor)
     }
 
     static func dismantleUIView(_ view: RemoteDesktopCanvas, coordinator: ()) { view.end() }
@@ -26,15 +47,15 @@ struct RemoteDesktopStage: UIViewRepresentable {
 /// The computer's picture and the fingers on it. What a finger means is
 /// ScreenTouch's business; this view feeds it and shows the result.
 final class RemoteDesktopCanvas: UIView, UITextFieldDelegate {
-    static let keyBarHeight: CGFloat = 52
     /// Always reserved for the controls, in either orientation.
-    static let barSize: CGFloat = 52
+    static let barSize: CGFloat = RemoteDesktopLayout.row
 
     private weak var ctrl: RemoteDesktopController?
     private let picture: AVSampleBufferDisplayLayer
     private let keys = KeyField()
     private let stage = CALayer()
     private let pad = UILabel()
+    private let scrollStrip = CALayer()
     private let cursor = CAShapeLayer()
     private var localCursor = false
 
@@ -42,7 +63,7 @@ final class RemoteDesktopCanvas: UIView, UITextFieldDelegate {
     private var pacer = ScreenInputPacer()
     var interacting: Bool { touch.isTouching || pacer.isWaiting }
     private var fingers: [UITouch] = []
-    private var upright = true
+    private var layout = RemoteDesktopLayout(upright: true, size: .zero, input: false, trackpad: false)
     private var link: CADisplayLink?
     private let thump = UIImpactFeedbackGenerator(style: .medium)
 
@@ -64,6 +85,7 @@ final class RemoteDesktopCanvas: UIView, UITextFieldDelegate {
                   CGPoint(x: 13, y: 22), CGPoint(x: 9, y: 13), CGPoint(x: 16, y: 13)] { arrow.addLine(to: p) }
         arrow.close()
         cursor.path = arrow.cgPath
+        cursor.anchorPoint = .zero
         cursor.strokeColor = UIColor.white.cgColor
         cursor.fillColor = UIColor.black.cgColor
         cursor.lineJoin = .round
@@ -77,16 +99,18 @@ final class RemoteDesktopCanvas: UIView, UITextFieldDelegate {
         pad.isUserInteractionEnabled = false
         pad.backgroundColor = UIColor(white: 0.12, alpha: 1)
         pad.layer.cornerCurve = .continuous
-        pad.layer.cornerRadius = 20
-        pad.layer.borderWidth = 1
+        pad.layer.cornerRadius = 16
+        pad.layer.borderWidth = 0.5
         pad.layer.borderColor = UIColor(white: 0.25, alpha: 1).cgColor
         pad.clipsToBounds = true
-        pad.font = .preferredFont(forTextStyle: .footnote)
+        pad.font = .preferredFont(forTextStyle: .caption1)
         pad.adjustsFontSizeToFitWidth = true
         pad.textColor = UIColor(white: 0.76, alpha: 1)
         pad.textAlignment = .center
-        pad.text = String(localized: "单指移动指针 · 轻点单击")
         pad.isHidden = true
+        scrollStrip.backgroundColor = UIColor(white: 1, alpha: 0.24).cgColor
+        scrollStrip.cornerRadius = 1.5
+        pad.layer.addSublayer(scrollStrip)
         addSubview(pad)
 
         keys.delegate = self
@@ -100,15 +124,19 @@ final class RemoteDesktopCanvas: UIView, UITextFieldDelegate {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(content: CGSize, trackpad: Bool, upright: Bool, localCursor: Bool) {
+    func show(content: CGSize, layout: RemoteDesktopLayout, localCursor: Bool) {
         self.localCursor = localCursor
+        let paused = ctrl?.inputStalled == true
+        scrollStrip.isHidden = paused
+        pad.text = paused ? nil : String(localized: "单指移动指针 · 轻点单击 · 右侧滚动")
+        let trackpad = layout.trackpad
         let mode: ScreenTouch.Mode = trackpad ? .trackpad : .direct
-        if self.upright != upright || touch.mode != mode || touch.viewport.content != content { letGo() }
+        if self.layout.upright != layout.upright || touch.mode != mode || touch.viewport.content != content { letGo() }
         if touch.mode != mode {
             touch.mode = mode
             if trackpad { touch.showPointer() }
         }
-        self.upright = upright
+        self.layout = layout
         if touch.viewport.content != content {
             touch.viewport.resize(content: content)
             if trackpad { touch.showPointer() }
@@ -138,6 +166,13 @@ final class RemoteDesktopCanvas: UIView, UITextFieldDelegate {
         draw(animated: true)
     }
 
+    func press(_ button: ScreenTouch.PointerButton) {
+        guard let ctrl, ctrl.canInput else { return }
+        send(touch.press(button))
+        draw()
+        run()
+    }
+
     // MARK: Layout
 
     override func layoutSubviews() {
@@ -145,14 +180,10 @@ final class RemoteDesktopCanvas: UIView, UITextFieldDelegate {
         arrange()
     }
 
-    static func padHeight(_ h: CGFloat) -> CGFloat {
-        h >= 400 ? min(216, floor(h * 0.28)) : 0
-    }
-
     private func arrange() {
         let safe = window?.safeAreaInsets ?? .zero
-        var bars = upright
-            ? UIEdgeInsets(top: safe.top + Self.barSize, left: 0, bottom: safe.bottom, right: 0)
+        var bars = layout.upright
+            ? UIEdgeInsets(top: safe.top + Self.barSize, left: 0, bottom: safe.bottom + layout.bottom, right: 0)
             : UIEdgeInsets(top: 0, left: safe.left, bottom: 0, right: safe.right + Self.barSize)
         let typing = keys.isFirstResponder
         if typing {
@@ -160,19 +191,15 @@ final class RemoteDesktopCanvas: UIView, UITextFieldDelegate {
             // the overlap in this view instead of the old screen frame.
             let covered = bounds.intersection(keyboardLayoutGuide.layoutFrame)
             let height = covered.maxY >= bounds.maxY - 1 ? covered.height : 0
-            bars.bottom = max(safe.bottom, height) + Self.keyBarHeight
+            bars.bottom = max(safe.bottom, height) + RemoteDesktopLayout.row
         }
         var area = bounds.inset(by: bars)
-        let padHeight = upright && !typing && touch.mode == .trackpad ? Self.padHeight(area.height) : 0
-        pad.isHidden = padHeight == 0
-        touch.padArea = padHeight == 0 ? .zero : CGRect(
-            x: area.minX + 10, y: area.maxY - padHeight + 8, width: area.width - 20, height: padHeight - 12)
-        pad.frame = touch.padArea
+        let padHeight = !typing && touch.mode == .trackpad ? layout.padHeight : 0
         area.size.height -= padHeight
         guard area.width > 0, area.height > 0 else { return }
-        if area != touch.viewport.area {
+        if area != touch.viewport.area || padHeight != touch.viewport.padHeight {
             letGo()
-            touch.viewport.resize(area: area, keyboard: typing)
+            touch.viewport.resize(area: area, keyboard: typing, padHeight: padHeight)
             if typing || touch.mode == .trackpad { touch.showPointer() }
         }
         draw()
@@ -185,9 +212,27 @@ final class RemoteDesktopCanvas: UIView, UITextFieldDelegate {
         stage.bounds = touch.viewport.area
         stage.position = CGPoint(x: touch.viewport.area.midX, y: touch.viewport.area.midY)
         picture.frame = touch.viewport.frame
+        let padFrame = touch.viewport.padFrame
+        if touch.padArea != padFrame {
+            touch.padArea = padFrame
+            pad.isHidden = padFrame.isEmpty
+            // The buttons share the pad's background, but not its touch area.
+            pad.frame = padFrame.isEmpty ? .zero : CGRect(
+                origin: padFrame.origin, size: CGSize(width: padFrame.width,
+                                                      height: padFrame.height + RemoteDesktopLayout.mouseRow))
+            if !padFrame.isEmpty {
+                let height = min(72, padFrame.height * 0.55)
+                scrollStrip.frame = CGRect(x: padFrame.width - ScreenTouch.scrollStripWidth / 2 - 1.5,
+                                           y: (padFrame.height - height) / 2, width: 3, height: height)
+            }
+        }
         let pt = touch.viewport.point(touch.cursor)
         cursor.isHidden = !localCursor || touch.mode != .trackpad || !touch.viewport.area.insetBy(dx: -1, dy: -1).contains(pt)
-        if !cursor.isHidden { cursor.position = pt }
+        if !cursor.isHidden {
+            let scale = touch.viewport.pointerScale
+            cursor.setAffineTransform(CGAffineTransform(scaleX: scale, y: scale))
+            cursor.position = pt
+        }
         CATransaction.commit()
         if let ctrl, ctrl.fit != touch.viewport.fit {
             // Layout runs inside SwiftUI's update, which must not change state.

@@ -20,13 +20,18 @@ final class ScreenKeys {
 
   // The computer reports only the category of the active application.
   static final class Quick {
-    final String label;
+    final String label, keys;
     final int code, modifiers;
 
     Quick(String label, int code, int modifiers) {
+      this(label, code, modifiers, "");
+    }
+
+    Quick(String label, int code, int modifiers, String keys) {
       this.label = label;
       this.code = code;
       this.modifiers = modifiers;
+      this.keys = keys;
     }
   }
 
@@ -34,7 +39,8 @@ final class ScreenKeys {
     if ("browser".equals(layout))
       return new Quick[] {
         new Quick(tr("后退"), 33, COMMAND), new Quick(tr("前进"), 30, COMMAND),
-        new Quick(tr("地址栏"), 37, COMMAND), new Quick(tr("刷新"), 15, COMMAND)
+        new Quick(tr("地址栏"), 37, COMMAND), new Quick(tr("刷新"), 15, COMMAND),
+        new Quick(tr("新标签页"), 17, COMMAND)
       };
     if ("terminal".equals(layout))
       return new Quick[] {
@@ -43,16 +49,24 @@ final class ScreenKeys {
     return new Quick[0];
   }
 
-  // The shortcuts offered by name, the same on both phones: key, modifiers.
-  static final int[][] SHORTCUTS = {
-    {8, COMMAND}, {9, COMMAND}, {6, COMMAND}, {0, COMMAND},
-    {TAB, COMMAND}, {SPACE, COMMAND}, {13, COMMAND}, {20, COMMAND | SHIFT}
-  };
-  static final String[] SHORTCUT_KEYS = {"⌘C", "⌘V", "⌘Z", "⌘A", "⌘Tab", "⌘␣", "⌘W", "⇧⌘3"};
+  // Keep the label, stroke and displayed key combination together. The
+  // first five also appear beside the pad when the keyboard is closed.
+  static final int FAVORITES = 5;
 
-  static String[] shortcuts() {
-    return new String[] {
-      tr("复制"), tr("粘贴"), tr("撤销"), tr("全选"), tr("切换应用"), tr("聚焦搜索"), tr("关闭窗口"), tr("截图")
+  static Quick[] shortcuts() {
+    return new Quick[] {
+      new Quick(tr("复制"), 8, COMMAND, "⌘C"),
+      new Quick(tr("粘贴"), 9, COMMAND, "⌘V"),
+      new Quick(tr("撤销"), 6, COMMAND, "⌘Z"),
+      new Quick(tr("切换应用"), TAB, COMMAND, "⌘Tab"),
+      new Quick(tr("全选"), 0, COMMAND, "⌘A"),
+      new Quick(tr("剪切"), 7, COMMAND, "⌘X"),
+      new Quick(tr("重做"), 6, COMMAND | SHIFT, "⇧⌘Z"),
+      new Quick(tr("查找"), 3, COMMAND, "⌘F"),
+      new Quick(tr("保存"), 1, COMMAND, "⌘S"),
+      new Quick(tr("聚焦搜索"), SPACE, COMMAND, "⌘␣"),
+      new Quick(tr("关闭窗口"), 13, COMMAND, "⌘W"),
+      new Quick(tr("截图"), 20, COMMAND | SHIFT, "⇧⌘3")
     };
   }
 

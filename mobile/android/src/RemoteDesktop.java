@@ -618,6 +618,7 @@ final class RemoteDesktop {
     JSONObject may = list.optJSONObject("permissions");
     mayControl = may == null || may.optBoolean("accessibility");
     stage.canvas.trackpad(!previewing() && mayControl && options.trackpad());
+    stage.arrange();
     start(mine);
   }
 

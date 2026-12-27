@@ -15,16 +15,28 @@ public struct ScreenViewport: Equatable, Sendable {
     public private(set) var scale: CGFloat = 1
     public private(set) var origin: CGPoint = .zero
     public private(set) var fit: Fit
+    private var automatic = true
+    /// The minimum room set aside for the separate pad. Any spare height
+    /// below the image belongs to the pad, even during a pinch.
+    public private(set) var padHeight: CGFloat = 0
 
     public init(content: CGSize, area: CGRect) {
         self.content = content
         self.area = area
-        fit = Self.startingFit(area)
-        show(fit)
+        fit = .whole
+        start()
     }
 
-    /// A phone held upright would show a whole desktop too small to read.
-    static func startingFit(_ area: CGRect) -> Fit { area.height > area.width ? .fill : .whole }
+    /// The initial frame has no previous centre. In particular, (0,0) at
+    /// scale 1 is not a useful reference for a large Mac display.
+    private mutating func start(keyboard: Bool = false) {
+        automatic = true
+        guard usable else { return }
+        // A narrow keyboard opening may leave almost no height. Otherwise
+        // always start with all four edges of the desktop in view.
+        fit = keyboard ? .fill : .whole
+        apply(fit, around: CGPoint(x: 0.5, y: 0.5))
+    }
 
     public var frame: CGRect {
         CGRect(x: origin.x, y: origin.y, width: content.width * scale, height: content.height * scale)
@@ -35,6 +47,17 @@ public struct ScreenViewport: Equatable, Sendable {
     public var fillScale: CGFloat { usable ? max(area.width / content.width, area.height / content.height) : 1 }
     public var maxScale: CGFloat { max(fillScale * 1.5, wholeScale * 4, 2) }
 
+    /// The local arrow is 24 desktop points high. Keep its tip visible in
+    /// a full-screen overview and avoid covering text at high magnification.
+    public var pointerScale: CGFloat { min(1.25, max(1.0 / 3, scale)) }
+
+    public var padFrame: CGRect {
+        guard usable, padHeight > 0 else { return .zero }
+        let top = min(area.maxY, frame.maxY)
+        return CGRect(x: area.minX + 10, y: top + 8, width: area.width - 20,
+                      height: area.maxY - top + padHeight - 12)
+    }
+
     public var overflowsX: Bool { frame.width > area.width + 1 }
     public var overflowsY: Bool { frame.height > area.height + 1 }
 
@@ -42,7 +65,17 @@ public struct ScreenViewport: Equatable, Sendable {
     /// keeping what is in the middle there.
     public mutating func show(_ fit: Fit) {
         guard usable else { return }
-        let middle = normalized(CGPoint(x: area.midX, y: area.midY))
+        automatic = false
+        apply(fit, around: visibleCenter)
+    }
+
+    private var visibleCenter: CGPoint {
+        let visible = frame.intersection(area)
+        guard !visible.isEmpty else { return CGPoint(x: 0.5, y: 0.5) }
+        return normalized(CGPoint(x: visible.midX, y: visible.midY))
+    }
+
+    private mutating func apply(_ fit: Fit, around middle: CGPoint) {
         self.fit = fit
         switch fit {
         case .whole: scale = wholeScale
@@ -55,21 +88,26 @@ public struct ScreenViewport: Equatable, Sendable {
     public mutating func resize(content: CGSize) {
         guard content != self.content else { return }
         self.content = content
-        fit = Self.startingFit(area)
-        show(fit)
+        start()
     }
 
     /// Turning the phone starts over with what suits the new shape. With the
     /// keyboard up the picture keeps its size and can be panned instead.
-    public mutating func resize(area: CGRect, keyboard: Bool = false) {
-        guard area != self.area else { return }
+    public mutating func resize(area: CGRect, keyboard: Bool = false, padHeight: CGFloat = 0) {
+        guard area != self.area || padHeight != self.padHeight else { return }
         let turned = !usable || abs(area.width - self.area.width) > 1
+        let middle = visibleCenter
         self.area = area
-        // A transient, very short area during keyboard rotation must not
-        // shrink a whole desktop down to the height of a few text lines.
-        if turned { fit = keyboard ? .fill : Self.startingFit(area) }
-        if turned || !keyboard, fit != .custom {
-            show(fit)
+        self.padHeight = padHeight
+        guard usable else { return }
+        if turned {
+            start(keyboard: keyboard)
+        } else if !keyboard, automatic {
+            // Safe areas, the first frame and the trackpad can arrive in
+            // any order. Only an explicit zoom should override the final fit.
+            start()
+        } else if !keyboard, fit != .custom {
+            apply(fit, around: middle)
         } else {
             clamp()
         }
@@ -81,6 +119,7 @@ public struct ScreenViewport: Equatable, Sendable {
         guard next != scale else { return }
         origin = CGPoint(x: p.x - (p.x - origin.x) * next / scale, y: p.y - (p.y - origin.y) * next / scale)
         scale = next
+        automatic = false
         fit = next == wholeScale ? .whole : .custom
         clamp()
     }
@@ -120,7 +159,8 @@ public struct ScreenViewport: Equatable, Sendable {
             size <= high - low ? (low + high - size) / 2 : min(low, max(high - size, at))
         }
         origin = CGPoint(x: held(origin.x, frame.width, area.minX, area.maxX),
-                         y: held(origin.y, frame.height, area.minY, area.maxY))
+                         y: padHeight > 0 && frame.height <= area.height
+                            ? area.minY : held(origin.y, frame.height, area.minY, area.maxY))
     }
 }
 
@@ -147,6 +187,7 @@ public struct ScreenTouch: Sendable {
     public var mode: Mode
     /// Separate trackpad below the picture. Empty in landscape or when typing.
     public var padArea: CGRect = .zero
+    public static let scrollStripWidth: CGFloat = 30
     /// The pointer, as a fraction of the picture.
     public private(set) var cursor = CGPoint(x: 0.5, y: 0.5) {
         didSet { knowsPointer = true }
@@ -161,6 +202,7 @@ public struct ScreenTouch: Sendable {
     private var startedAt: TimeInterval = 0
     private var movedAt: TimeInterval = 0
     private var spread: CGFloat = 0
+    private var pinchingPad = false
     private var velocity = CGVector.zero
     private var tappedAt: (point: CGPoint, time: TimeInterval)?
 
@@ -196,6 +238,12 @@ public struct ScreenTouch: Sendable {
         }
         switch (phase, fingers.count) {
         case (.idle, 1):
+            if onPad, fingers[0].x >= padArea.maxX - Self.scrollStripWidth {
+                // Starting on the strip cannot arm a tap, a hold or a drag.
+                phase = .scrolling
+                begin(fingers[0], time)
+                return []
+            }
             // A finger that stops a glide only stops it; it may still drag.
             phase = .pressed
             startedAt = caught ? -.infinity : time
@@ -204,6 +252,7 @@ public struct ScreenTouch: Sendable {
             startedAt = phase == .idle || phase == .pressed ? time : -.infinity
             phase = .twoPressed
             spread = Self.spread(fingers)
+            pinchingPad = onPad
             begin(Self.middle(fingers), time)
         case (.held, _), (.dragging, _):
             break
@@ -243,7 +292,9 @@ public struct ScreenTouch: Sendable {
             viewport.pan(d.dx, d.dy)
             return []
         case .scrolling:
-            return scroll(follow(fingers[0], time))
+            var p = fingers[0]
+            if mode == .trackpad { p.x = start.x }
+            return scroll(follow(p, time))
         case .pointing:
             movePointer(follow(fingers[0], time))
             return [mouse("move")]
@@ -274,8 +325,9 @@ public struct ScreenTouch: Sendable {
         case .pinching where two:
             let middle = Self.middle(fingers), now = Self.spread(fingers)
             let d = follow(middle, time)
-            viewport.pan(d.dx, d.dy)
-            if spread > 1 { viewport.zoom(by: now / spread, around: middle) }
+            if !pinchingPad { viewport.pan(d.dx, d.dy) }
+            if spread > 1 { viewport.zoom(by: now / spread, around: pinchingPad ? viewport.point(cursor) : middle) }
+            if pinchingPad { showPointer() }
             spread = now
             return []
         default:
@@ -345,6 +397,17 @@ public struct ScreenTouch: Sendable {
 
     public mutating func showPointer() {
         if knowsPointer || mode == .trackpad { viewport.reveal(cursor) }
+    }
+
+    public enum PointerButton: Sendable { case left, double, right }
+
+    /// Buttons beside the pad act on the arrow, never on the finger's
+    /// position in the controls. Leave an existing drag alone.
+    public mutating func press(_ button: PointerButton) -> [ScreenInputRequest] {
+        guard mode == .trackpad, !isTouching, !viewport.frame.isEmpty, !viewport.area.isEmpty else { return [] }
+        glide = nil
+        showPointer()
+        return [mouse("move")] + click(button == .right ? "right" : "left") + (button == .double ? click("left") : [])
     }
 
     // MARK: Steps
@@ -565,7 +628,8 @@ public enum ScreenKeyLayout: String, Sendable {
             return [Action(String(localized: "后退"), 33, MacKey.command),
                     Action(String(localized: "前进"), 30, MacKey.command),
                     Action(String(localized: "地址栏"), 37, MacKey.command),
-                    Action(String(localized: "刷新"), 15, MacKey.command)]
+                    Action(String(localized: "刷新"), 15, MacKey.command),
+                    Action(String(localized: "新标签页"), 17, MacKey.command)]
         case .terminal:
             return [Action("⌃C", 8, MacKey.control), Action("⌃A", 0, MacKey.control), Action("⌃E", 14, MacKey.control),
                     Action("⌃L", 37, MacKey.control)]
@@ -610,7 +674,9 @@ public enum MacKey {
 
 /// The shortcuts offered by name, the same on both phones.
 public enum MacShortcut: CaseIterable, Sendable {
-    case copy, paste, undo, selectAll, switchApp, spotlight, closeWindow, screenshot
+    case copy, paste, undo, switchApp, selectAll, cut, redo, find, save, spotlight, closeWindow, screenshot
+
+    public static let favorites: [Self] = [.copy, .paste, .undo, .switchApp, .selectAll]
 
     public var key: (code: UInt16, modifiers: UInt32) {
         let c = MacKey.command
@@ -619,6 +685,10 @@ public enum MacShortcut: CaseIterable, Sendable {
         case .paste: return (9, c)
         case .undo: return (6, c)
         case .selectAll: return (0, c)
+        case .cut: return (7, c)
+        case .redo: return (6, c | MacKey.shift)
+        case .find: return (3, c)
+        case .save: return (1, c)
         case .switchApp: return (MacKey.tab, c)
         case .spotlight: return (49, c)
         case .closeWindow: return (13, c)
@@ -632,6 +702,10 @@ public enum MacShortcut: CaseIterable, Sendable {
         case .paste: return String(localized: "粘贴")
         case .undo: return String(localized: "撤销")
         case .selectAll: return String(localized: "全选")
+        case .cut: return String(localized: "剪切")
+        case .redo: return String(localized: "重做")
+        case .find: return String(localized: "查找")
+        case .save: return String(localized: "保存")
         case .switchApp: return String(localized: "切换应用")
         case .spotlight: return String(localized: "聚焦搜索")
         case .closeWindow: return String(localized: "关闭窗口")
@@ -645,6 +719,10 @@ public enum MacShortcut: CaseIterable, Sendable {
         case .paste: return "⌘V"
         case .undo: return "⌘Z"
         case .selectAll: return "⌘A"
+        case .cut: return "⌘X"
+        case .redo: return "⇧⌘Z"
+        case .find: return "⌘F"
+        case .save: return "⌘S"
         case .switchApp: return "⌘Tab"
         case .spotlight: return "⌘␣"
         case .closeWindow: return "⌘W"

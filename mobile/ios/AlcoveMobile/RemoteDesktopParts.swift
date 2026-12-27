@@ -45,7 +45,7 @@ enum RemoteDesktopStatus {
     }
 }
 
-/// A round button's face, as large as a finger needs.
+/// Keep the 30-point face separate from the finger target.
 struct RemoteDesktopIcon: View {
     var name: String
     var on = false
@@ -59,12 +59,13 @@ struct RemoteDesktopIcon: View {
 
     var body: some View {
         Image(systemName: name)
-            .font(.system(size: 17, weight: .semibold))
+            .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(on ? .black : ink)
-            .frame(width: 44, height: 44)
+            .frame(width: 30, height: 30)
             .background(on ? Color.white : RemoteDesktopLook.fill, in: Circle())
             .overlay(Circle().strokeBorder(RemoteDesktopLook.edge, lineWidth: 0.5))
-            .contentShape(Circle())
+            .frame(width: 40, height: 44)
+            .contentShape(Rectangle())
     }
 }
 
@@ -489,7 +490,7 @@ struct RemoteDesktopWindows: View {
                             Text("电脑上现在没有打开的窗口").font(.subheadline).foregroundStyle(RemoteDesktopLook.faint).padding(18)
                         }
                     } else if listFailed {
-                        Text("窗口列表暂不可用，重新打开「显示」再试")
+                        Text("窗口列表暂不可用，重新打开「显示与窗口」再试")
                             .font(.subheadline).foregroundStyle(RemoteDesktopLook.faint).padding(18)
                     } else if ctrl.canWindow {
                         ProgressView().tint(.white).padding(18)
@@ -587,16 +588,111 @@ struct RemoteDesktopGestures: View {
 
 // MARK: - Keys
 
-/// The keys a phone's keyboard lacks, right above it.
+struct RemoteDesktopMouseButtons: View {
+    let ctrl: RemoteDesktopController
+    let collapse: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: collapse) {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(width: 40, height: 40).contentShape(Rectangle())
+            }
+            .accessibilityLabel("收起触控板")
+            .accessibilityIdentifier("desktop-collapse-pad")
+            HStack(spacing: 0) {
+                button("左键", .left)
+                Divider().frame(height: 14)
+                button("双击", .double)
+                Divider().frame(height: 14)
+                button("右键", .right)
+            }
+            .disabled(!ctrl.canInput)
+            .frame(maxWidth: 296)
+            .background { Capsule().fill(.white.opacity(0.07)).frame(height: 30) }
+            Color.clear.frame(width: 40, height: 1)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: RemoteDesktopLayout.mouseRow)
+        .foregroundStyle(RemoteDesktopLook.faint)
+        .buttonStyle(.plain)
+    }
+
+    private func button(_ title: LocalizedStringKey, _ action: ScreenTouch.PointerButton) -> some View {
+        Button { ctrl.canvas?.press(action) } label: {
+            Text(title)
+                .font(.caption.weight(.medium))
+                .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                .lineLimit(1).minimumScaleFactor(0.72)
+                .frame(maxWidth: .infinity, minHeight: 40)
+                .contentShape(Rectangle())
+        }
+    }
+}
+
+/// The same commands are available with or without the software keyboard.
+struct RemoteDesktopShortcuts: View {
+    let ctrl: RemoteDesktopController
+    var side = false
+
+    var body: some View {
+        Menu {
+            if side, ctrl.prefs.trackpad {
+                Section {
+                    Button("左键") { ctrl.canvas?.press(.left) }
+                    Button("双击") { ctrl.canvas?.press(.double) }
+                    Button("右键") { ctrl.canvas?.press(.right) }
+                }
+            }
+            if side {
+                Section {
+                    Button("Esc") { ctrl.sendKey(MacKey.escape) }
+                    Button("Tab") { ctrl.sendKey(MacKey.tab) }
+                    Button("回车") { ctrl.sendKey(MacKey.returnKey) }
+                    ForEach(ctrl.keyLayout.actions, id: \.code) { action in
+                        Button(action.title) { ctrl.send(action) }
+                    }
+                }
+            }
+            Section {
+                ForEach(MacShortcut.allCases, id: \.self) { s in
+                    Button { ctrl.send(s) } label: { Text(verbatim: "\(s.title)  \(s.keys)") }
+                }
+            }
+        } label: {
+            if side {
+                RemoteDesktopIcon("command")
+            } else {
+                HStack(spacing: 4) {
+                    Text("快捷键")
+                    Image(systemName: "chevron.up").font(.caption2.weight(.bold))
+                }
+                .font(.footnote.weight(.medium)).foregroundStyle(.white)
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                .fixedSize().padding(.horizontal, 10).frame(height: 44).contentShape(Rectangle())
+            }
+        }
+        .menuOrder(.fixed)
+        .buttonStyle(.plain)
+        .disabled(!ctrl.canInput)
+        .accessibilityLabel("快捷键")
+        .accessibilityIdentifier("desktop-shortcuts")
+    }
+}
+
+/// Common actions stay in reach when the keyboard is closed. While typing,
+/// keep the modifier row and leave the hide button usable during a stall.
 struct RemoteDesktopKeys: View {
     var ctrl: RemoteDesktopController
     @Binding var functionKeys: Bool
+    var restorePad: (() -> Void)?
 
-    private static let fade: CGFloat = 32
+    private static let fade: CGFloat = 20
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if !ctrl.composing.isEmpty {
+            if ctrl.keyboardUp, !ctrl.composing.isEmpty {
                 Text(ctrl.composing)
                     .font(.subheadline)
                     .foregroundStyle(.white)
@@ -606,18 +702,39 @@ struct RemoteDesktopKeys: View {
                     .background(RemoteDesktopLook.fill, in: Capsule())
             }
             HStack(spacing: 0) {
+                if let restorePad {
+                    Button(action: restorePad) {
+                        chip(Label("触控板", systemImage: "chevron.up"), on: false)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("展开触控板")
+                    .accessibilityIdentifier("desktop-expand-pad")
+                }
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 0) {
+                        if !ctrl.keyboardUp {
+                            key("Esc", MacKey.escape)
+                        }
                         ForEach(ctrl.keyLayout.actions, id: \.code) { action in
                             Button { ctrl.send(action) } label: { chip(Text(verbatim: action.title), on: false) }
                                 .buttonStyle(.plain)
                         }
-                        modifier("command", "Command", MacKey.command)
-                        modifier("control", "Control", MacKey.control)
-                        modifier("option", "Option", MacKey.option)
-                        modifier("shift", "Shift", MacKey.shift)
-                        key("Esc", MacKey.escape)
-                        key("Tab", MacKey.tab)
+                        if !ctrl.keyboardUp {
+                            key("Tab", MacKey.tab)
+                            ForEach(MacShortcut.favorites, id: \.self) { s in
+                                Button { ctrl.send(s) } label: { chip(Text(verbatim: s.title), on: false) }
+                                    .buttonStyle(.plain)
+                            }
+                            key("↵", MacKey.returnKey, "回车")
+                        }
+                        if ctrl.keyboardUp {
+                            modifier("command", "Command", MacKey.command)
+                            modifier("control", "Control", MacKey.control)
+                            modifier("option", "Option", MacKey.option)
+                            modifier("shift", "Shift", MacKey.shift)
+                            key("Esc", MacKey.escape)
+                            key("Tab", MacKey.tab)
+                        }
                         key("←", MacKey.left, "左")
                         key("↑", MacKey.up, "上")
                         key("↓", MacKey.down, "下")
@@ -634,10 +751,12 @@ struct RemoteDesktopKeys: View {
                             ForEach(Array(MacKey.function.enumerated()), id: \.offset) { i, code in key("F\(i + 1)", code) }
                         }
                     }
-                    .padding(.leading, 6)
+                    .padding(.leading, 1)
                     // Past the fade, so the last key can be scrolled clear of it.
                     .padding(.trailing, Self.fade)
+                    .disabled(!ctrl.canInput)
                 }
+                .id("\(ctrl.keyboardUp)-\(ctrl.keyLayout.rawValue)")
                 // Keys go on past the edge.
                 .mask {
                     HStack(spacing: 0) {
@@ -645,31 +764,21 @@ struct RemoteDesktopKeys: View {
                         LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: Self.fade)
                     }
                 }
-                Divider().frame(height: 26).overlay(RemoteDesktopLook.edge)
-                Menu {
-                    ForEach(MacShortcut.allCases, id: \.self) { s in
-                        Button { ctrl.send(s) } label: { Text(verbatim: "\(s.title)  \(s.keys)") }
+                Divider().frame(height: 20).overlay(RemoteDesktopLook.edge)
+                RemoteDesktopShortcuts(ctrl: ctrl)
+                if ctrl.keyboardUp {
+                    Button { ctrl.canvas?.toggleKeyboard() } label: {
+                        Image(systemName: "keyboard.chevron.compact.down")
+                            .foregroundStyle(.white).frame(width: 44, height: 44).contentShape(Rectangle())
                     }
-                } label: {
-                    Text("快捷键").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-                        .padding(.horizontal, 12).frame(height: 44).contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("收起键盘")
+                    .accessibilityIdentifier("desktop-hide-keys")
                 }
-                .menuOrder(.fixed)
-                .buttonStyle(.plain)
-                Button { ctrl.canvas?.toggleKeyboard() } label: {
-                    Image(systemName: "keyboard.chevron.compact.down")
-                        .foregroundStyle(.white).frame(width: 44, height: 44).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("收起键盘")
-                .accessibilityIdentifier("desktop-hide-keys")
             }
             // The canvas counts on the row's height.
-            .frame(height: RemoteDesktopCanvas.keyBarHeight - 8)
-            .background(RemoteDesktopLook.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(RemoteDesktopLook.edge, lineWidth: 0.5))
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .frame(height: RemoteDesktopLayout.row)
+            .background(Color.black)
         }
     }
 
@@ -693,14 +802,15 @@ struct RemoteDesktopKeys: View {
 
     private func chip(_ face: some View, on: Bool) -> some View {
         face
-            .font(.subheadline.weight(.semibold))
+            .font(.footnote.weight(.medium))
             .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             .foregroundStyle(on ? .black : .white)
-            .frame(minWidth: 24)
-            .padding(.horizontal, 9)
-            .frame(height: 34)
-            .background(on ? Color.white : .white.opacity(0.16), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .frame(minWidth: 44, minHeight: 44)
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .frame(minWidth: 34, minHeight: 32)
+            .background(on ? Color.white : RemoteDesktopLook.fill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .padding(.horizontal, 3)
+            .frame(height: RemoteDesktopLayout.row)
             .contentShape(Rectangle())
     }
 }

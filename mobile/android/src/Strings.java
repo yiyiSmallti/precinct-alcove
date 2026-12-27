@@ -47,7 +47,7 @@ final class Strings {
     put("全屏连接", "Open desktop");
     put("更新电脑端可预览", "Update to preview");
     put("还没有画面", "No picture yet");
-    put("窗口列表暂不可用，重新打开「显示」再试", "Window list unavailable. Reopen Display to try again.");
+    put("窗口列表暂不可用，重新打开「显示与窗口」再试", "Window list unavailable. Reopen Display & windows to try again.");
     put("未连接", "Disconnected");
     put("首帧就绪", "First frame ready");
     put("输入确认", "Input receipt");
@@ -67,7 +67,10 @@ final class Strings {
     put("显示与窗口", "Display & windows");
     put("显示", "View");
     put("触控板", "Trackpad");
-    put("单指移动指针 · 轻点单击", "Slide to move · Tap to click");
+    put("收起触控板", "Hide trackpad");
+    put("新标签页", "New tab");
+    put("展开触控板", "Show trackpad");
+    put("单指移动指针 · 轻点单击 · 右侧滚动", "Move · Tap to click · Scroll on right");
     put("地址栏", "Address bar");
     put("前进", "Forward");
     put("后退", "Back");
@@ -1051,6 +1054,11 @@ final class Strings {
     put("没有拿到电脑上的窗口：%s", "Couldn't list the computer's windows: %s");
     put("关闭远程桌面", "Close remote desktop");
     put("快捷键", "Shortcuts");
+    put("左键", "Left click");
+    put("双击", "Double click");
+    put("剪切", "Cut");
+    put("重做", "Redo");
+    put("查找", "Find");
     put("正在重新连接", "Reconnecting");
     put("画面停在断开前", "The picture is from before the connection dropped");
     put("现在就试", "Try now");

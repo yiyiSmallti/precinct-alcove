@@ -15,6 +15,7 @@ struct RemoteDesktopView: View {
     @State private var windows: [ScreenWindow]?
     @State private var windowListFailed = false
     @State private var functionKeys = false
+    @State private var padHidden = false
     @AppStorage("remoteDesktop.gesturesSeen") private var gesturesSeen = false
 
     #if DEBUG
@@ -39,8 +40,12 @@ struct RemoteDesktopView: View {
             // Bars go where the picture leaves room: above it on an upright
             // phone, beside it on one held sideways.
             let upright = geo.size.height + geo.safeAreaInsets.bottom > geo.size.width
-            stage(upright: upright, room: geo.size)
-                .onChange(of: picture(geo, upright: upright), initial: true) { _, size in ctrl.room(size, model: model) }
+            let size = upright ? geo.size : CGSize(width: geo.size.width,
+                height: geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom)
+            let layout = RemoteDesktopLayout(upright: upright, size: size,
+                                             input: ctrl.permissions.accessibility, trackpad: trackpad, padHidden: padHidden)
+            stage(layout: layout, room: geo.size)
+                .onChange(of: layout, initial: true) { _, layout in ctrl.room(layout, model: model) }
         }
         .background(Color.black.ignoresSafeArea())
         .statusBarHidden(live)
@@ -105,24 +110,14 @@ struct RemoteDesktopView: View {
         }
     }
 
-    /// What the canvas leaves clear for the picture while nobody types.
-    private func picture(_ geo: GeometryProxy, upright: Bool) -> CGSize {
-        if upright {
-            let h = geo.size.height - RemoteDesktopCanvas.barSize
-            return CGSize(width: geo.size.width, height: h - (trackpad ? RemoteDesktopCanvas.padHeight(h) : 0))
-        }
-        return CGSize(width: geo.size.width - RemoteDesktopCanvas.barSize,
-                      height: geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom)
-    }
-
     // MARK: Stage
 
-    private func stage(upright: Bool, room: CGSize) -> some View {
+    private func stage(layout: RemoteDesktopLayout, room: CGSize) -> some View {
         ZStack {
             Color.black.ignoresSafeArea()
 
             if live {
-                RemoteDesktopStage(ctrl: ctrl, trackpad: trackpad && ctrl.hasPicture, upright: upright,
+                RemoteDesktopStage(ctrl: ctrl, layout: layout,
                                    content: ctrl.pictureSize, localCursor: ctrl.localCursor && ctrl.hasPicture)
                     .ignoresSafeArea()
                     .allowsHitTesting(ctrl.state == .streaming && ctrl.hasPicture && !ctrl.inputStalled && !ctrl.reshaping && !showWindows && !showGestures && !showInfo)
@@ -145,13 +140,13 @@ struct RemoteDesktopView: View {
                 RemoteDesktopFailure(why: why) {
                     Task { await ctrl.start(model: model) }
                 } close: { close() }
-                .padding(.top, upright ? RemoteDesktopCanvas.barSize : 0)
+                .padding(.top, layout.upright ? RemoteDesktopCanvas.barSize : 0)
             }
 
             if ctrl.reshaping, live {
                 RemoteDesktopReshaping().allowsHitTesting(false)
             }
-            bars(upright: upright, room: room)
+            bars(layout: layout, room: room)
             if showWindows, live {
                 Color.black.opacity(0.5).ignoresSafeArea()
                     .onTapGesture { showWindows = false }
@@ -185,27 +180,27 @@ struct RemoteDesktopView: View {
     // MARK: Bars
 
     @ViewBuilder
-    private func bars(upright: Bool, room: CGSize) -> some View {
-        if upright {
-            VStack(spacing: 8) {
+    private func bars(layout: RemoteDesktopLayout, room: CGSize) -> some View {
+        if layout.upright {
+            VStack(spacing: 0) {
                 ViewThatFits(in: .horizontal) {
-                    topRow(words: true, compact: room.width < 360)
-                    topRow(words: false, compact: room.width < 360)
+                    topRow(words: true, compact: false)
+                    topRow(words: false, compact: false)
+                    topRow(words: false, compact: true)
                 }
-                .frame(height: 44)
+                .frame(height: RemoteDesktopCanvas.barSize)
                 if showInfo, live { info(maxHeight: room.height * 0.62) }
                 Spacer(minLength: 0)
-                foot
+                foot(layout)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 4)
+            .padding(.horizontal, 10)
         } else {
             VStack(spacing: 0) {
                 HStack(alignment: .top, spacing: 10) {
                     if showInfo, live { info(maxHeight: room.height - 12) }
                     Spacer(minLength: 0)
                     // Scrolling through tools must never scroll the exit offscreen.
-                    VStack(spacing: 8) {
+                    VStack(spacing: 0) {
                         closeButton
                         if ctrl.keyboardUp && room.height < 218 {
                             statusButton(words: false)
@@ -213,29 +208,28 @@ struct RemoteDesktopView: View {
                             sideTools
                         }
                     }
-                    .frame(width: 44)
+                    .frame(width: RemoteDesktopCanvas.barSize)
                 }
                 .frame(maxHeight: .infinity, alignment: .top)
-                foot
+                foot(layout)
             }
-            .padding(.horizontal, 4)
-            .padding(.vertical, 6)
         }
     }
 
     private var sideTools: some View {
         ScrollView(showsIndicators: false) {
-            VStack(spacing: 8) {
+            VStack(spacing: 0) {
                 if live, ctrl.hasPicture { statusButton(words: false) }
-                if ctrl.state == .streaming, ctrl.hasPicture { tools() }
+                if ctrl.state == .streaming, ctrl.hasPicture { tools(side: true) }
             }
         }
         .scrollBounceBehavior(.basedOnSize)
     }
 
     private func topRow(words: Bool, compact: Bool) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 0) {
             closeButton
+            Spacer(minLength: 0)
             if live, ctrl.hasPicture { statusButton(words: words) }
             Spacer(minLength: 0)
             if ctrl.state == .streaming, ctrl.hasPicture { tools(compact: compact && ctrl.offersDisplay) }
@@ -261,15 +255,22 @@ struct RemoteDesktopView: View {
         Button(action: toggleInfo) {
             if words {
                 HStack(spacing: 6) {
-                    Image(systemName: status.symbol).foregroundStyle(status.tint)
-                    Text(status.word).foregroundStyle(.white).lineLimit(1).fixedSize()
+                    Circle().fill(status.tint).frame(width: 6, height: 6)
+                    if status == .good {
+                        Text(verbatim: "\(Int(ctrl.pictureSize.width)) × \(Int(ctrl.pictureSize.height))")
+                            .monospacedDigit().foregroundStyle(RemoteDesktopLook.faint)
+                    } else {
+                        Text(status.word).foregroundStyle(.white)
+                    }
                 }
-                .font(.subheadline.weight(.semibold))
-                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                .padding(.horizontal, 13)
-                .frame(minHeight: 44)
+                .font(.footnote)
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                .lineLimit(1).fixedSize()
+                .padding(.horizontal, 11)
+                .frame(height: 30)
                 .background(RemoteDesktopLook.fill, in: Capsule())
                 .overlay(Capsule().strokeBorder(RemoteDesktopLook.edge, lineWidth: 0.5))
+                .frame(height: RemoteDesktopCanvas.barSize).contentShape(Rectangle())
             } else {
                 RemoteDesktopIcon(status.symbol, ink: status.tint)
             }
@@ -296,19 +297,13 @@ struct RemoteDesktopView: View {
     }
 
     @ViewBuilder
-    private func tools(compact: Bool = false) -> some View {
+    private func tools(compact: Bool = false, side: Bool = false) -> some View {
         if ctrl.offersDisplay {
-            Button(action: chooseWindow) {
-                Text("显示").font(.subheadline.weight(.semibold))
-                    .lineLimit(1).minimumScaleFactor(0.7)
-                    .frame(width: 44, height: 44)
-                    .background(RemoteDesktopLook.fill, in: Circle())
-                    .overlay(Circle().strokeBorder(RemoteDesktopLook.edge, lineWidth: 0.5))
-                    .foregroundStyle(.white)
-            }
+            Button(action: chooseWindow) { RemoteDesktopIcon("macwindow") }
             .buttonStyle(.plain)
             .accessibilityIdentifier("desktop-display")
             .accessibilityLabel("显示与窗口")
+            .largeSymbol("显示与窗口", "macwindow")
         }
         let whole = ctrl.fit == .whole
         let fitWord: LocalizedStringKey = whole ? "放大铺满" : "显示整个屏幕"
@@ -317,6 +312,7 @@ struct RemoteDesktopView: View {
             Button { ctrl.canvas?.toggleFit() } label: { RemoteDesktopIcon(fitSymbol) }
                 .buttonStyle(.plain)
                 .accessibilityLabel(fitWord)
+                .accessibilityIdentifier("desktop-zoom")
                 .largeSymbol(fitWord, fitSymbol)
         }
 
@@ -325,6 +321,7 @@ struct RemoteDesktopView: View {
             let modeSymbol = trackpad ? "cursorarrow.motionlines" : "hand.tap"
             Button {
                 let next = !trackpad
+                padHidden = false
                 Task { await ctrl.setTrackpad(next, model: model) }
             } label: { RemoteDesktopIcon(modeSymbol) }
                 .buttonStyle(.plain)
@@ -335,8 +332,11 @@ struct RemoteDesktopView: View {
             Button { ctrl.canvas?.toggleKeyboard() } label: { RemoteDesktopIcon("keyboard", on: ctrl.keyboardUp) }
                 .buttonStyle(.plain)
                 .accessibilityLabel("键盘")
+                .disabled(ctrl.inputStalled && !ctrl.keyboardUp)
                 .accessibilityAddTraits(ctrl.keyboardUp ? .isSelected : [])
                 .largeSymbol("键盘", "keyboard")
+
+            if side, !ctrl.keyboardUp { RemoteDesktopShortcuts(ctrl: ctrl, side: true) }
         }
 
         more(compact: compact, fitWord: fitWord, fitSymbol: fitSymbol)
@@ -395,7 +395,7 @@ struct RemoteDesktopView: View {
     // MARK: Foot
 
     /// Words and keys go at the bottom, where no control is.
-    private var foot: some View {
+    private func foot(_ layout: RemoteDesktopLayout) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             if ctrl.inputStalled, ctrl.state == .streaming {
                 HStack(spacing: 10) {
@@ -421,6 +421,15 @@ struct RemoteDesktopView: View {
             }
             if ctrl.keyboardUp, live {
                 RemoteDesktopKeys(ctrl: ctrl, functionKeys: $functionKeys)
+            } else if layout.shortcuts, ctrl.state == .streaming, ctrl.hasPicture {
+                VStack(spacing: 0) {
+                    if layout.padHeight > 0 {
+                        RemoteDesktopMouseButtons(ctrl: ctrl) { padHidden = true }
+                    }
+                    RemoteDesktopKeys(ctrl: ctrl, functionKeys: $functionKeys,
+                                      restorePad: layout.canShowPad && padHidden ? { padHidden = false } : nil)
+                }
+                .opacity(ctrl.inputStalled ? 0.5 : 1)
             }
         }
         .animation(still ? nil : .easeInOut(duration: 0.2), value: ctrl.notice)
