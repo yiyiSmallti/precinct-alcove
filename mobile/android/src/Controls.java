@@ -1173,13 +1173,9 @@ final class Controls {
   }
 
   String window(JSONObject m) {
-    int n = m.optInt("context");
-    if (n > 0) return size(n);
-    return m.optInt("window") > 0 ? tr("自动 (") + size(m.optInt("window")) + ")" : tr("自动");
-  }
-
-  String size(int n) {
-    return n % 1024 == 0 ? n / 1024 + "K" : String.valueOf(n);
+    int n = m.optInt("context"), max = m.optInt("max");
+    if (n > 0 && (max <= 0 || n <= max)) return Strings.tokens(n);
+    return Strings.contextSize(0, m.optInt("window"), max);
   }
 
   void context(JSONObject m) {
@@ -1190,7 +1186,8 @@ final class Controls {
       for (int i = 0; i < options.length(); i++)
         if (options.optInt(i) > 0) sizes.add(options.optInt(i));
     List<String> labels = new ArrayList<>();
-    for (int n : sizes) labels.add(n == 0 ? tr("自动") : size(n));
+    for (int n : sizes)
+      labels.add(Strings.contextSize(n, m.optInt("window"), m.optInt("max")));
     select(
         tr("上下文大小"),
         labels,

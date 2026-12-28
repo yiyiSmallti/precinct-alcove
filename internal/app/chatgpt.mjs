@@ -61,8 +61,8 @@ async function listModels (access) {
   if (!response.ok) throw Error('Catalog unavailable')
   const { models } = await response.json()
   return models.filter(m => m.visibility === 'list' && typeof m.slug === 'string')
-    .map(({ slug, context_window, supported_reasoning_levels }) => ({
-      id: slug, context_window, supported_reasoning_levels
+    .map(({ slug, context_window, max_context_window, supported_reasoning_levels }) => ({
+      id: slug, context_window, max_context_window, supported_reasoning_levels
     }))
 }
 

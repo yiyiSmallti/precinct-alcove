@@ -153,6 +153,9 @@ type Credential struct {
 	// the bundled catalog for this credential: a gateway can serve one
 	// model id at another capacity than the official service.
 	ReportedContext map[string]int `json:"reportedContext,omitempty"`
+	// ReportedMaxContext holds the optional larger window advertised for
+	// the same account and model, independently of the user's selection.
+	ReportedMaxContext map[string]int `json:"reportedMaxContext,omitempty"`
 	// Efforts overrides the supported reasoning efforts for a model on this
 	// credential (empty slice means explicitly no effort control; missing key
 	// falls back to ReportedEfforts then the bundled catalog).

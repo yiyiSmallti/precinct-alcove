@@ -618,7 +618,17 @@ public class Units {
 
   private static void words() {
     same("取消", Strings.tr("取消"));
+    same("自动（272K）", Strings.contextSize(0, 272000, 872000));
+    same("128K", Strings.contextSize(128000, 272000, 872000));
+    same("500K", Strings.contextSize(500000, 272000, 872000));
+    same("872K（最大）", Strings.contextSize(872000, 272000, 872000));
+    same("872K（大于窗口）", Strings.contextSize(872000, 272000, 500000));
+    same("1M", Strings.tokens(1 << 20));
+    same("1M", Strings.tokens(1000000));
+    same("1.05M", Strings.tokens(1050000));
     Strings.use(Strings.EN);
+    same("Auto (272K)", Strings.contextSize(0, 272000, 872000));
+    same("872K (max)", Strings.contextSize(872000, 272000, 872000));
     same("Cancel", Strings.tr("取消"));
     same("终端画面", Strings.source(Strings.tr("终端画面")));
     same("3 chats", Strings.tr("%d 个会话", 3));

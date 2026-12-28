@@ -36,6 +36,23 @@ final class Strings {
     return minutes < 1440 ? tr("%d小时前", minutes / 60) : tr("%d天前", minutes / 1440);
   }
 
+  // Match desktop token units without rounding the value sent to the computer.
+  static String tokens(int n) {
+    if (n >= 1_000_000) {
+      if (n % (1 << 20) == 0) return (n >> 20) + "M";
+      String s = String.format(Locale.ROOT, "%.2f", n / 1_000_000.0);
+      return s.replaceFirst("\\.?0+$", "") + "M";
+    }
+    return n >= 1000 ? (n + 500) / 1000 + "K" : Integer.toString(n);
+  }
+
+  static String contextSize(int n, int window, int max) {
+    if (n == 0) return window > 0 ? tr("自动（%s）", tokens(window)) : tr("自动");
+    if (max > 0 && n > max) return tr("%s（大于窗口）", tokens(n));
+    if (n == max) return tr("%s（最大）", tokens(n));
+    return tokens(n);
+  }
+
   private static final Map<String, String> ENGLISH = new LinkedHashMap<>();
 
   private static void put(String zh, String english) {
@@ -358,7 +375,9 @@ final class Strings {
     put("用现在写的替换它", "Replace it with this one");
     put("电脑尚未提供可选模型", "The computer has not offered any models");
     put("已切换模型", "Model switched");
-    put("自动 (", "Auto (");
+    put("自动（%s）", "Auto (%s)");
+    put("%s（最大）", "%s (max)");
+    put("%s（大于窗口）", "%s (exceeds window)");
     put("上下文大小", "Context size");
     put("已更新上下文", "Context updated");
     put("示例项目", "Sample project");

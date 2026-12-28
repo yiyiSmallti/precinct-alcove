@@ -91,7 +91,10 @@ func (s *Store) SaveChatGPTModels(id string, data []byte) ([]string, error) {
 		}
 		ids = append(ids, name)
 		eff, has := parseCardEfforts(m)
-		models[name] = remoteModelInfo{window: tokenLimit(m.ContextWindow), efforts: eff, hasEfforts: has}
+		models[name] = remoteModelInfo{
+			window: tokenLimit(m.ContextWindow, m.MaxContextWindow), maxWindow: tokenLimit(m.MaxContextWindow),
+			efforts: eff, hasEfforts: has,
+		}
 	}
 	if len(ids) == 0 {
 		return nil, errors.New("ChatGPT 未返回可见模型")
@@ -101,10 +104,14 @@ func (s *Store) SaveChatGPTModels(id string, data []byte) ([]string, error) {
 
 func (s *Store) saveModelInfo(id string, models map[string]remoteModelInfo, chatGPTIDs []string) ([]string, error) {
 	windows := map[string]int{}
+	maxWindows := map[string]int{}
 	efforts := map[string][]string{}
 	for m, info := range models {
 		if info.window > 0 {
 			windows[m] = info.window
+			if info.maxWindow > info.window {
+				maxWindows[m] = info.maxWindow
+			}
 		}
 		if info.hasEfforts {
 			if info.efforts == nil {
@@ -150,6 +157,10 @@ func (s *Store) saveModelInfo(id string, models map[string]remoteModelInfo, chat
 		all[i].ReportedContext = windows
 		changed = true
 	}
+	if !maps.Equal(all[i].ReportedMaxContext, maxWindows) {
+		all[i].ReportedMaxContext = maxWindows
+		changed = true
+	}
 	if !effortsMapEqual(all[i].ReportedEfforts, efforts) {
 		all[i].ReportedEfforts = efforts
 		changed = true
@@ -180,6 +191,7 @@ func effortsMapEqual(a, b map[string][]string) bool {
 
 type remoteModelInfo struct {
 	window     int
+	maxWindow  int
 	efforts    []string
 	hasEfforts bool
 }
@@ -190,6 +202,7 @@ type remoteModelInfo struct {
 type modelCard struct {
 	ID                       string             `json:"id"`
 	ContextWindow            json.RawMessage    `json:"context_window"`
+	MaxContextWindow         json.RawMessage    `json:"max_context_window"`
 	CamelWindow              json.RawMessage    `json:"contextWindow"`
 	ContextLength            json.RawMessage    `json:"context_length"`
 	MaxModelLen              json.RawMessage    `json:"max_model_len"`
