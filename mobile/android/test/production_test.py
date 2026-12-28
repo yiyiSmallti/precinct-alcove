@@ -89,6 +89,24 @@ class ReleaseTest(unittest.TestCase):
                 self.plan.sign_locally(self.info, None)
             gh.assert_not_called()
 
+    def test_prepare_binds_the_signing_input_and_official_certificate(self):
+        self.plan.preview.write_bytes(b"verified preview")
+        output = self.root / "preview.apk"
+        with contextlib.redirect_stdout(io.StringIO()) as values:
+            self.plan.prepare_signing(self.info, output)
+        self.assertEqual(output.read_bytes(), self.plan.preview.read_bytes())
+        self.assertEqual(values.getvalue().splitlines(), [
+            "preview_sha256=" + p.sha256(output),
+            "official_certificate=" + p.OFFICIAL,
+        ])
+
+    def test_never_prepare_a_replacement_for_existing_assets_or_a_public_release(self):
+        output = self.root / "preview.apk"
+        for info in ({**self.info, "isDraft": False}, {**self.info, "assets": [asset(self.signed)]}):
+            with self.assertRaisesRegex(ValueError, "Incomplete Android release"):
+                self.plan.prepare_signing(info, output)
+            self.assertFalse(output.exists())
+
     def test_reject_different_payload_before_upload(self):
         with patch.object(p, "verify", return_value={"classes.dex": "changed"}), patch.object(p, "gh") as gh:
             with self.assertRaisesRegex(ValueError, "Application files differ"):

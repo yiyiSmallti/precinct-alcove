@@ -156,6 +156,15 @@ class Production:
                 "Application files differ from the desktop release")
         self.sums.write_text(f"{sha256(self.apk)}  {self.apk.name}\n")
 
+    def prepare_signing(self, info, output):
+        require(info["isDraft"] and not info["assets"], "Incomplete Android release")
+        # Convey the expected digest outside the artifact being transferred.
+        # The isolated runner also needs the public certificate pin, never the repo.
+        data = self.preview.read_bytes()
+        output.write_bytes(data)
+        print(f"preview_sha256={hashlib.sha256(data).hexdigest()}")
+        print(f"official_certificate={OFFICIAL}")
+
     def sign_locally(self, info, store_pass):
         require(info["isDraft"] and not info["assets"], "The Android draft is not empty")
         key = Path(os.environ.get("ALCOVE_KEYSTORE", Path.home() / ".config/alcovego/alcovego-release.p12"))
@@ -214,8 +223,7 @@ def main():
         ready = any(a["name"] == plan.apk.name for a in info["assets"])
         if args.command == "prepare":
             if not ready:
-                require(info["isDraft"] and not info["assets"], "Incomplete Android release")
-                args.preview.write_bytes(plan.preview.read_bytes())
+                plan.prepare_signing(info, args.preview)
             print("ready=" + str(ready).lower())
             print("sha=" + plan.sha)
         elif args.command == "sign":

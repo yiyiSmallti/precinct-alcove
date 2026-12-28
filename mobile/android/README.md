@@ -49,7 +49,7 @@ npm ci --ignore-scripts
 所有 Android 安装包用电脑版的版本和提交。正式版的版本号格式为 `主版本.次版本.修订号`，versionCode 取主版本 × 1000000 + 次版本 × 1000 + 修订号（1.2.3 对应 1002003）。次版本和修订号各占三位。只改 Android 代码或打包脚本也会发版，测试和文档除外。
 
 1. `release.yml` 编译一次通用 APK，用原预览证书签名，随电脑版的 `v<版本>` 发布 `AlcoveGO-<版本>.apk` 和校验清单。缺少 APK 时保留正式版草稿，重跑失败的构建即可。预发布和试打包不触发正式签名。
-2. 电脑版正式发布后，`android-production.yml` 在 `main` 上核对标签、提交、预览包摘要和证书，在同一提交创建 `alcovego-android-v<版本>` 草稿。只有自动触发的签名任务可以进入仅限 `main` 的 `android-production` 环境。它不检出代码，只签上一步核验过的 APK。签名需要环境中的 `ANDROID_RELEASE_KEYSTORE` 和 `ANDROID_RELEASE_STORE_PASS`。两项都缺失时等待本地签名，缺一项时报错。
+2. 电脑版正式发布后，`android-production.yml` 在 `main` 上核对标签、提交、预览包摘要和证书，在同一提交创建 `alcovego-android-v<版本>` 草稿。自动签名任务在仅限 `main` 的 `android-production` 环境运行，不检出仓库。它在签名前核对收到的 APK 与上一步记录的 SHA-256 一致，签名后确认唯一签名者为原正式版证书，才向发布任务传递安装包。环境中同时配置 `ANDROID_RELEASE_KEYSTORE` 和 `ANDROID_RELEASE_STORE_PASS` 即自动签名。两项都缺失时等待本地签名，缺一项时报错。
 3. 独立的发布任务验证首发证书、包名、版本、四个架构、16 KB 对齐、v2/v3 签名和两个包的全部应用文件。校验通过后公开 `AlcoveGO-<版本>-official.apk` 和 `SHA256SUMS`，用 `--latest=false` 保留电脑版的更新入口。重复运行只核对已发布资产。
 4. 官网收到 `android-published` 后，按最新电脑版的版本获取正式包、校验并部署。官网无须手改链接。正式版缺失或不匹配时，线上保持上次成功的部署。
 

@@ -37,6 +37,8 @@ jobs:
     outputs:
       ready: ${{ steps.prepare.outputs.ready }}
       sha: ${{ steps.prepare.outputs.sha }}
+      preview_sha256: ${{ steps.prepare.outputs.preview_sha256 }}
+      official_certificate: ${{ steps.prepare.outputs.official_certificate }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -72,7 +74,7 @@ jobs:
     timeout-minutes: 6
     permissions: {}
     outputs:
-      signed: ${{ steps.mode.outputs.enabled }}
+      signed: ${{ steps.verify.outputs.signed }}
     steps:
       - name: Select the available signing path
         id: mode
@@ -94,6 +96,14 @@ jobs:
         with:
           name: verified-preview
           path: ${{ runner.temp }}/input
+      - name: Check the downloaded APK before accessing the signing key
+        if: steps.mode.outputs.enabled == 'true'
+        env:
+          EXPECTED: ${{ needs.prepare.outputs.preview_sha256 }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/input"
+          printf '%s  preview.apk\n' "${EXPECTED:?Missing verified preview digest}" | sha256sum --check --strict -
       - name: Ensure Build Tools are available
         if: steps.mode.outputs.enabled == 'true'
         run: test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" || sdkmanager 'build-tools;35.0.0'
@@ -112,8 +122,22 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$key" --ks-key-alias alcovego \
             --ks-pass env:STORE_PASS --key-pass env:STORE_PASS --v4-signing-enabled false \
             --out "$RUNNER_TEMP/official.apk" "$RUNNER_TEMP/input/preview.apk"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - name: Verify the original signing certificate before upload
+        id: verify
         if: steps.mode.outputs.enabled == 'true'
+        env:
+          EXPECTED: ${{ needs.prepare.outputs.official_certificate }}
+        run: |
+          set -euo pipefail
+          signers=$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$RUNNER_TEMP/official.apk" \
+            | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / {print $NF}')
+          if [ "$signers" != "${EXPECTED:?Missing official certificate pin}" ]; then
+            echo "::error::Expected exactly one original Android signing certificate"
+            exit 1
+          fi
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.verify.outputs.signed == 'true'
         with:
           name: signed-android
           path: ${{ runner.temp }}/official.apk
