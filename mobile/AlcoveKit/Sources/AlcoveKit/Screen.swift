@@ -43,12 +43,15 @@ public struct ScreenListResponse: Codable, Sendable, Equatable {
     public var clipboard: Bool?
     /// It lists its windows and can show one alone.
     public var windows: Bool?
+    /// The desktop can raise a visible window without changing the capture.
+    public var focusWindow: Bool?
     /// It can make a display of the phone's shape.
     public var phoneDisplay: Bool?
 }
 
 /// One window on the desktop's screen.
 public struct ScreenWindow: Codable, Sendable, Equatable, Identifiable {
+    public var icon: Data?
     public var thumbnail: Data?
     public var id: UInt32
     public var app: String
@@ -66,13 +69,28 @@ public struct ScreenSource: Codable, Sendable, Equatable {
     public var height: Int
 }
 
-/// Comes every second while the desktop shares its screen.
+public struct ScreenCursor: Codable, Sendable, Equatable {
+    public var png: Data
+    public var x, y: CGFloat
+
+    /// Aspect and hotspot are in bitmap pixels. Scale both together.
+    public func frame(pixels: CGSize, height: CGFloat) -> CGRect? {
+        guard png.count <= 32 * 1024, pixels.width > 0, pixels.height > 0,
+              pixels.width <= 128, pixels.height <= 128, height > 0,
+              (0...pixels.width).contains(x), (0...pixels.height).contains(y) else { return nil }
+        let k = height / max(pixels.width, pixels.height)
+        return CGRect(x: -x * k, y: -y * k, width: pixels.width * k, height: pixels.height * k)
+    }
+}
+
+/// Arrives every second and when input or the cursor changes.
 public struct ScreenPulse: Codable, Sendable, Equatable {
     /// The last video frame sent before it.
     public var seq: UInt64
     public var asleep: Bool?
     public var inputAck: UInt64?
     public var keyLayout: String?
+    public var cursor: ScreenCursor?
 }
 
 /// How much picture to ask for. The Android app offers the same three.
@@ -590,12 +608,23 @@ public extension RemoteSession {
         rpc.sendNoReply(RemoteMethod.screenStop, RPCConnection.Empty())
     }
 
-    /// Front to back.
-    func screenWindows(thumbnails: Bool = false) async throws -> [ScreenWindow] {
+    enum WindowScope: String, Encodable, Sendable { case capture = "", apps, switcher }
+
+    /// Front to back. The dock asks only for app names and icons.
+    func screenWindows(thumbnails: Bool = false, scope: WindowScope = .capture) async throws -> [ScreenWindow] {
         try requireScreenTransport()
         struct Answer: Decodable { var windows: [ScreenWindow] }
-        struct Request: Encodable { var thumbnails: Bool }
-        return try await rpc.call(RemoteMethod.screenWindows, Request(thumbnails: thumbnails), as: Answer.self).windows
+        struct Request: Encodable { var thumbnails: Bool; var scope: WindowScope }
+        let req = Request(thumbnails: thumbnails && scope != .apps, scope: scope)
+        return try await rpc.call(RemoteMethod.screenWindows, req, as: Answer.self).windows
+    }
+
+    /// Nil selects the foremost window of the previous app on this display.
+    func focusScreenWindow(_ id: UInt32?, isolation: isolated (any Actor)? = #isolation) async throws {
+        try requireScreenTransport()
+        struct Request: Encodable { var windowId: UInt32?; var previous: Bool }
+        let reply = rpc.send(RemoteMethod.screenFocus, Request(windowId: id, previous: id == nil), timeout: 8)
+        _ = try rpc.decode(await reply.line, RemoteMethod.screenFocus, as: OKResponse.self)
     }
 
     func screenStop() async throws {

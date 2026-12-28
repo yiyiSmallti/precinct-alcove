@@ -127,6 +127,7 @@ type Manager struct {
 	streaming    bool
 	preview      bool
 	inputAck     uint64
+	pulseEnabled bool
 	keyLayout    string
 	inputSent    bool
 	inputFailed  bool
@@ -150,6 +151,7 @@ type Manager struct {
 }
 
 type helperReply struct {
+	Cursor        *mesh.ScreenCursor     `json:"cursor,omitempty"`
 	InputFeedback bool                   `json:"inputFeedback,omitempty"`
 	InputAck      uint64                 `json:"inputAck,omitempty"`
 	KeyLayout     string                 `json:"keyLayout,omitempty"`
@@ -172,6 +174,7 @@ type helperReply struct {
 	Concealed     bool                   `json:"concealed,omitempty"`
 	Error         string                 `json:"error,omitempty"`
 	CanWindow     bool                   `json:"canWindow,omitempty"`
+	CanFocus      bool                   `json:"canFocus,omitempty"`
 	CanPhone      bool                   `json:"canPhoneDisplay,omitempty"`
 	Windows       []mesh.ScreenWindow    `json:"windows,omitempty"`
 	PointWidth    int                    `json:"pointWidth,omitempty"`
@@ -325,8 +328,20 @@ func (m *Manager) readLoop(cmd *exec.Cmd, stdout io.Reader, replies chan helperR
 				switch rep.Type {
 				case "state":
 					m.asleep, m.holding = rep.Asleep, rep.Holding
+					// Don't make the phone wait for a second, unrelated timer.
+					// Periodic pulses repeat the high-water mark on congestion.
+					changed := rep.InputAck > m.inputAck || rep.Cursor != nil
 					m.inputAck, m.keyLayout = rep.InputAck, rep.KeyLayout
+					send := m.route.Send
+					push := changed && m.pulseEnabled && m.streaming && !m.preview && viewer != "" && m.pulseStop != nil
+					p := m.pulseLocked()
+					if push && rep.Cursor != nil && len(rep.Cursor.PNG) <= 32<<10 {
+						p.Cursor = rep.Cursor
+					}
 					m.mu.Unlock()
+					if push && send != nil {
+						send(mesh.NotifyScreenPulse, p)
+					}
 					continue
 				case "changed":
 					m.recovery = videoRecovery{}
@@ -413,6 +428,7 @@ const (
 // runs, and tells a viewer that asked for it that it does.
 func (m *Manager) startPulseLocked(tell bool) {
 	m.stopPulseLocked()
+	m.pulseEnabled = tell
 	stop := make(chan struct{})
 	m.pulseStop = stop
 	m.heardAt = time.Now()
@@ -464,15 +480,20 @@ func (m *Manager) pulse(stop chan struct{}, tell bool, now time.Time) bool {
 		m.recovery.requested = now
 		_ = m.sendCmdLocked(map[string]any{"cmd": "keyframe"})
 	}
-	p := mesh.ScreenPulse{Seq: m.sentSeq, Asleep: m.asleep}
-	if !m.preview {
-		p.InputAck, p.KeyLayout = m.inputAck, m.keyLayout
-	}
+	p := m.pulseLocked()
 	m.mu.Unlock()
 	if tell && send != nil {
 		send(mesh.NotifyScreenPulse, p)
 	}
 	return true
+}
+
+func (m *Manager) pulseLocked() mesh.ScreenPulse {
+	p := mesh.ScreenPulse{Seq: m.sentSeq, Asleep: m.asleep}
+	if !m.preview {
+		p.InputAck, p.KeyLayout = m.inputAck, m.keyLayout
+	}
+	return p
 }
 
 func (m *Manager) stopABRLocked() {
@@ -674,6 +695,7 @@ func (m *Manager) List(ctx context.Context) (mesh.ScreenListResponse, error) {
 		Clipboard:   rep.Clipboard,
 
 		Windows:      rep.CanWindow,
+		FocusWindow:  rep.CanFocus && rep.Permissions.Accessibility,
 		PhoneDisplay: rep.CanPhone,
 	}, nil
 }
@@ -695,47 +717,27 @@ func (m *Manager) Windows(ctx context.Context, peerID string) (mesh.ScreenWindow
 
 // ViewerWindows only sends window images on the connection carrying the screen.
 func (m *Manager) ViewerWindows(ctx context.Context, peerID string, connID uint64, req mesh.ScreenWindowsRequest) (mesh.ScreenWindowsResponse, error) {
-	m.controlMu.Lock()
-	defer m.controlMu.Unlock()
-	if err := ctx.Err(); err != nil {
+	if req.Scope != "" && req.Scope != "apps" && req.Scope != "switcher" {
+		return mesh.ScreenWindowsResponse{}, errors.New("未知窗口范围")
+	}
+	apps := req.Scope == "apps"
+	rep, err := m.viewerWindowCommand(ctx, peerID, connID, "windows", map[string]any{
+		"thumbnails": req.Thumbnails && !apps, "scope": req.Scope,
+	})
+	if err != nil {
 		return mesh.ScreenWindowsResponse{}, err
 	}
-	m.mu.Lock()
-	if !m.canControlLocked(peerID, connID) {
-		m.mu.Unlock()
-		return mesh.ScreenWindowsResponse{}, errors.New("未在投屏中")
-	}
-	m.drainRepliesLocked()
-	ch := m.waitCh
-	m.windowListID++
-	id := m.windowListID
-	err := m.sendCmdLocked(map[string]any{"cmd": "windows", "thumbnails": req.Thumbnails, "id": id})
-	m.mu.Unlock()
-	if err != nil {
-		return mesh.ScreenWindowsResponse{}, errors.New("屏幕共享组件已退出，请重试")
-	}
-	var rep helperReply
-	for {
-		rep, err = m.awaitReply(ctx, ch, "windows")
-		if err != nil {
-			return mesh.ScreenWindowsResponse{}, err
-		}
-		if rep.Type == "error" || rep.ID == 0 || rep.ID == id {
-			break
-		}
-	}
-	if rep.Type == "error" {
-		return mesh.ScreenWindowsResponse{}, errors.New(rep.Error)
-	}
-	// A disconnect can race the capture. Never give the new viewer the old list.
-	m.mu.Lock()
-	still := m.canControlLocked(peerID, connID)
-	m.mu.Unlock()
-	if !still {
-		return mesh.ScreenWindowsResponse{}, errors.New("未在投屏中")
+	if apps && len(rep.Windows) > 12 {
+		rep.Windows = rep.Windows[:12]
 	}
 	for i := range rep.Windows {
-		if !req.Thumbnails || i >= 8 || len(rep.Windows[i].Thumbnail) > 16<<10 {
+		if apps {
+			rep.Windows[i].Title = ""
+		}
+		if req.Scope == "" || i >= 12 || len(rep.Windows[i].Icon) > 12<<10 {
+			rep.Windows[i].Icon = nil
+		}
+		if apps || !req.Thumbnails || i >= 8 || len(rep.Windows[i].Thumbnail) > 16<<10 {
 			rep.Windows[i].Thumbnail = nil
 		}
 	}
@@ -743,6 +745,59 @@ func (m *Manager) ViewerWindows(ctx context.Context, peerID string, connID uint6
 		rep.Windows = []mesh.ScreenWindow{}
 	}
 	return mesh.ScreenWindowsResponse{Windows: rep.Windows}, nil
+}
+
+// FocusWindow raises one visible window without changing the capture source.
+func (m *Manager) FocusWindow(ctx context.Context, peerID string, connID uint64, req mesh.ScreenFocusRequest) error {
+	if req.Previous == (req.WindowID != 0) {
+		return errors.New("请选择一个窗口")
+	}
+	_, err := m.viewerWindowCommand(ctx, peerID, connID, "focus", map[string]any{"windowId": req.WindowID, "previous": req.Previous})
+	return err
+}
+
+func (m *Manager) viewerWindowCommand(ctx context.Context, peerID string, connID uint64, method string, cmd map[string]any) (helperReply, error) {
+	m.controlMu.Lock()
+	defer m.controlMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return helperReply{}, err
+	}
+	m.mu.Lock()
+	if !m.canControlLocked(peerID, connID) {
+		m.mu.Unlock()
+		return helperReply{}, errors.New("未在投屏中")
+	}
+	m.drainRepliesLocked()
+	ch := m.waitCh
+	m.windowListID++
+	id := m.windowListID
+	cmd["cmd"], cmd["id"] = method, id
+	err := m.sendCmdLocked(cmd)
+	m.mu.Unlock()
+	if err != nil {
+		return helperReply{}, errors.New("屏幕共享组件已退出，请重试")
+	}
+	var rep helperReply
+	for {
+		rep, err = m.awaitReply(ctx, ch, method)
+		if err != nil {
+			return helperReply{}, err
+		}
+		if rep.Type == "error" || (rep.ID == 0 && method == "windows") || rep.ID == id {
+			break
+		}
+	}
+	if rep.Type == "error" || rep.Error != "" {
+		return helperReply{}, errors.New(rep.Error)
+	}
+	// A disconnect can race the capture. Never give the new viewer the old list.
+	m.mu.Lock()
+	still := m.canControlLocked(peerID, connID)
+	m.mu.Unlock()
+	if !still {
+		return helperReply{}, errors.New("未在投屏中")
+	}
+	return rep, nil
 }
 
 // Permissions checks macOS Screen Recording and Accessibility authorization

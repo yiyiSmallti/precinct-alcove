@@ -152,6 +152,7 @@ const (
 	MethodScreenInput    = "remote.screen.input"
 	// The windows a viewer can choose to see alone.
 	MethodScreenWindows = "remote.screen.windows"
+	MethodScreenFocus   = "remote.screen.focus"
 	// The clipboard of the computer being viewed, for its viewer.
 	MethodScreenClipboardGet = "remote.screen.clipboard.get"
 	MethodScreenClipboardSet = "remote.screen.clipboard.set"
@@ -177,7 +178,7 @@ const (
 // channel. Only that connection, LAN and P2P may carry media or input.
 func requiresScreenTransport(method string) bool {
 	switch method {
-	case MethodScreenStart, MethodScreenStop, MethodScreenKeyframe, MethodScreenInput, MethodScreenWindows,
+	case MethodScreenStart, MethodScreenStop, MethodScreenKeyframe, MethodScreenInput, MethodScreenWindows, MethodScreenFocus,
 		MethodScreenClipboardGet, MethodScreenClipboardSet:
 		return true
 	}

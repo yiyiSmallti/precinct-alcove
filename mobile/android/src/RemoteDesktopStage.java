@@ -6,6 +6,7 @@ import android.content.res.ColorStateList;
 import android.graphics.*;
 import android.graphics.drawable.*;
 import android.os.Build;
+import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.*;
@@ -39,6 +40,10 @@ final class RemoteDesktopStage extends FrameLayout {
   private final View shade;
   private final FrameLayout middle, panels;
   private final LinearLayout bars, keyBar, keyRow, mouseButtons, clicks;
+  private final LinearLayout apps, appIcons;
+  private final TextView switcher, previous;
+  private long nextApps;
+  private int appRequest;
   private final HorizontalScrollView slide;
   private final ScrollView barScroll;
   private final ImageView close, display, fit, mode, typing, more, statusIcon;
@@ -101,6 +106,26 @@ final class RemoteDesktopStage extends FrameLayout {
     barScroll.addView(bars, -1, -2);
     addView(barScroll);
     addView(close);
+
+    apps = new LinearLayout(a);
+    apps.setOrientation(LinearLayout.VERTICAL);
+    LinearLayout appHeading = new LinearLayout(a);
+    switcher = key(tr("切换应用"), tr("切换应用"), this::switchApps);
+    previous = key("↶ " + tr("上个应用"), tr("上个应用"), () -> desk.focusWindow(0));
+    for (TextView action : new TextView[] {switcher, previous})
+      action.setBackground(pressable(new ColorDrawable(Color.BLACK)));
+    previous.setTextColor(SOFT);
+    appHeading.addView(switcher);
+    appHeading.addView(new Space(a), new LinearLayout.LayoutParams(0, 1, 1));
+    appHeading.addView(previous);
+    apps.addView(appHeading, -1, dp(44));
+    HorizontalScrollView scroller = new HorizontalScrollView(a);
+    scroller.setHorizontalScrollBarEnabled(false);
+    appIcons = new LinearLayout(a);
+    scroller.addView(appIcons, -2, -1);
+    apps.addView(scroller, -1, dp(68));
+    apps.setVisibility(GONE);
+    addView(apps);
 
     keyBar = new LinearLayout(a);
     keyBar.setOrientation(LinearLayout.VERTICAL);
@@ -417,7 +442,7 @@ final class RemoteDesktopStage extends FrameLayout {
   void arrange() {
     if (getWidth() == 0) return;
     if (desk.previewing()) {
-      canvas.area(0, 0, getWidth(), getHeight(), false, 0);
+      canvas.area(0, 0, getWidth(), getHeight(), false, 0, 0);
       return;
     }
     int strip = dp(STRIP), edge = dp((STRIP - TARGET) / 2), low = Math.max(bottom, keyboard);
@@ -447,14 +472,28 @@ final class RemoteDesktopStage extends FrameLayout {
     boolean actions = upright && input && !keysUp;
     int h = getHeight() - t - (upright ? bottom : 0);
     boolean canShowPad = actions && canvas.touch.trackpad && h + strip >= dp(400);
-    int padHeight = canShowPad && !padHidden ? dp(116) : 0;
+    int padHeight = canShowPad && !padHidden ? dp(ScreenTouch.trackpadHeight((h + strip) / d)) : 0;
     int reserved = actions ? dp(KEYS) + (padHeight > 0 ? dp(MOUSE_ROW) : 0) : 0;
+    boolean showApps = !busy && actions && desk.offersSwitcher() && !desk.options.fit(0)
+        && canvas.touch.contentW > 0 && h - reserved - padHeight - dp(120) >=
+           (getWidth() - l - r) * canvas.touch.contentH / canvas.touch.contentW;
+    int appsHeight = showApps ? dp(120) : 0;
+    p = new LayoutParams(-1, appsHeight, Gravity.BOTTOM);
+    p.setMargins(l + dp(10), 0, r + dp(10), low + reserved + padHeight);
+    apps.setLayoutParams(p);
+    if (showApps != (apps.getVisibility() == VISIBLE)) {
+      apps.setVisibility(showApps ? VISIBLE : GONE);
+      appRequest++;
+      appIcons.removeAllViews();
+      fillKeys();
+      if (showApps) refreshApps();
+    }
     p = new LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
     p.setMargins(left + edge, 0, right + edge + (upright ? 0 : strip), low + dp(12) + (keysUp ? dp(KEYS) : reserved));
     warning.setLayoutParams(p);
     keyBar.setVisibility(keysUp || actions && !busy ? VISIBLE : GONE);
     sideShortcuts.setVisibility(!upright && !keysUp && !busy && input ? VISIBLE : GONE);
-    enableInput(!busy && input && !desk.inputStalled);
+    enableInput(!busy && input && !desk.inputStalled && !desk.focusing);
     hideKeys.setVisibility(keysUp ? VISIBLE : GONE);
     mouseButtons.setVisibility(padHeight > 0 ? VISIBLE : GONE);
     restorePad.setVisibility(canShowPad && padHidden ? VISIBLE : GONE);
@@ -466,17 +505,17 @@ final class RemoteDesktopStage extends FrameLayout {
     word.setVisibility(upright && room() >= dp(370) ? VISIBLE : GONE);
     int b = keysUp ? low + dp(KEYS) : upright ? bottom + reserved : 0;
     canvas.area(
-        l, t, Math.max(1, getWidth() - l - r), Math.max(1, getHeight() - t - b), keysUp, padHeight);
+        l, t, Math.max(1, getWidth() - l - r), Math.max(1, getHeight() - t - b), keysUp, padHeight, appsHeight);
   }
 
   // Keep the familiar layout while waiting for acknowledgement. The
   // keyboard can still be dismissed and the pad can still be collapsed.
   private void enableInput(boolean active) {
-    for (LinearLayout row : new LinearLayout[] {clicks, keyRow}) {
+    for (LinearLayout row : new LinearLayout[] {clicks, keyRow, appIcons}) {
       row.setAlpha(active ? 1 : .4f);
       for (int i = 0; i < row.getChildCount(); i++) row.getChildAt(i).setEnabled(active);
     }
-    for (View v : new View[] {all, sideShortcuts, typing}) {
+    for (View v : new View[] {all, sideShortcuts, typing, switcher, previous}) {
       boolean on = active || v == typing && keysUp;
       v.setEnabled(on);
       v.setAlpha(on ? 1 : .4f);
@@ -688,6 +727,7 @@ final class RemoteDesktopStage extends FrameLayout {
   // Every second while playing.
   void refresh() {
     if (desk.previewing()) { desk.updatePreview(); return; }
+    if (idle() && SystemClock.elapsedRealtime() >= nextApps) refreshApps();
     if (desk.playing()) updateWarning();
     String now = status();
     String label = now.equals(tr("流畅")) && canvas.touch.contentW > 0
@@ -801,7 +841,7 @@ final class RemoteDesktopStage extends FrameLayout {
     if (keyLayout.equals(layout)) return;
     keyLayout = layout;
     fillKeys();
-    enableInput(!busy && a.full() && desk.mayControl && !desk.inputStalled);
+    enableInput(!busy && a.full() && desk.mayControl && !desk.inputStalled && !desk.focusing);
     slide.scrollTo(0, 0);
   }
 
@@ -831,7 +871,12 @@ final class RemoteDesktopStage extends FrameLayout {
   }
 
   private void quickButton(ScreenKeys.Quick q) {
-    keyRow.addView(key(q.label, q.label, () -> shortcut(q)));
+    boolean switchApp = q.code == ScreenKeys.TAB && q.modifiers == ScreenKeys.COMMAND;
+    if (switchApp && apps.getVisibility() == VISIBLE) return;
+    keyRow.addView(key(q.label, q.label, () -> {
+      if (switchApp && desk.offersSwitcher()) switchApps();
+      else shortcut(q);
+    }));
   }
 
   private void shortcut(ScreenKeys.Quick q) {
@@ -1015,6 +1060,11 @@ final class RemoteDesktopStage extends FrameLayout {
 
   private void menu() {
     LinearLayout v = sheet(tr("更多"));
+    if (desk.offersSwitcher() && !desk.inputStalled && !desk.focusing) {
+      row(v, R.drawable.ic_screen_window, tr("切换应用"), "", false, this::switchApps);
+      row(v, R.drawable.ic_screen_retry, tr("上个应用"), "", false, () -> desk.focusWindow(0));
+      rule(v);
+    }
     if (fit.getVisibility() != VISIBLE)
       row(v, R.drawable.ic_screen_fill, fit.getContentDescription().toString(), "", false, canvas::toggleFit);
     boolean wanted = desk.options.sound(), taken = wanted && !desk.player.sounding();
@@ -1045,6 +1095,56 @@ final class RemoteDesktopStage extends FrameLayout {
     rule(v);
     row(v, R.drawable.ic_screen_info, tr("连接信息"), "", false, this::info);
     row(v, R.drawable.ic_screen_touch, tr("手势说明"), "", false, this::guide);
+  }
+
+  // A title-free list while the app strip is visible. Window previews
+  // are requested only while the full picker is open.
+  void refreshApps() {
+    if (apps.getVisibility() != VISIBLE || !desk.showingPicture() || desk.inputStalled || desk.focusing) return;
+    nextApps = SystemClock.elapsedRealtime() + 8000;
+    int request = ++appRequest;
+    desk.windows(false, "apps", list -> {
+      if (request != appRequest || apps.getVisibility() != VISIBLE || !desk.offersSwitcher()) return;
+      appIcons.removeAllViews();
+      if (list == null || list.length() == 0) {
+        appIcons.addView(key(tr("全部窗口"), tr("全部窗口"), this::switchApps));
+        return;
+      }
+      for (int i = 0; i < list.length(); i++) {
+        JSONObject app = list.optJSONObject(i);
+        if (app == null) continue;
+        long id = app.optLong("id");
+        if (id == 0) continue;
+        String name = app.optString("app");
+        LinearLayout tile = new LinearLayout(a);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setGravity(Gravity.CENTER);
+        tile.setContentDescription(name);
+        tile.setSelected(i == 0);
+        tile.setEnabled(!desk.inputStalled && !desk.focusing);
+        tile.setBackground(pressable(round(i == 0 ? KEY : Color.TRANSPARENT, 12)));
+        ImageView icon = mark(R.drawable.ic_screen_window, SOFT);
+        thumbnail(icon, app.optString("icon"));
+        tile.addView(icon, dp(42), dp(42));
+        TextView label = text(name, 11, i == 0 ? INK : SOFT, false);
+        label.setEllipsize(TextUtils.TruncateAt.END);
+        label.setSingleLine(true);
+        tile.addView(label);
+        button(tile, i == 0 ? this::switchApps : () -> desk.focusWindow(id));
+        LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(dp(68), dp(68));
+        cell.setMarginEnd(dp(4));
+        appIcons.addView(tile, cell);
+      }
+    });
+  }
+
+  private void switchApps() {
+    if (!desk.offersSwitcher() || desk.inputStalled || desk.focusing || !desk.showingPicture()) return;
+    if (keysUp) toggleKeys();
+    LinearLayout v = sheet(tr("切换应用"));
+    row(v, R.drawable.ic_screen_retry, tr("上个应用"), "", false, () -> desk.focusWindow(0));
+    rule(v);
+    windowChoices(v, true);
   }
 
   // The computer's windows, to see one alone.
@@ -1082,18 +1182,23 @@ final class RemoteDesktopStage extends FrameLayout {
           () -> { if (d != null) desk.display(d.optLong("id")); else desk.watch(0); });
     }
     if (!desk.canWindow) return;
+    windowChoices(v, false);
+  }
+
+  private void windowChoices(LinearLayout v, boolean switching) {
+    String scope = switching ? "switcher" : "";
     ProgressBar p = new ProgressBar(a);
     p.setIndeterminateTintList(ColorStateList.valueOf(INK));
     LinearLayout.LayoutParams small = new LinearLayout.LayoutParams(dp(28), dp(28));
     small.gravity = Gravity.CENTER_HORIZONTAL;
     small.setMargins(0, dp(16), 0, dp(16));
     v.addView(p, small);
-    desk.windows(false,
+    desk.windows(false, scope,
         list -> {
           if (!v.isAttachedToWindow()) return;
           v.removeView(p);
           if (list == null) {
-            TextView unavailable = text(tr("窗口列表暂不可用，重新打开「显示与窗口」再试"), 14, FAINT, false);
+            TextView unavailable = text(tr("窗口列表暂不可用，请重新打开"), 14, FAINT, false);
             pad(unavailable, 20, 14);
             v.addView(unavailable);
             return;
@@ -1110,12 +1215,13 @@ final class RemoteDesktopStage extends FrameLayout {
                 0,
                 named ? title : app,
                 named ? app : "",
-                id == desk.only,
-                () -> desk.watch(id));
+                switching ? i == 0 : id == desk.only,
+                switching ? () -> desk.focusWindow(id) : () -> desk.watch(id));
             ImageView thumb = mark(R.drawable.ic_screen_window, SOFT);
             thumb.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
             thumb.setBackground(round(KEY, 6));
             thumb.setClipToOutline(true);
+            if (switching) thumbnail(thumb, w.optString("icon"));
             LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(dp(72), dp(46));
             slot.setMarginEnd(dp(14));
             entry.addView(thumb, 0, slot);
@@ -1123,7 +1229,7 @@ final class RemoteDesktopStage extends FrameLayout {
             targets.put(id, thumb);
           }
           if (!targets.isEmpty() && !desk.slow() && !ScreenOptions.SAVER.equals(desk.effectiveQuality())) {
-            desk.windows(true, images -> {
+            desk.windows(true, scope, images -> {
               if (!v.isAttachedToWindow() || images == null) return;
               for (int i = 0; i < Math.min(8, images.length()); i++) {
                 JSONObject w = images.optJSONObject(i);

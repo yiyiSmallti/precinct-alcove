@@ -82,6 +82,10 @@ final class Strings {
     put("在 Mac 上调整所选窗口的大小。记住这台电脑的选择，断开后尝试还原。", "Resizes the selected Mac window. This choice is remembered for this Mac. Alcove tries to restore the window after disconnecting.");
     put("在 Mac 上创建临时显示器，移动可调整的窗口。记住这台电脑的选择，断开后尝试还原。", "Creates a temporary Mac display and moves resizable windows to it. This choice is remembered for this Mac. Alcove tries to restore windows after disconnecting.");
     put("显示与窗口", "Display & windows");
+    put("上个应用", "Previous app");
+    put("全部窗口", "All windows");
+    put("窗口列表暂不可用，请重新打开", "Window list unavailable. Reopen to try again.");
+    put("无法切换到这个窗口，请重新选择", "Couldn’t switch to this window. Choose another window.");
     put("显示", "View");
     put("触控板", "Trackpad");
     put("收起触控板", "Hide trackpad");

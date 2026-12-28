@@ -686,6 +686,8 @@ struct RemoteDesktopShortcuts: View {
 struct RemoteDesktopKeys: View {
     var ctrl: RemoteDesktopController
     @Binding var functionKeys: Bool
+    var showsAppStrip = false
+    var switchApps: (() -> Void)?
     var restorePad: (() -> Void)?
 
     private static let fade: CGFloat = 20
@@ -721,8 +723,10 @@ struct RemoteDesktopKeys: View {
                         }
                         if !ctrl.keyboardUp {
                             key("Tab", MacKey.tab)
-                            ForEach(MacShortcut.favorites, id: \.self) { s in
-                                Button { ctrl.send(s) } label: { chip(Text(verbatim: s.title), on: false) }
+                            ForEach(MacShortcut.favorites.filter { !showsAppStrip || $0 != .switchApp }, id: \.self) { s in
+                                Button {
+                                    if s == .switchApp, let switchApps { switchApps() } else { ctrl.send(s) }
+                                } label: { chip(Text(verbatim: s.title), on: false) }
                                     .buttonStyle(.plain)
                             }
                             key("↵", MacKey.returnKey, "回车")

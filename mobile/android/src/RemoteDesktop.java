@@ -79,7 +79,7 @@ final class RemoteDesktop {
   int width, height;
   boolean clipboard, mayControl = true;
   // What the computer can do, the window shown alone (0: none), and what it says the picture is of.
-  boolean canWindow, canFit;
+  boolean canWindow, canFit, canFocus, focusing;
   long only;
   private JSONObject source;
   private volatile ScreenFreeze freeze = new ScreenFreeze();
@@ -366,6 +366,11 @@ final class RemoteDesktop {
       a.ui.post(() -> {
         if (link != from || state != State.PLAYING || previewing()) return;
         inputs.acknowledge(ack, SystemClock.elapsedRealtime());
+        if (inputStalled && !inputs.stalled(SystemClock.elapsedRealtime())) {
+          inputStalled = false;
+          stage.refresh();
+        }
+        if (localCursor && p.has("cursor")) stage.canvas.cursor(p.optJSONObject("cursor"));
         stage.keyLayout(layout);
       });
       freeze.pulse(p.optLong("seq"), dataAt);
@@ -423,6 +428,7 @@ final class RemoteDesktop {
         sh = source == null ? 0 : source.optInt("height");
     boolean fits = sw > 0 && sh > 0 && Math.abs((double) sw / sh * h / w - 1) < .02;
     stage.canvas.content(fits ? sw : w, fits ? sh : h);
+    stage.arrange();
   }
 
   // The computer has the last word on what is shown: a window may have closed, or macOS refused a
@@ -614,6 +620,7 @@ final class RemoteDesktop {
     if (displays == null) displays = new JSONArray();
     clipboard = list.optBoolean("clipboard");
     canWindow = list.optBoolean("windows");
+    canFocus = list.optBoolean("focusWindow");
     canFit = list.optBoolean("phoneDisplay");
     JSONObject may = list.optJSONObject("permissions");
     mayControl = may == null || may.optBoolean("accessibility");
@@ -633,7 +640,8 @@ final class RemoteDesktop {
     display = pick.optLong("id");
     pictured = false;
     inputs.reset(false);
-    localCursor = inputStalled = false;
+    localCursor = inputStalled = focusing = false;
+    stage.canvas.cursor(null);
     stage.keyLayout("general");
     startedAt = SystemClock.elapsedRealtime();
     pingedAt = 0;
@@ -837,7 +845,7 @@ final class RemoteDesktop {
     stage.refresh();
     if (!previewing() && pictured && !stuck() && ScreenOptions.AUTO.equals(options.quality())
         && automatic.update(health.slow(), health.fps, health.roundTrip,
-            stage.idle() && !inputs.pending() && keys.held == 0)) {
+            stage.idle() && !focusing && !inputs.pending() && keys.held == 0)) {
       again();
       a.toast(automatic.reduced ? tr("网络较慢，已临时降低画质") : tr("网络已稳定，已恢复画质"));
     }
@@ -893,7 +901,7 @@ final class RemoteDesktop {
 
   private void input(JSONObject e) {
     Remote to = link;
-    if (!showingPicture() || !mayControl || to == null || !sameComputer()) return;
+    if (!showingPicture() || focusing || !mayControl || to == null || !sameComputer()) return;
     String kind = e.optString("kind");
     long now = SystemClock.elapsedRealtime();
     if (!inputs.allows(kind, e.optInt("keyCode"), now)) return;
@@ -955,17 +963,59 @@ final class RemoteDesktop {
     void are(JSONArray list);
   }
 
-  // Asked for when the list opens, so it is never an old one. Null: the reason was said.
-  void windows(boolean thumbnails, Windows then) {
+  boolean offersSwitcher() {
+    return a.full() && mayControl && canWindow && canFocus && !previewing() && only == 0;
+  }
+
+  // Send on the input queue, wait off it. A close must still get through.
+  void focusWindow(long id) {
     Remote from = link;
     int mine = turn;
-    if (from == null || previewing()) return;
+    if (from == null || !sameComputer() || !offersSwitcher() || !showingPicture() ||
+        inputStalled || inputs.stalled(SystemClock.elapsedRealtime()) || focusing) return;
+    stage.canvas.letGo();
+    keys.held = 0;
+    stage.modifiersChanged();
+    focusing = true;
+    stage.arrange();
+    sending.execute(() -> {
+      try {
+        Callable<JSONObject> reply = from.sendCall("screen.focus", obj("windowId", id, "previous", id == 0));
+        a.io.execute(() -> {
+          try {
+            reply.call();
+            focusResult(mine, from, true);
+          } catch (Exception e) {
+            focusResult(mine, from, false);
+          }
+        });
+      } catch (Exception e) {
+        focusResult(mine, from, false);
+      }
+    });
+  }
+
+  private void focusResult(int mine, Remote from, boolean ok) {
+    a.ui.post(() -> {
+      if (mine != turn || from != link || stage == null || !sameComputer()) return;
+      focusing = false;
+      if (!ok) a.toast(tr("无法切换到这个窗口，请重新选择"));
+      stage.arrange();
+      stage.refreshApps();
+    });
+  }
+
+  // Asked for when the list opens, so it is never an old one. Null: the reason was said.
+  void windows(boolean thumbnails, String scope, Windows then) {
+    Remote from = link;
+    int mine = turn;
+    if (from == null || previewing() || !scope.isEmpty() && !offersSwitcher()) return;
     a.io.execute(
         () -> {
           JSONArray list = null;
           String why = "";
           try {
-            list = from.call("screen.windows", obj("thumbnails", thumbnails)).optJSONArray("windows");
+            list = from.call("screen.windows", obj("thumbnails", thumbnails, "scope", scope)).optJSONArray("windows");
             if (list == null) list = new JSONArray();
           } catch (Exception e) {
             why = a.error(e);
@@ -975,7 +1025,7 @@ final class RemoteDesktop {
           a.ui.post(
               () -> {
                 if (from != link || stage == null || mine != turn || !sameComputer()) return;
-                if (got == null && !thumbnails) a.toast(tr("没有拿到电脑上的窗口：%s", wrong));
+                if (got == null && !thumbnails && !scope.equals("apps")) a.toast(tr("没有拿到电脑上的窗口：%s", wrong));
                 then.are(got);
               });
         });

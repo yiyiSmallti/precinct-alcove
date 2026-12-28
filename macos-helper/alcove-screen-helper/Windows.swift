@@ -14,6 +14,7 @@ struct WindowInfo: Codable {
     var width: Int
     var height: Int
     var thumbnail: Data?
+    var icon: Data?
 }
 
 struct SeenWindow {
@@ -41,6 +42,59 @@ func windowsOnScreen() -> [SeenWindow] {
     let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
     return all.filter { ($0[kCGWindowAlpha as String] as? Double ?? 1) > 0 }.compactMap(seen)
         .filter { $0.pid != getpid() && $0.frame.width >= 100 && $0.frame.height >= 60 }
+}
+
+/// An app button represents the foremost of its windows on the captured
+/// display. The full picker keeps each window, including siblings.
+func switchableWindows(_ all: [SeenWindow], in bounds: CGRect, apps: Bool) -> [SeenWindow] {
+    var seen = Set<pid_t>()
+    return all.filter { w in
+        let overlap = bounds.intersection(w.frame)
+        return w.onScreen && !overlap.isNull && overlap.width >= 30 && overlap.height >= 30
+            && (!apps || seen.insert(w.pid).inserted)
+    }
+}
+
+/// Render icons at a bounded size, independent of the app bundle's artwork.
+@MainActor
+private func bitmap(_ image: NSImage, width: Int, height: Int) -> Data? {
+    guard width > 0, height > 0, width <= 128, height <= 128,
+          let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
+              bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+              bytesPerRow: 0, bitsPerPixel: 0), let ctx = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = ctx
+    ctx.imageInterpolation = .high
+    image.draw(in: CGRect(x: 0, y: 0, width: width, height: height), from: .zero, operation: .copy, fraction: 1)
+    NSGraphicsContext.restoreGraphicsState()
+    return rep.representation(using: .png, properties: [:])
+}
+
+@MainActor
+func appIcons(_ windows: [SeenWindow]) -> [pid_t: Data] {
+    var icons: [pid_t: Data] = [:]
+    for w in windows.prefix(12) where icons[w.pid] == nil {
+        if let image = NSRunningApplication(processIdentifier: w.pid)?.icon,
+           let data = bitmap(image, width: 56, height: 56), data.count <= 12 * 1024 {
+            icons[w.pid] = data
+        }
+    }
+    return icons
+}
+
+struct PointerImage: Codable, Equatable {
+    let png: Data
+    let x, y: CGFloat
+
+    @MainActor static func current() -> Self? {
+        guard let cursor = NSCursor.currentSystem else { return nil }
+        let image = cursor.image, size = image.size
+        guard size.width > 0, size.height > 0, size.width <= 256, size.height <= 256 else { return nil }
+        let scale = min(2, 128 / max(size.width, size.height))
+        let width = Int(size.width * scale), height = Int(size.height * scale)
+        guard let png = bitmap(image, width: width, height: height), png.count <= 32 * 1024 else { return nil }
+        return Self(png: png, x: cursor.hotSpot.x * scale, y: cursor.hotSpot.y * scale)
+    }
 }
 
 /// Send only a shortcut category. App identifiers never leave the helper.

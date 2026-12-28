@@ -2,6 +2,7 @@ package mesh
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"os"
 	"strings"
@@ -12,6 +13,19 @@ import (
 	meshcrypto "github.com/yiyiSmallti/precinct-alcove/internal/mesh/crypto"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh/relay"
 )
+
+type relayPulses chan ScreenPulse
+
+func (relayPulses) Request(context.Context, string, json.RawMessage) (any, error) {
+	return nil, nil
+}
+
+func (p relayPulses) Notify(method string, data json.RawMessage) {
+	var pulse ScreenPulse
+	if method == NotifyScreenPulse && json.Unmarshal(data, &pulse) == nil {
+		p <- pulse
+	}
+}
 
 func TestDedicatedScreenRelay(t *testing.T) {
 	for _, name := range []string{"viewer", "other-paired", "revoked", "read-only"} {
@@ -68,9 +82,10 @@ func TestDedicatedScreenRelay(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer sc.Close()
-			rpc := jsonrpc.New(sc, sc, nil)
+			received := make(relayPulses, 1)
+			rpc := jsonrpc.New(sc, sc, received)
 			go rpc.Serve(ctx)
-			for _, method := range []string{MethodPing, MethodScreenInput, MethodScreenWindows, MethodScreenClipboardGet, MethodScreenClipboardSet} {
+			for _, method := range []string{MethodPing, MethodScreenInput, MethodScreenWindows, MethodScreenFocus, MethodScreenClipboardGet, MethodScreenClipboardSet} {
 				if err := rpc.Call(ctx, method, nil, nil); err != nil {
 					t.Fatal(err)
 				}
@@ -80,7 +95,7 @@ func TestDedicatedScreenRelay(t *testing.T) {
 					t.Fatal("allowed", method)
 				}
 			}
-			if len(handler.Calls()) != 4 {
+			if len(handler.Calls()) != 5 {
 				t.Fatal(handler.Calls())
 			}
 			host.mu.Lock()
@@ -93,6 +108,18 @@ func TestDedicatedScreenRelay(t *testing.T) {
 			route := host.ScreenRoute(id, s.rpc.ID())
 			if !route.FastRelay || route.Send == nil {
 				t.Fatal("incorrect route")
+			}
+			// Feedback travels back over the dedicated media connection.
+			// A phone with video but no pulses pauses after its first click.
+			want := ScreenPulse{Seq: 72, InputAck: 6, KeyLayout: "browser"}
+			route.Send(NotifyScreenPulse, want)
+			select {
+			case got := <-received:
+				if got != want {
+					t.Fatalf("wrong input feedback: %+v", got)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("screen relay dropped input acknowledgement")
 			}
 			if err := host.SetPeerRole(id, RoleReadOnly); err != nil {
 				t.Fatal(err)
@@ -117,6 +144,15 @@ func TestScreenRelayQueue(t *testing.T) {
 	}
 	if !s.screenBusy() {
 		t.Fatal("unbounded video backlog")
+	}
+	// A retryable pulse must not tear down a temporarily full queue.
+	s.notifyCh = make(chan notifyItem, 1)
+	s.enqueue(NotifyScreenVideo, nil)
+	s.enqueue(NotifyScreenPulse, ScreenPulse{InputAck: 2})
+	<-s.notifyCh
+	s.enqueue(NotifyScreenPulse, ScreenPulse{InputAck: 4})
+	if len(s.notifyCh) != 1 || (<-s.notifyCh).params != (ScreenPulse{InputAck: 4}) {
+		t.Fatal("feedback did not recover with the next pulse")
 	}
 }
 

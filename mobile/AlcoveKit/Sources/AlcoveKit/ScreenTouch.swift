@@ -16,8 +16,7 @@ public struct ScreenViewport: Equatable, Sendable {
     public private(set) var origin: CGPoint = .zero
     public private(set) var fit: Fit
     private var automatic = true
-    /// The minimum room set aside for the separate pad. Any spare height
-    /// below the image belongs to the pad, even during a pinch.
+    /// The pad remains at the bottom as the picture scales above it.
     public private(set) var padHeight: CGFloat = 0
 
     public init(content: CGSize, area: CGRect) {
@@ -49,13 +48,16 @@ public struct ScreenViewport: Equatable, Sendable {
 
     /// The local arrow is 24 desktop points high. Keep its tip visible in
     /// a full-screen overview and avoid covering text at high magnification.
-    public var pointerScale: CGFloat { min(1.25, max(1.0 / 3, scale)) }
+    public var pointerScale: CGFloat { min(1.25, max(0.75, scale)) }
+
+    public static func trackpadHeight(in height: CGFloat) -> CGFloat {
+        min(180, max(116, (height * 0.22).rounded()))
+    }
 
     public var padFrame: CGRect {
         guard usable, padHeight > 0 else { return .zero }
-        let top = min(area.maxY, frame.maxY)
-        return CGRect(x: area.minX + 10, y: top + 8, width: area.width - 20,
-                      height: area.maxY - top + padHeight - 12)
+        return CGRect(x: area.minX + 10, y: area.maxY + 8, width: area.width - 20,
+                      height: max(0, padHeight - 12))
     }
 
     public var overflowsX: Bool { frame.width > area.width + 1 }
@@ -159,8 +161,7 @@ public struct ScreenViewport: Equatable, Sendable {
             size <= high - low ? (low + high - size) / 2 : min(low, max(high - size, at))
         }
         origin = CGPoint(x: held(origin.x, frame.width, area.minX, area.maxX),
-                         y: padHeight > 0 && frame.height <= area.height
-                            ? area.minY : held(origin.y, frame.height, area.minY, area.maxY))
+                         y: held(origin.y, frame.height, area.minY, area.maxY))
     }
 }
 

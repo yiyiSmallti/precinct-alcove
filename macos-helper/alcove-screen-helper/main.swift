@@ -85,11 +85,13 @@ struct ControlReply: Codable {
     var channels: Int?
     var clipboard: Bool? // clipboardGet and clipboardSet are known
     var canWindow: Bool? // "windows" and windowId are known
+    var canFocus: Bool?
     var canPhoneDisplay: Bool?
     var localCursor: Bool?
     var inputFeedback: Bool?
     var inputAck: UInt64?
     var keyLayout: String?
+    var cursor: PointerImage?
     // What "started" and "changed" show.
     var pointWidth: Int?
     var pointHeight: Int?
@@ -122,6 +124,8 @@ struct StdinCommand: Decodable {
     var preview: Bool?
     var localCursor: Bool?
     var thumbnails: Bool?
+    var scope: String?
+    var previous: Bool?
     var inputID: UInt64?
     // Input fields
     var kind: String?
@@ -495,6 +499,9 @@ final class ScreenController: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     private var inputAck: UInt64?
+    private var reportedAck: UInt64?
+    private var pointerImage: PointerImage?
+    private var samplePointerUntil: TimeInterval = 0
     private var thumbnailTask: Task<Void, Never>?
 
     var onStreamStopped: ((SCStream, Error) -> Void)?
@@ -552,16 +559,19 @@ final class ScreenController: NSObject, SCStreamOutput, SCStreamDelegate {
                                width: Int(bounds.width), height: Int(bounds.height), main: id == main)
         }
         sendJSON(ControlReply(type: "list", displays: displays, permissions: currentPermissions(), clipboard: true,
-                              canWindow: true, canPhoneDisplay: phoneDisplaysAvailable()))
+                              canWindow: true, canFocus: true, canPhoneDisplay: phoneDisplaysAvailable()))
     }
 
-    func listWindows(thumbnails: Bool, id: UInt64?) {
+    func listWindows(thumbnails: Bool, scope: String?, id: UInt64?) async {
         thumbnailTask?.cancel()
-        let seen = Array(windowsOnScreen().prefix(80))
+        let apps = scope == "apps", switching = apps || scope == "switcher"
+        let seen = Array((switching ? choices(apps: apps) : windowsOnScreen()).prefix(apps ? 12 : 80))
+        let icons = switching && !thumbnails ? await appIcons(seen) : [:]
         let list = seen.map {
-            WindowInfo(id: $0.id, app: $0.app, title: String($0.title.prefix(200)), width: Int($0.frame.width), height: Int($0.frame.height))
+            WindowInfo(id: $0.id, app: $0.app, title: apps ? "" : String($0.title.prefix(200)),
+                       width: Int($0.frame.width), height: Int($0.frame.height), icon: icons[$0.pid])
         }
-        guard #available(macOS 14.0, *), thumbnails, !wish.preview, stream != nil, !list.isEmpty else {
+        guard #available(macOS 14.0, *), !apps, thumbnails, !wish.preview, stream != nil, !list.isEmpty else {
             sendJSON(ControlReply(type: "windows", permissions: currentPermissions(), windows: list, id: id))
             return
         }
@@ -574,11 +584,38 @@ final class ScreenController: NSObject, SCStreamOutput, SCStreamDelegate {
         }
     }
 
+    private func choices(apps: Bool) -> [SeenWindow] {
+        guard stream != nil, !wish.preview, case .display? = source, AXIsProcessTrusted() else { return [] }
+        return switchableWindows(windowsOnScreen(), in: shown, apps: apps)
+    }
+
+    /// Recheck the live display before raising. A stale button must never
+    /// activate another desktop, change the capture or move a window.
+    func focus(_ cmd: StdinCommand) async {
+        let previous = cmd.previous == true
+        let visible = choices(apps: previous)
+        let target = previous ? visible.dropFirst().first : visible.first { $0.id == cmd.windowId }
+        if let target {
+            raise(target)
+            for _ in 0..<8 {
+                if choices(apps: false).first?.id == target.id {
+                    sendJSON(ControlReply(type: "focus", id: cmd.id))
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 40_000_000)
+            }
+        }
+        sendJSON(ControlReply(type: "focus", id: cmd.id, error: "无法切换到这个窗口"))
+    }
+
     // MARK: Starting
 
     func start(_ cmd: StdinCommand) async {
         await closeStream()
         inputAck = nil
+        reportedAck = nil
+        pointerImage = nil
+        samplePointerUntil = 0
         giveBackAt = nil
         troubles = 0
         clocks = (StreamClock(), StreamClock())
@@ -880,7 +917,13 @@ final class ScreenController: NSObject, SCStreamOutput, SCStreamDelegate {
             await giveBack()
             reportState(always: true)
         }
-        reportState(always: ticks % 4 == 0)
+        var changed: PointerImage?
+        if stream != nil, wish.localCursor, !wish.preview, now <= samplePointerUntil,
+           let current = await PointerImage.current(), current != pointerImage {
+            pointerImage = current
+            changed = current
+        }
+        reportState(always: ticks % 4 == 0 || reportedAck != inputAck || changed != nil, cursor: changed)
         guard stream != nil else { return }
         switch source {
         case .window(let id, _)?: await followWindow(id)
@@ -901,13 +944,14 @@ final class ScreenController: NSObject, SCStreamOutput, SCStreamDelegate {
         }
     }
 
-    private func reportState(always: Bool) {
+    private func reportState(always: Bool, cursor: PointerImage? = nil) {
         let id = display(at: CGPoint(x: shown.midX, y: shown.midY))
         let sleeping = stream != nil && CGDisplayIsAsleep(id) != 0
         guard always || sleeping != asleep else { return }
         asleep = sleeping
         let layout = stream != nil && !wish.preview ? shortcutLayout(NSWorkspace.shared.frontmostApplication?.bundleIdentifier) : nil
-        sendJSON(ControlReply(type: "state", inputAck: inputAck, keyLayout: layout, asleep: sleeping, holding: holding))
+        reportedAck = inputAck
+        sendJSON(ControlReply(type: "state", inputAck: inputAck, keyLayout: layout, cursor: cursor, asleep: sleeping, holding: holding))
     }
 
     private func followDisplay(_ id: CGDirectDisplayID) async {
@@ -1065,6 +1109,7 @@ final class ScreenController: NSObject, SCStreamOutput, SCStreamDelegate {
         default:
             return
         }
+        if wish.localCursor { samplePointerUntil = now + 0.6 }
         if let id = cmd.inputID, id > 0 { inputAck = id }
     }
 
@@ -1163,7 +1208,9 @@ func handle(_ cmd: StdinCommand) async {
     case "list":
         controller.listDisplays()
     case "windows":
-        controller.listWindows(thumbnails: cmd.thumbnails == true, id: cmd.id)
+        await controller.listWindows(thumbnails: cmd.thumbnails == true, scope: cmd.scope, id: cmd.id)
+    case "focus":
+        await controller.focus(cmd)
     case "permissions":
         sendJSON(ControlReply(type: "permissions", permissions: currentPermissions()))
     case "requestPermission":

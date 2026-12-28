@@ -8,16 +8,29 @@ import UIKit
 struct RemoteDesktopLayout: Equatable {
     static let row: CGFloat = 44
     static let mouseRow: CGFloat = 48
+    static let appsRow: CGFloat = 120
     let upright: Bool
     let size: CGSize
     var input: Bool
     var trackpad: Bool
     var padHidden = false
+    var appsHeight: CGFloat = 0
 
     var shortcuts: Bool { upright && input }
     var canShowPad: Bool { shortcuts && trackpad && size.height >= 400 }
-    var padHeight: CGFloat { canShowPad && !padHidden ? 116 : 0 }
+    var padHeight: CGFloat { canShowPad && !padHidden ? ScreenViewport.trackpadHeight(in: size.height) : 0 }
     var bottom: CGFloat { (shortcuts ? Self.row : 0) + (padHeight > 0 ? Self.mouseRow : 0) }
+
+    /// Only use space the unscaled desktop would leave empty. Never ask
+    /// the Mac to change its resolution for the app strip.
+    func withApps(_ show: Bool, content: CGSize) -> Self {
+        var value = self
+        if show, shortcuts, content.width > 0, content.height > 0,
+           picture.height - picture.width * content.height / content.width >= Self.appsRow {
+            value.appsHeight = Self.appsRow
+        }
+        return value
+    }
 
     var picture: CGSize {
         upright ? CGSize(width: size.width, height: size.height - Self.row - bottom - padHeight)
@@ -54,9 +67,14 @@ final class RemoteDesktopCanvas: UIView, UITextFieldDelegate {
     private let picture: AVSampleBufferDisplayLayer
     private let keys = KeyField()
     private let stage = CALayer()
-    private let pad = UILabel()
+    private let pad = UIView()
+    private let padHint = UILabel()
     private let scrollStrip = CALayer()
     private let cursor = CAShapeLayer()
+    private let pointerImage = CALayer()
+    private let clickRing = CAShapeLayer()
+    private let contact = CALayer()
+    private let clickFeedback = UIImpactFeedbackGenerator(style: .light)
     private var localCursor = false
 
     private var touch = ScreenTouch(viewport: ScreenViewport(content: .zero, area: .zero), mode: .direct)
@@ -95,6 +113,15 @@ final class RemoteDesktopCanvas: UIView, UITextFieldDelegate {
         cursor.shadowOffset = CGSize(width: 0, height: 1)
         cursor.isHidden = true
         stage.addSublayer(cursor)
+        pointerImage.isHidden = true
+        stage.addSublayer(pointerImage)
+        clickRing.isHidden = true
+        clickRing.lineWidth = 2
+        clickRing.shadowColor = UIColor.black.cgColor
+        clickRing.shadowOpacity = 0.5
+        clickRing.shadowRadius = 2
+        clickRing.shadowOffset = .zero
+        stage.addSublayer(clickRing)
 
         pad.isUserInteractionEnabled = false
         pad.backgroundColor = UIColor(white: 0.12, alpha: 1)
@@ -103,14 +130,23 @@ final class RemoteDesktopCanvas: UIView, UITextFieldDelegate {
         pad.layer.borderWidth = 0.5
         pad.layer.borderColor = UIColor(white: 0.25, alpha: 1).cgColor
         pad.clipsToBounds = true
-        pad.font = .preferredFont(forTextStyle: .caption1)
-        pad.adjustsFontSizeToFitWidth = true
-        pad.textColor = UIColor(white: 0.76, alpha: 1)
-        pad.textAlignment = .center
+        padHint.font = .preferredFont(forTextStyle: .caption1)
+        padHint.adjustsFontSizeToFitWidth = true
+        padHint.textColor = UIColor(white: 0.76, alpha: 1)
+        padHint.textAlignment = .center
+        padHint.text = String(localized: "单指移动指针 · 轻点单击 · 右侧滚动")
+        pad.addSubview(padHint)
         pad.isHidden = true
         scrollStrip.backgroundColor = UIColor(white: 1, alpha: 0.24).cgColor
         scrollStrip.cornerRadius = 1.5
         pad.layer.addSublayer(scrollStrip)
+        contact.bounds = CGRect(x: 0, y: 0, width: 38, height: 38)
+        contact.cornerRadius = 19
+        contact.backgroundColor = UIColor.systemTeal.withAlphaComponent(0.27).cgColor
+        contact.borderColor = UIColor.systemTeal.cgColor
+        contact.borderWidth = 1.5
+        contact.isHidden = true
+        pad.layer.addSublayer(contact)
         addSubview(pad)
 
         keys.delegate = self
@@ -126,9 +162,10 @@ final class RemoteDesktopCanvas: UIView, UITextFieldDelegate {
 
     func show(content: CGSize, layout: RemoteDesktopLayout, localCursor: Bool) {
         self.localCursor = localCursor
+        if !localCursor { pointerImage.contents = nil }
         let paused = ctrl?.inputStalled == true
         scrollStrip.isHidden = paused
-        pad.text = paused ? nil : String(localized: "单指移动指针 · 轻点单击 · 右侧滚动")
+        padHint.isHidden = paused
         let trackpad = layout.trackpad
         let mode: ScreenTouch.Mode = trackpad ? .trackpad : .direct
         if self.layout.upright != layout.upright || touch.mode != mode || touch.viewport.content != content { letGo() }
@@ -144,6 +181,19 @@ final class RemoteDesktopCanvas: UIView, UITextFieldDelegate {
         setNeedsLayout()
     }
 
+    /// Only the shape travels over the network. Its tip follows the local
+    /// touch even when video and pointer feedback arrive much later.
+    func setCursor(_ shape: ScreenCursor?) {
+        pointerImage.contents = nil
+        if let shape, shape.png.count <= 32 * 1024, let image = UIImage(data: shape.png)?.cgImage,
+           let box = shape.frame(pixels: CGSize(width: image.width, height: image.height), height: 24) {
+            pointerImage.contents = image
+            pointerImage.bounds = CGRect(origin: .zero, size: box.size)
+            pointerImage.anchorPoint = CGPoint(x: -box.minX / box.width, y: -box.minY / box.height)
+        }
+        setNeedsLayout()
+    }
+
     /// Lets go of everything before the view goes away.
     func end() {
         send(touch.cancelled())
@@ -154,6 +204,8 @@ final class RemoteDesktopCanvas: UIView, UITextFieldDelegate {
     /// Forgets the fingers on the picture: what they held is gone.
     func letGo() {
         fingers = []
+        contact.isHidden = true
+        clickRing.isHidden = true
         send(touch.cancelled())
         pacer = ScreenInputPacer()
         run()
@@ -195,7 +247,7 @@ final class RemoteDesktopCanvas: UIView, UITextFieldDelegate {
         }
         var area = bounds.inset(by: bars)
         let padHeight = !typing && touch.mode == .trackpad ? layout.padHeight : 0
-        area.size.height -= padHeight
+        area.size.height -= padHeight + (typing ? 0 : layout.appsHeight)
         guard area.width > 0, area.height > 0 else { return }
         if area != touch.viewport.area || padHeight != touch.viewport.padHeight {
             letGo()
@@ -212,7 +264,7 @@ final class RemoteDesktopCanvas: UIView, UITextFieldDelegate {
         stage.bounds = touch.viewport.area
         stage.position = CGPoint(x: touch.viewport.area.midX, y: touch.viewport.area.midY)
         picture.frame = touch.viewport.frame
-        let padFrame = touch.viewport.padFrame
+        let padFrame = touch.viewport.padFrame.offsetBy(dx: 0, dy: layout.appsHeight)
         if touch.padArea != padFrame {
             touch.padArea = padFrame
             pad.isHidden = padFrame.isEmpty
@@ -221,18 +273,30 @@ final class RemoteDesktopCanvas: UIView, UITextFieldDelegate {
                 origin: padFrame.origin, size: CGSize(width: padFrame.width,
                                                       height: padFrame.height + RemoteDesktopLayout.mouseRow))
             if !padFrame.isEmpty {
+                padHint.frame = CGRect(origin: .zero, size: padFrame.size).insetBy(dx: ScreenTouch.scrollStripWidth, dy: 0)
                 let height = min(72, padFrame.height * 0.55)
                 scrollStrip.frame = CGRect(x: padFrame.width - ScreenTouch.scrollStripWidth / 2 - 1.5,
                                            y: (padFrame.height - height) / 2, width: 3, height: height)
             }
         }
         let pt = touch.viewport.point(touch.cursor)
-        cursor.isHidden = !localCursor || touch.mode != .trackpad || !touch.viewport.area.insetBy(dx: -1, dy: -1).contains(pt)
-        if !cursor.isHidden {
+        let visible = localCursor && touch.mode == .trackpad && touch.viewport.area.insetBy(dx: -1, dy: -1).contains(pt)
+        cursor.isHidden = !visible || pointerImage.contents != nil
+        pointerImage.isHidden = !visible || pointerImage.contents == nil
+        if visible {
             let scale = touch.viewport.pointerScale
-            cursor.setAffineTransform(CGAffineTransform(scaleX: scale, y: scale))
-            cursor.position = pt
+            let layer = cursor.isHidden ? pointerImage : cursor
+            layer.setAffineTransform(CGAffineTransform(scaleX: scale, y: scale))
+            layer.position = pt
         }
+        clickRing.position = pt
+        if let p = fingers.first?.location(in: self), padFrame.contains(p), touch.isTouching {
+            contact.position = CGPoint(x: p.x - padFrame.minX, y: p.y - padFrame.minY)
+            contact.isHidden = false
+        } else {
+            contact.isHidden = true
+        }
+        padHint.alpha = contact.isHidden ? 1 : 0.2
         CATransaction.commit()
         if let ctrl, ctrl.fit != touch.viewport.fit {
             // Layout runs inside SwiftUI's update, which must not change state.
@@ -276,7 +340,32 @@ final class RemoteDesktopCanvas: UIView, UITextFieldDelegate {
         let now = CACurrentMediaTime()
         for e in events {
             for out in pacer.push(e, at: now) { ctrl?.sendInput(out) }
+            if ctrl?.canInput == true && (e.kind == "leftDown" || e.kind == "rightDown") {
+                flash(right: e.kind == "rightDown", dragging: touch.isHolding)
+            }
+            if e.kind == "leftUp" && clickRing.animation(forKey: "fade") == nil { clickRing.isHidden = true }
         }
+    }
+
+    private func flash(right: Bool, dragging: Bool) {
+        if !dragging { clickFeedback.impactOccurred() }
+        let ink = right ? UIColor.systemOrange : UIColor.systemTeal
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        clickRing.removeAllAnimations()
+        clickRing.isHidden = false
+        clickRing.path = UIBezierPath(ovalIn: CGRect(x: -14, y: -14, width: 28, height: 28)).cgPath
+        clickRing.strokeColor = ink.cgColor
+        clickRing.fillColor = ink.withAlphaComponent(0.22).cgColor
+        clickRing.opacity = dragging ? 1 : 0
+        if !dragging {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 1
+            fade.toValue = 0
+            fade.duration = 0.38
+            clickRing.add(fade, forKey: "fade")
+        }
+        CATransaction.commit()
     }
 
     /// Keeps time only while something is waiting for it.

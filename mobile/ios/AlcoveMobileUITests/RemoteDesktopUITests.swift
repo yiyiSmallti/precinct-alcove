@@ -155,11 +155,49 @@ final class RemoteDesktopUITests: XCTestCase {
     }
 
     @MainActor
+    func testAppStripAndWindowGridKeepTheDesktop() {
+        let app = launch("trackpad")
+        let previous = app.buttons["desktop-previous-app"]
+        let first = app.buttons["desktop-app-1"]
+        let second = app.buttons["desktop-app-2"]
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        XCTAssertTrue(first.isSelected)
+        XCTAssertTrue(previous.isHittable)
+        capture("Compact pad and apps")
+        // A transparent spacer above the mouse buttons must still pass
+        // touches to the UIKit canvas under the SwiftUI controls.
+        let pad = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.76))
+        let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.60, dy: 0.73))
+        pad.press(forDuration: 0.06, thenDragTo: to)
+        capture("Pointer after pad swipe")
+        XCTAssertTrue(first.isSelected)
+        second.tap()
+        XCTAssertTrue(second.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        previous.tap()
+        XCTAssertTrue(first.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        app.buttons["desktop-switcher"].tap()
+        let item = app.buttons["desktop-window-3"]
+        XCTAssertTrue(item.waitForExistence(timeout: 5))
+        capture("Window grid")
+        item.tap()
+        XCTAssertTrue(app.buttons["desktop-app-3"].wait(for: \.isSelected, toEqual: true, timeout: 5))
+        XCTAssertEqual(app.buttons["desktop-zoom"].label, "放大铺满")
+        XCTAssertTrue(app.buttons["左键"].isHittable)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCTAssertTrue(previous.waitForNonExistence(timeout: 5))
+        let side = app.buttons["desktop-switcher"]
+        XCTAssertTrue(side.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        side.tap()
+        XCTAssertTrue(app.buttons["desktop-window-1"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     func testPausedInputLeavesReconnectAndZoomAvailable() {
         let app = launch("stalled")
         XCTAssertTrue(app.buttons["重新连接"].isHittable)
         XCTAssertTrue(app.buttons["desktop-zoom"].isHittable)
-        for label in ["左键", "复制", "desktop-shortcuts", "键盘"] {
+        for label in ["左键", "复制", "desktop-shortcuts", "键盘", "desktop-switcher", "desktop-previous-app"] {
             XCTAssertTrue(app.buttons[label].exists, label)
             XCTAssertFalse(app.buttons[label].isEnabled, label)
         }

@@ -38,7 +38,6 @@ final class ScreenTouch {
   double padX, padY, padWidth, padHeight;
   boolean whole;
   private boolean custom, automatic = true, pinchingPad;
-  private boolean padBelow;
 
   boolean trackpad, knowsPointer;
   double x = .5, y = .5; // the pointer, as a fraction of the picture
@@ -63,18 +62,12 @@ final class ScreenTouch {
       double width,
       double height,
       boolean keyboard) {
-    resize(contentW, contentH, x, y, width, height, keyboard, false);
-  }
-
-  void resize(double contentW, double contentH, double x, double y,
-              double width, double height, boolean keyboard, boolean padBelow) {
     if (contentW <= 0 || contentH <= 0 || width <= 0 || height <= 0) return;
     boolean other =
         contentW != this.contentW || contentH != this.contentH || Math.abs(width - this.width) > 1;
-    if (!other && height == this.height && x == areaX && y == areaY && padBelow == this.padBelow) return;
+    if (!other && height == this.height && x == areaX && y == areaY) return;
     // What was in the middle, before the area changes under it.
     double nx = across(areaX + this.width / 2), ny = middleY();
-    this.padBelow = padBelow;
     this.contentW = contentW;
     this.contentH = contentH;
     this.width = width;
@@ -102,9 +95,9 @@ final class ScreenTouch {
     return Math.max(2, Math.max(fillScale() * 1.5, wholeScale() * 4));
   }
 
-  // The arrow is 24 desktop points tall, bounded to 8–30 dp on the phone.
+  // The arrow is 24 desktop points tall, bounded to 18–30 dp on the phone.
   double pointerScale() {
-    return Math.min(1.25, Math.max(1.0 / 3, scale));
+    return Math.min(1.25, Math.max(.75, scale));
   }
 
   void toggle() {
@@ -117,8 +110,12 @@ final class ScreenTouch {
     return contentH * scale <= height ? .5 : down(areaY + height / 2);
   }
 
+  static int trackpadHeight(double available) {
+    return (int) Math.min(180, Math.max(116, Math.round(available * .22)));
+  }
+
   double padTop() {
-    return Math.min(areaY + height, top + contentH * scale);
+    return areaY + height;
   }
 
   private void show(boolean whole, double nx, double ny) {
@@ -150,7 +147,7 @@ final class ScreenTouch {
 
   private void clamp() {
     left = areaX + held(left - areaX, contentW * scale, width);
-    top = padBelow && contentH * scale <= height ? areaY : areaY + held(top - areaY, contentH * scale, height);
+    top = areaY + held(top - areaY, contentH * scale, height);
   }
 
   private static double held(double at, double size, double room) {

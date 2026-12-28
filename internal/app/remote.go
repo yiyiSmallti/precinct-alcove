@@ -784,7 +784,7 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 		}
 		list, err := a.Screen.List(ctx)
 		if peer.Role != mesh.RoleFull {
-			list.Windows, list.PhoneDisplay, list.CanPreview = false, false, false
+			list.Windows, list.FocusWindow, list.PhoneDisplay, list.CanPreview = false, false, false, false
 		}
 		return list, err
 
@@ -810,6 +810,17 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			a.Screen.StopSession(peer.DeviceID, jsonrpc.RequestOrder(ctx).Conn())
 		}
 		return map[string]bool{"ok": true}, nil
+
+	case mesh.MethodScreenFocus:
+		if peer.Role != mesh.RoleFull || a.Screen == nil {
+			return nil, errMobileRole
+		}
+		var req mesh.ScreenFocusRequest
+		if err := json.Unmarshal(params, &req); err != nil || req.Previous == (req.WindowID != 0) {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "invalid window selection"}
+		}
+		err := a.Screen.FocusWindow(ctx, peer.DeviceID, jsonrpc.RequestOrder(ctx).Conn(), req)
+		return map[string]bool{"ok": err == nil}, err
 
 	case mesh.MethodScreenWindows:
 		if a.Screen == nil {

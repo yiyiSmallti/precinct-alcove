@@ -128,3 +128,51 @@ func TestScreenWindowListThumbnailsAreBoundedAndOptIn(t *testing.T) {
 		}
 	}
 }
+
+func TestScreenAppStripAndFocusAreViewerOnly(t *testing.T) {
+	ctx := context.Background()
+	m, h := scripted(func(cmd map[string]any, id uint64) []helperReply {
+		if cmd["cmd"] == "focus" {
+			rep := helperReply{Type: "focus", ID: id}
+			if cmd["windowId"] == float64(404) {
+				rep.Error = "window closed"
+			}
+			return []helperReply{{Type: "focus", ID: id + 1, Error: "late reply"}, rep}
+		}
+		windows := make([]mesh.ScreenWindow, 20)
+		for i := range windows {
+			windows[i] = mesh.ScreenWindow{ID: uint32(i + 1), App: "Notes", Title: "private", Icon: []byte{1}, Thumbnail: []byte{2}}
+		}
+		windows[5].Icon = make([]byte, 12<<10+1)
+		return []helperReply{{Type: "windows", ID: id, Windows: windows}}
+	})
+	m.connID = 33
+	m.preview = true
+	focus := mesh.ScreenFocusRequest{WindowID: 22}
+	if m.FocusWindow(ctx, "phone", 33, focus) == nil {
+		t.Fatal("preview switched apps")
+	}
+	m.preview = false
+	if m.FocusWindow(ctx, "phone", 32, focus) == nil || m.FocusWindow(ctx, "wrong", 33, focus) == nil ||
+		m.FocusWindow(ctx, "phone", 33, mesh.ScreenFocusRequest{}) == nil ||
+		m.FocusWindow(ctx, "phone", 33, mesh.ScreenFocusRequest{WindowID: 7, Previous: true}) == nil || len(h.cmds) != 0 {
+		t.Fatal("a stale viewer or ambiguous target reached the helper")
+	}
+	apps, err := m.ViewerWindows(ctx, "phone", 33, mesh.ScreenWindowsRequest{Scope: "apps", Thumbnails: true})
+	if err != nil || len(apps.Windows) != 12 || h.cmds[0]["thumbnails"] != false {
+		t.Fatalf("app strip: %v", err)
+	}
+	for i, w := range apps.Windows {
+		if w.Title != "" || len(w.Thumbnail) > 0 || (len(w.Icon) > 0) != (i != 5) {
+			t.Errorf("unexpected metadata at %d", i)
+		}
+	}
+	if m.FocusWindow(ctx, "phone", 33, focus) != nil ||
+		m.FocusWindow(ctx, "phone", 33, mesh.ScreenFocusRequest{Previous: true}) != nil ||
+		m.FocusWindow(ctx, "phone", 33, mesh.ScreenFocusRequest{WindowID: 404}) == nil {
+		t.Fatal("focus result did not match helper")
+	}
+	if h.cmds[1]["windowId"] != float64(22) || h.cmds[2]["previous"] != true || !m.streaming || m.connID != 33 {
+		t.Fatal("selection changed the capture or used the wrong window")
+	}
+}

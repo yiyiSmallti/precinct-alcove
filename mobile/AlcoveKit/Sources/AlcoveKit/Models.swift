@@ -42,6 +42,7 @@ public enum RemoteMethod {
     public static let screenKeyframe = "remote.screen.keyframe"
     public static let screenInput = "remote.screen.input"
     public static let screenWindows = "remote.screen.windows"
+    public static let screenFocus = "remote.screen.focus"
 
     public static let notifyEvent = "remote.event"
     public static let notifyRuntimeExit = "remote.runtimeExit"
