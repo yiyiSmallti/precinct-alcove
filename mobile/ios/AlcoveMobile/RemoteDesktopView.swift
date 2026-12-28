@@ -11,7 +11,8 @@ struct RemoteDesktopView: View {
     @State private var ctrl: RemoteDesktopController
     @State private var showInfo = false
     @State private var showGestures = false
-    @State private var showWindows = false
+    @State private var picker: RemoteSession.WindowScope?
+    private var showWindows: Bool { picker != nil }
     @State private var windows: [ScreenWindow]?
     @State private var windowListFailed = false
     @State private var functionKeys = false
@@ -44,6 +45,7 @@ struct RemoteDesktopView: View {
                 height: geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom)
             let layout = RemoteDesktopLayout(upright: upright, size: size,
                                              input: ctrl.permissions.accessibility, trackpad: trackpad, padHidden: padHidden)
+                .withApps(ctrl.offersSwitcher && !ctrl.keyboardUp && !ctrl.fitting, content: ctrl.pictureSize)
             stage(layout: layout, room: geo.size)
                 .onChange(of: layout, initial: true) { _, layout in ctrl.room(layout, model: model) }
         }
@@ -57,15 +59,15 @@ struct RemoteDesktopView: View {
             #endif
             await ctrl.openFullScreen(model: model)
         }
-        .task(id: showWindows) {
-            guard showWindows, ctrl.canWindow else { return }
-            guard let list = await ctrl.listWindows(), !Task.isCancelled else {
+        .task(id: picker) {
+            guard let picker, ctrl.canWindow else { return }
+            guard let list = await ctrl.listWindows(scope: picker), !Task.isCancelled else {
                 if !Task.isCancelled { windowListFailed = true }
                 return
             }
             windows = list
             if !list.isEmpty, ctrl.link == .good, ctrl.effectiveQuality != .saver,
-               let enriched = await ctrl.listWindows(thumbnails: true), !Task.isCancelled {
+               let enriched = await ctrl.listWindows(thumbnails: true, scope: picker), !Task.isCancelled {
                 // The order can change as the user browses. Keep every row under the same finger.
                 windows = list.map { item in
                     var row = item
@@ -95,7 +97,7 @@ struct RemoteDesktopView: View {
         .onChange(of: ctrl.state, initial: true) { _, state in
             // Watching takes no touches; the phone must not go to sleep over it.
             UIApplication.shared.isIdleTimerDisabled = live
-            if state != .streaming { showWindows = false; showInfo = false }
+            if state != .streaming { picker = nil; showInfo = false }
             if state == .streaming, !ctrl.permissions.accessibility { ctrl.sayViewOnly() }
         }
         .onChange(of: showWindows) { _, visible in
@@ -120,7 +122,7 @@ struct RemoteDesktopView: View {
                 RemoteDesktopStage(ctrl: ctrl, layout: layout,
                                    content: ctrl.pictureSize, localCursor: ctrl.localCursor && ctrl.hasPicture)
                     .ignoresSafeArea()
-                    .allowsHitTesting(ctrl.state == .streaming && ctrl.hasPicture && !ctrl.inputStalled && !ctrl.reshaping && !showWindows && !showGestures && !showInfo)
+                    .allowsHitTesting(ctrl.state == .streaming && ctrl.hasPicture && !ctrl.inputStalled && !ctrl.reshaping && !ctrl.focusing && !showWindows && !showGestures && !showInfo)
                     .accessibilityElement()
                     .accessibilityLabel("电脑画面")
                     .accessibilityAddTraits(.isImage)
@@ -149,10 +151,18 @@ struct RemoteDesktopView: View {
             bars(layout: layout, room: room)
             if showWindows, live {
                 Color.black.opacity(0.5).ignoresSafeArea()
-                    .onTapGesture { showWindows = false }
+                    .onTapGesture { picker = nil }
                     .accessibilityHidden(true)
-                RemoteDesktopWindows(ctrl: ctrl, windows: windows, listFailed: windowListFailed, maxHeight: room.height - 24) {
-                    showWindows = false
+                if picker == .switcher {
+                    RemoteDesktopSwitcher(ctrl: ctrl, windows: windows, failed: windowListFailed,
+                                          height: min(room.height - 16, max(330, room.height * 0.68))) {
+                        picker = nil
+                    }
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                } else {
+                    RemoteDesktopWindows(ctrl: ctrl, windows: windows, listFailed: windowListFailed, maxHeight: room.height - 24) {
+                        picker = nil
+                    }
                 }
             }
             if showGestures, live {
@@ -184,9 +194,9 @@ struct RemoteDesktopView: View {
         if layout.upright {
             VStack(spacing: 0) {
                 ViewThatFits(in: .horizontal) {
-                    topRow(words: true, compact: false)
-                    topRow(words: false, compact: false)
-                    topRow(words: false, compact: true)
+                    topRow(words: true, compact: false, apps: layout.appsHeight == 0)
+                    topRow(words: false, compact: false, apps: layout.appsHeight == 0)
+                    topRow(words: false, compact: true, apps: layout.appsHeight == 0)
                 }
                 .frame(height: RemoteDesktopCanvas.barSize)
                 if showInfo, live { info(maxHeight: room.height * 0.62) }
@@ -226,13 +236,13 @@ struct RemoteDesktopView: View {
         .scrollBounceBehavior(.basedOnSize)
     }
 
-    private func topRow(words: Bool, compact: Bool) -> some View {
+    private func topRow(words: Bool, compact: Bool, apps: Bool) -> some View {
         HStack(spacing: 0) {
             closeButton
             Spacer(minLength: 0)
             if live, ctrl.hasPicture { statusButton(words: words) }
             Spacer(minLength: 0)
-            if ctrl.state == .streaming, ctrl.hasPicture { tools(compact: compact && ctrl.offersDisplay) }
+            if ctrl.state == .streaming, ctrl.hasPicture { tools(compact: compact && ctrl.offersDisplay, apps: apps) }
         }
     }
 
@@ -282,13 +292,13 @@ struct RemoteDesktopView: View {
         .largeSymbol(LocalizedStringKey(status.word), status.symbol)
     }
 
-    private func chooseWindow() {
+    private func chooseWindow(_ scope: RemoteSession.WindowScope = .capture) {
         ctrl.canvas?.letGo()
         if ctrl.keyboardUp { ctrl.canvas?.toggleKeyboard() }
         windows = nil
         windowListFailed = false
         showInfo = false
-        showWindows = true
+        picker = scope
     }
 
     private func toggleInfo() {
@@ -297,9 +307,15 @@ struct RemoteDesktopView: View {
     }
 
     @ViewBuilder
-    private func tools(compact: Bool = false, side: Bool = false) -> some View {
+    private func tools(compact: Bool = false, side: Bool = false, apps: Bool = true) -> some View {
+        if apps && ctrl.offersSwitcher && !compact {
+            Button { chooseWindow(.switcher) } label: { RemoteDesktopIcon("square.grid.2x2") }
+                .buttonStyle(.plain).disabled(!ctrl.canInput)
+                .accessibilityLabel("切换应用").accessibilityIdentifier("desktop-switcher")
+                .largeSymbol("切换应用", "square.grid.2x2")
+        }
         if ctrl.offersDisplay {
-            Button(action: chooseWindow) { RemoteDesktopIcon("macwindow") }
+            Button { chooseWindow() } label: { RemoteDesktopIcon("macwindow") }
             .buttonStyle(.plain)
             .accessibilityIdentifier("desktop-display")
             .accessibilityLabel("显示与窗口")
@@ -344,6 +360,12 @@ struct RemoteDesktopView: View {
 
     private func more(compact: Bool, fitWord: LocalizedStringKey, fitSymbol: String) -> some View {
         Menu {
+            if ctrl.offersSwitcher {
+                Button { chooseWindow(.switcher) } label: { Label("切换应用", systemImage: "square.grid.2x2") }
+                    .disabled(!ctrl.canInput)
+                Button { Task { await ctrl.focusWindow(nil) } } label: { Label("上个应用", systemImage: "arrow.uturn.backward") }
+                    .disabled(!ctrl.canInput)
+            }
             if compact {
                 Button { ctrl.canvas?.toggleFit() } label: {
                     Label(fitWord, systemImage: fitSymbol)
@@ -423,10 +445,17 @@ struct RemoteDesktopView: View {
                 RemoteDesktopKeys(ctrl: ctrl, functionKeys: $functionKeys)
             } else if layout.shortcuts, ctrl.state == .streaming, ctrl.hasPicture {
                 VStack(spacing: 0) {
+                    if layout.appsHeight > 0 {
+                        RemoteDesktopApps(ctrl: ctrl) { chooseWindow(.switcher) }
+                            .frame(height: layout.appsHeight)
+                        Color.clear.frame(height: layout.padHeight).allowsHitTesting(false)
+                    }
                     if layout.padHeight > 0 {
                         RemoteDesktopMouseButtons(ctrl: ctrl) { padHidden = true }
                     }
                     RemoteDesktopKeys(ctrl: ctrl, functionKeys: $functionKeys,
+                                      showsAppStrip: layout.appsHeight > 0,
+                                      switchApps: ctrl.offersSwitcher ? { chooseWindow(.switcher) } : nil,
                                       restorePad: layout.canShowPad && padHidden ? { padHidden = false } : nil)
                 }
                 .opacity(ctrl.inputStalled ? 0.5 : 1)

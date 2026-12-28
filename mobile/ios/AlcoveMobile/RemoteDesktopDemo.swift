@@ -34,6 +34,28 @@ enum RemoteDesktopDemo: String {
         (ctrl.videoWidth, ctrl.videoHeight) = pad ? (1920, 1080) : (1512, 982)
         let size = CGSize(width: ctrl.videoWidth, height: ctrl.videoHeight)
         ctrl.clipboard = true
+        if pad {
+            ctrl.canWindow = true
+            ctrl.canFocus = true
+            let samples: [(String, String, UIColor, String)] = [
+                ("Notes", "note.text", .systemYellow, "Workspace"), ("TextEdit", "doc.text.fill", .systemBlue, "Untitled.txt"),
+                ("Calendar", "calendar", .systemRed, "Today"), ("Terminal", "terminal.fill", .darkGray, "Shell"),
+                ("Finder", "folder.fill", .systemTeal, "Downloads"), ("Mail", "envelope.fill", .systemBlue, "Inbox")
+            ]
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let rows: [[String: Any]] = samples.enumerated().map { i, sample in
+                let art = UIGraphicsImageRenderer(size: CGSize(width: 56, height: 56), format: format).image { _ in
+                    sample.2.setFill()
+                    UIBezierPath(roundedRect: CGRect(x: 4, y: 4, width: 48, height: 48), cornerRadius: 11).fill()
+                    UIImage(systemName: sample.1)?.withTintColor(.white, renderingMode: .alwaysOriginal)
+                        .draw(in: CGRect(x: 12, y: 12, width: 32, height: 32))
+                }
+                return ["id": i + 1, "app": sample.0, "title": sample.3, "width": 760, "height": 560,
+                        "icon": art.pngData()!.base64EncodedString()]
+            }
+            ctrl.demoWindows = try? JSONDecoder().decode([ScreenWindow].self, from: JSONSerialization.data(withJSONObject: rows))
+        }
         ctrl.permissions.accessibility = self != .viewonly
         ctrl.state = .streaming
         ctrl.demo(trackpad: pad, stalled: self == .stalled, layout: ScreenKeyLayout(rawValue: rawValue) ?? .general) { ctrl, gen in

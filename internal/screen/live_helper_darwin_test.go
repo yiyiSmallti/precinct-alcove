@@ -94,7 +94,7 @@ func TestLiveHelperRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Stop("local-test")
-	if out.Width > 1920 || out.FPS != 60 || out.LocalCursor || !out.OrderedInput {
+	if out.Width > 1920 || out.FPS != 60 || out.LocalCursor != out.Permissions.Accessibility || !out.OrderedInput {
 		t.Fatalf("bad relay profile: %+v", out)
 	}
 	select {

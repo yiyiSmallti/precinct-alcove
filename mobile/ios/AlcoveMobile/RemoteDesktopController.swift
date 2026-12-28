@@ -86,6 +86,10 @@ final class RemoteDesktopController {
     var permissions = ScreenPermissions(screenRecording: true, accessibility: true)
     var clipboard = false
     var canWindow = false
+    var canFocus = false
+    var offersSwitcher: Bool { canFocus && canWindow && permissions.accessibility && windowID == nil && !previewing }
+    private(set) var focusing = false
+    private(set) var appRevision = 0
     var canFit = false
     var fitting: Bool { windowID == nil ? prefs.fit : prefs.fitWindow }
     var offersFit: Bool { permissions.accessibility && (windowID == nil ? canFit : canWindow) }
@@ -338,6 +342,7 @@ final class RemoteDesktopController {
             listed = list.permissions
             clipboard = list.clipboard == true
             canWindow = list.windows == true
+            canFocus = list.focusWindow == true
             canFit = list.phoneDisplay == true
             if !list.supported {
                 throw list.reason.map { ScreenFailure(host: $0) } ?? ScreenFailure(.unsupported)
@@ -405,7 +410,6 @@ final class RemoteDesktopController {
             let started = try await sess.screenStart(request(display: targetDisplay))
             guard gen == startGeneration, session === sess else { return }
             asking = false
-            orderedInput = started.orderedInput == true
             take(started)
             state = .streaming
             streamingSince = Date()
@@ -433,6 +437,10 @@ final class RemoteDesktopController {
     }
 
     private func take(_ started: ScreenStartResponse) {
+        canvas?.setCursor(nil)
+        appRevision += 1
+        focusing = false
+        orderedInput = started.orderedInput == true
         inputWatch.reset(enabled: started.inputFeedback == true && !previewing)
         inputStalled = false
         localCursor = started.localCursor == true
@@ -522,6 +530,7 @@ final class RemoteDesktopController {
                 Task { @MainActor in
                     guard self.startGeneration == gen, !self.asking else { return }
                     self.freeze.pulse(p, at: at)
+                    if self.localCursor, let cursor = p.cursor { self.canvas?.setCursor(cursor) }
                     if let ack = p.inputAck { self.inputWatch.acknowledge(ack, at: at) }
                     self.inputStalled = self.inputWatch.stalled(at: at)
                     self.keyLayout = p.keyLayout.flatMap(ScreenKeyLayout.init) ?? .general
@@ -662,6 +671,7 @@ final class RemoteDesktopController {
     }
 
     private func cleanupSession() {
+        focusing = false
         inputWatch.reset(enabled: false)
         inputStalled = false
         localCursor = false
@@ -739,17 +749,52 @@ final class RemoteDesktopController {
 
     /// Asked for when the list opens, so it is never an old one. nil: the
     /// reason was said.
-    func listWindows(thumbnails: Bool = false) async -> [ScreenWindow]? {
+    func listWindows(thumbnails: Bool = false, scope: RemoteSession.WindowScope = .capture) async -> [ScreenWindow]? {
+        #if DEBUG
+        if let demoWindows { return demoWindows }
+        #endif
+        guard scope == .capture || offersSwitcher else { return nil }
         guard let sess = session, state == .streaming else { return nil }
+        let revision = appRevision
         do {
-            let result = try await sess.screenWindows(thumbnails: thumbnails)
-            guard !Task.isCancelled, session === sess else { return nil }
+            let result = try await sess.screenWindows(thumbnails: thumbnails, scope: scope)
+            guard !Task.isCancelled, session === sess, appRevision == revision else { return nil }
             return result
         } catch {
-            if thumbnails || Task.isCancelled { return nil }
+            if thumbnails || scope == .apps || Task.isCancelled || session !== sess { return nil }
             say(String(localized: "没有拿到电脑上的窗口：\(error.localizedDescription)"), "exclamationmark.triangle")
             return nil
         }
+    }
+
+    func focusWindow(_ id: UInt32?) async {
+        guard canInput, offersSwitcher else { return }
+        canvas?.letGo()
+        modifiers = 0
+        #if DEBUG
+        if var list = demoWindows {
+            if let index = list.firstIndex(where: { $0.id == (id ?? list.dropFirst().first?.id) }) {
+                let selected = list.remove(at: index)
+                list.insert(selected, at: 0)
+                demoWindows = list
+                appRevision += 1
+            }
+            return
+        }
+        #endif
+        guard let sess = session, let model = watching, matches(model),
+              !inputWatch.stalled(at: ProcessInfo.processInfo.systemUptime) else { return }
+        let revision = appRevision
+        focusing = true
+        do {
+            try await sess.focusScreenWindow(id)
+        } catch {
+            guard session === sess, revision == appRevision else { return }
+            say(String(localized: "无法切换到这个窗口，请重新选择"), "macwindow")
+        }
+        guard session === sess, revision == appRevision else { return }
+        focusing = false
+        appRevision += 1
     }
 
     /// Without the keyboard. A phone turned the other way needs another
@@ -911,7 +956,7 @@ final class RemoteDesktopController {
     private func adaptQuality() async {
         guard !previewing, state == .streaming, !asking, !away, prefs.quality == .auto,
               hasPicture, !frozen, let model = watching else { return }
-        let idle = !showingTools && canvas?.interacting != true && !keyboardUp && !inputWatch.pending && modifiers == 0
+        let idle = !showingTools && !focusing && canvas?.interacting != true && !keyboardUp && !inputWatch.pending && modifiers == 0
         guard automatic.update(slow: link == .slow, fps: fps, roundTrip: roundTripMs, idle: idle) else { return }
         saving = automatic.reduced
         if await restream(display: activeDisplayID, wiping: false, model: model) {
@@ -937,12 +982,12 @@ final class RemoteDesktopController {
     // MARK: Input
 
     var canInput: Bool {
-        state == .streaming && hasPicture && permissions.accessibility && !previewing && !asking && !reshaping && !inputStalled
+        state == .streaming && hasPicture && permissions.accessibility && !previewing && !asking && !reshaping && !inputStalled && !focusing
     }
 
     func sendInput(_ req: ScreenInputRequest) {
         guard let sess = session, state == .streaming else { return }
-        guard let watching, matches(watching), !previewing, !asking, permissions.accessibility, hasPicture, !reshaping else {
+        guard let watching, matches(watching), !previewing, !asking, !focusing, permissions.accessibility, hasPicture, !reshaping else {
             if !permissions.accessibility, req.kind.hasSuffix("Down") { sayViewOnly() }
             return
         }
@@ -984,6 +1029,8 @@ final class RemoteDesktopController {
     }
 
     #if DEBUG
+    var demoWindows: [ScreenWindow]?
+
     /// Shows frames made on the phone, through the same decoder.
     func demo(trackpad: Bool, stalled: Bool, layout: ScreenKeyLayout, _ show: (RemoteDesktopController, Int) -> Void) {
         prefs.trackpad = trackpad

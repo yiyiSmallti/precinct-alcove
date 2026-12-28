@@ -497,6 +497,8 @@ final class Remote implements Closeable {
 
   private static int timeout(String method) {
     switch (method) {
+      case "screen.focus":
+        return 8;
       case "task.send":
       case "task.sendFiles":
         return 120;

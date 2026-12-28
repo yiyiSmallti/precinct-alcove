@@ -124,7 +124,7 @@ func TestControlRelayRejectsScreenStream(t *testing.T) {
 	if err := rc.rpc.Notify(ctx, MethodScreenInput, ScreenInputRequest{Kind: "move"}); err != nil {
 		t.Fatal(err)
 	}
-	for _, method := range []string{MethodScreenStart, MethodScreenInput, MethodScreenKeyframe, MethodScreenStop, MethodScreenWindows, MethodScreenClipboardGet, MethodScreenClipboardSet} {
+	for _, method := range []string{MethodScreenStart, MethodScreenInput, MethodScreenKeyframe, MethodScreenStop, MethodScreenWindows, MethodScreenFocus, MethodScreenClipboardGet, MethodScreenClipboardSet} {
 		if err := rc.Call(ctx, method, nil, nil); err == nil {
 			t.Fatal("control relay accepted", method)
 		}
@@ -148,7 +148,7 @@ func TestScreenRouteAndBacklog(t *testing.T) {
 				t.Fatal("matched wrong viewer")
 			}
 			if transport == TransportRelay || transport == TransportAlcoveRelay {
-				for _, method := range []string{NotifyScreenVideo, NotifyScreenAudio, NotifyScreenState} {
+				for _, method := range []string{NotifyScreenVideo, NotifyScreenAudio, NotifyScreenState, NotifyScreenPulse} {
 					s.enqueue(method, nil)
 				}
 				if route.Send != nil || len(s.notifyCh) != 0 {

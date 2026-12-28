@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh/crypto"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh/relay"
 )
@@ -61,11 +62,35 @@ func TestAndroidScreenRelay(t *testing.T) {
 	var req struct {
 		ID     int
 		Method string
+		Params json.RawMessage
 	}
-	if err := json.NewDecoder(c).Decode(&req); err != nil || req.Method != "remote.screen.start" {
+	dec, enc := json.NewDecoder(c), json.NewEncoder(c)
+	if err := dec.Decode(&req); err != nil || req.Method != mesh.MethodScreenStart {
 		t.Fatalf("%s: %v", req.Method, err)
 	}
-	if err := json.NewEncoder(c).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"videoCodec": "h264"}}); err != nil {
+	var start mesh.ScreenStartRequest
+	if json.Unmarshal(req.Params, &start) != nil || !start.Pulse {
+		t.Fatal("client did not request feedback")
+	}
+	if err := enc.Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": mesh.ScreenStartResponse{VideoCodec: "h264", InputFeedback: true}}); err != nil {
+		t.Fatal(err)
+	}
+	for id := uint64(1); id <= 10; id++ {
+		var input mesh.ScreenInputRequest
+		if err := dec.Decode(&req); err != nil || req.Method != mesh.MethodScreenInput || json.Unmarshal(req.Params, &input) != nil || input.InputID != id {
+			t.Fatalf("input %d: %v", id, err)
+		}
+		if id%2 == 0 {
+			if err := enc.Encode(map[string]any{"jsonrpc": "2.0", "method": mesh.NotifyScreenPulse, "params": mesh.ScreenPulse{InputAck: id}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	var selection mesh.ScreenFocusRequest
+	if err := dec.Decode(&req); err != nil || req.Method != mesh.MethodScreenFocus || json.Unmarshal(req.Params, &selection) != nil || selection.WindowID != 42 {
+		t.Fatal("missing window selection")
+	}
+	if err := enc.Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]bool{"ok": true}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := cmd.Wait(); err != nil {

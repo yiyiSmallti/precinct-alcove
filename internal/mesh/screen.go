@@ -31,6 +31,7 @@ type ScreenListResponse struct {
 	// Windows says MethodScreenWindows is answered and that a start may
 	// name a WindowID; PhoneDisplay, that it may ask for the phone's shape.
 	Windows      bool `json:"windows,omitempty"`
+	FocusWindow  bool `json:"focusWindow,omitempty"`
 	PhoneDisplay bool `json:"phoneDisplay,omitempty"`
 }
 
@@ -38,10 +39,19 @@ type ScreenListResponse struct {
 // An empty request retains the original titles-only behaviour.
 type ScreenWindowsRequest struct {
 	Thumbnails bool `json:"thumbnails,omitempty"`
+	// "apps" is the title-free dock, "switcher" lists windows on this
+	// display. Empty keeps the original single-window capture picker.
+	Scope string `json:"scope,omitempty"`
+}
+
+type ScreenFocusRequest struct {
+	WindowID uint32 `json:"windowId,omitempty"`
+	Previous bool   `json:"previous,omitempty"`
 }
 
 // ScreenWindow is one window on the host's screen.
 type ScreenWindow struct {
+	Icon      []byte `json:"icon,omitempty"`
 	Thumbnail []byte `json:"thumbnail,omitempty"` // bounded JPEG, never persisted
 	ID        uint32 `json:"id"`
 	App       string `json:"app"`
@@ -64,11 +74,19 @@ type ScreenSource struct {
 	Height       int    `json:"height"`
 }
 
-// ScreenPulse goes to the viewer every second while its picture runs, so
+// ScreenCursor is a bounded PNG with the hotspot in image pixels.
+type ScreenCursor struct {
+	PNG []byte  `json:"png"`
+	X   float64 `json:"x"`
+	Y   float64 `json:"y"`
+}
+
+// ScreenPulse goes to the viewer at least every second while its picture runs, so
 // it can tell a still screen from a picture that got stuck.
 type ScreenPulse struct {
-	InputAck  uint64 `json:"inputAck,omitempty"`  // last numbered input processed by the Mac helper
-	KeyLayout string `json:"keyLayout,omitempty"` // browser, terminal, or general. No app name or URL.
+	Cursor    *ScreenCursor `json:"cursor,omitempty"`
+	InputAck  uint64        `json:"inputAck,omitempty"`  // last numbered input processed by the Mac helper
+	KeyLayout string        `json:"keyLayout,omitempty"` // browser, terminal, or general. No app name or URL.
 	// Seq is the last video frame sent before this.
 	Seq    uint64 `json:"seq"`
 	Asleep bool   `json:"asleep,omitempty"` // the display is

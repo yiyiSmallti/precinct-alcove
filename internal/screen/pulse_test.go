@@ -84,6 +84,7 @@ func TestSilentHelperIsRestarted(t *testing.T) {
 func TestHelperReports(t *testing.T) {
 	buf := new(inputBuffer)
 	m, out, _ := watched(buf)
+	m.pulseEnabled = true
 	arrived := make(chan struct{}, 8)
 	send := m.route.Send
 	m.route.Send = func(method string, data any) {
@@ -110,6 +111,8 @@ func TestHelperReports(t *testing.T) {
 	frame := make([]byte, 18)
 	frame[8] = 1
 	write(frameVideo, frame)
+	report(helperReply{Type: "state", Holding: true, Asleep: true, InputAck: 6, KeyLayout: "browser",
+		Cursor: &mesh.ScreenCursor{PNG: []byte("icon"), X: 4, Y: 7}})
 	replies := make(chan helperReply, 8)
 	// Not to its end, where the helper is gone and all of it is forgotten.
 	r, w := io.Pipe()
@@ -117,7 +120,7 @@ func TestHelperReports(t *testing.T) {
 	if _, err := w.Write(wire.Bytes()); err != nil {
 		t.Fatal(err)
 	}
-	for range 2 {
+	for range 3 {
 		select {
 		case <-arrived:
 		case <-time.After(5 * time.Second):
@@ -130,8 +133,12 @@ func TestHelperReports(t *testing.T) {
 	if !asleep || !holding || seq != 1 {
 		t.Fatalf("asleep=%t holding=%t seq=%d", asleep, holding, seq)
 	}
-	if len(*out) != 2 || len(replies) != 0 {
+	if len(*out) != 3 || len(replies) != 0 {
 		t.Fatalf("sent %+v, %d taken for answers", *out, len(replies))
+	}
+	p := (*out)[2].data.(mesh.ScreenPulse)
+	if p.InputAck != 6 || p.KeyLayout != "browser" || p.Seq != 1 || p.Cursor == nil || p.Cursor.X != 4 || p.Cursor.Y != 7 {
+		t.Fatalf("missing immediate feedback: %+v", p)
 	}
 	st := (*out)[0].data.(mesh.ScreenStatePush)
 	if !st.Running || st.Note != "why" || st.Permissions != perms || *st.Source != (mesh.ScreenSource{DisplayID: 7, WindowID: 9, Width: 500, Height: 900}) {

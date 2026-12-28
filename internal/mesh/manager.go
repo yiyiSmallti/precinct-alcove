@@ -181,7 +181,9 @@ func (s *inboundSession) close() error {
 }
 
 func (s *inboundSession) enqueue(method string, params any) {
-	screen := method == NotifyScreenVideo || method == NotifyScreenAudio || method == NotifyScreenState
+	// The cumulative input acknowledgement is carried by the screen pulse,
+	// including when the video is on a dedicated relay.
+	screen := method == NotifyScreenVideo || method == NotifyScreenAudio || method == NotifyScreenState || method == NotifyScreenPulse
 	if (screen && !s.canStreamScreen()) || (!screen && s.transport == TransportScreenRelay) {
 		return
 	}
@@ -192,7 +194,7 @@ func (s *inboundSession) enqueue(method string, params any) {
 		// Real-time screen video/audio frames are droppable on transient
 		// congestion — never tear down the session just because a cellular
 		// link briefly backed up.
-		if method == NotifyScreenVideo || method == NotifyScreenAudio || method == NotifyTerminalFrame {
+		if method == NotifyScreenVideo || method == NotifyScreenAudio || method == NotifyScreenPulse || method == NotifyTerminalFrame {
 			return
 		}
 		// Controller stalled and filled its bounded queue: drop it so it cannot
@@ -1924,7 +1926,7 @@ func (h *inboundHandler) Request(ctx context.Context, method string, params json
 // must not overtake a pending start, or a final release cross into a new view.
 // Other RPCs, including chat, remain independent.
 func (h *inboundHandler) InOrder(method string) bool {
-	return method == MethodScreenInput || method == MethodScreenStart || method == MethodScreenStop
+	return method == MethodScreenInput || method == MethodScreenStart || method == MethodScreenStop || method == MethodScreenFocus
 }
 
 func (h *inboundHandler) Notify(method string, params json.RawMessage) {

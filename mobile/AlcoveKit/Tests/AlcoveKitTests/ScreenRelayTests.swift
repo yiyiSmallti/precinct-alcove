@@ -45,6 +45,10 @@ extension ScreenRelayTests {
                 try await control.screenInput(.init(kind: "leftDown"))
                 XCTFail("sent input on the control relay")
             } catch AlcoveError.refused { }
+            do {
+                try await control.focusScreenWindow(17)
+                XCTFail("switched windows on the control relay")
+            } catch AlcoveError.refused { }
         }
         let fast = RemoteSession(peer: peer, transport: .relay("screen"),
                                  rpc: RPCConnection(channel: NoScreenChannel()), isScreenRelay: true)

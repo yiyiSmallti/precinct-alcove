@@ -50,6 +50,27 @@ final class RPCNotificationTests: XCTestCase {
 }
 
 extension RPCNotificationTests {
+    func testRepeatedClicksStayAvailableWithCumulativePulses() throws {
+        var watch = ScreenInputWatch()
+        watch.reset(enabled: true)
+        for click in 0..<12 {
+            let at = Double(click)
+            for kind in ["move", "leftDown", "leftUp"] {
+                XCTAssertTrue(watch.allows(.init(kind: kind), at: at))
+                _ = watch.number(kind, at: at)
+            }
+            // Miss a pulse. The next cumulative acknowledgement catches up.
+            if click == 3 { continue }
+            let ack = (click + 1) * 2
+            let line = #"{"params":{"seq":8,"inputAck":\#(ack),"keyLayout":"general"}}"#
+            guard case .screenPulse(let pulse) = RemoteNotification.decode(method: RemoteMethod.notifyScreenPulse, line: Data(line.utf8))
+            else { return XCTFail("missing screen pulse") }
+            watch.acknowledge(try XCTUnwrap(pulse.inputAck), at: at + 0.25)
+            XCTAssertFalse(watch.pending)
+        }
+        XCTAssertFalse(watch.stalled(at: 20))
+    }
+
     func testOrderedInputAndFrameFeedback() throws {
         let channel = NotificationChannel()
         let rpc = RPCConnection(channel: channel)

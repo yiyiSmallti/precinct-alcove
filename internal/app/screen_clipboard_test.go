@@ -13,7 +13,7 @@ import (
 // error quotes none of the text. No helper is started.
 func TestScreenClipboardAccess(t *testing.T) {
 	a := desktopTestApp(t)
-	for _, method := range []string{mesh.MethodScreenWindows, mesh.MethodScreenClipboardGet, mesh.MethodScreenClipboardSet} {
+	for _, method := range []string{mesh.MethodScreenWindows, mesh.MethodScreenFocus, mesh.MethodScreenClipboardGet, mesh.MethodScreenClipboardSet} {
 		for _, role := range []string{mesh.RoleReadOnly, mesh.RoleFull} {
 			if out, err := a.HandleRemoteRequest(context.Background(), mesh.TrustedPeer{DeviceID: "phone", Role: role}, method, json.RawMessage(`{"text":"x"}`)); err == nil {
 				t.Fatal(role, method, out)

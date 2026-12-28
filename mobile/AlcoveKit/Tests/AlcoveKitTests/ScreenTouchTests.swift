@@ -171,19 +171,24 @@ final class ScreenTouchTests: XCTestCase {
         XCTAssertFalse(portrait.overflowsY)
     }
 
-    func testPadFollowsTheUncroppedDesktopWithoutCoveringTheKeys() {
+    func testCompactPadStaysInReachWhileThePictureZooms() {
+        XCTAssertEqual(ScreenViewport.trackpadHeight(in: 406), 116)
+        XCTAssertEqual(ScreenViewport.trackpadHeight(in: 760), 167)
+        XCTAssertEqual(ScreenViewport.trackpadHeight(in: 1160), 180)
         let desktop = CGSize(width: 1920, height: 1080)
         let room = CGRect(x: 0, y: 106, width: 390, height: 490)
         var v = ScreenViewport(content: .zero, area: .zero)
         v.resize(area: room, padHeight: 116)
         v.resize(content: desktop)
         let overview = v.frame
-        XCTAssertEqual(overview, CGRect(x: 0, y: 106, width: 390, height: 219.375))
-        XCTAssertEqual(v.padFrame.minY, overview.maxY + 8)
+        XCTAssertEqual(overview.size, CGSize(width: 390, height: 219.375))
+        XCTAssertEqual(overview.midY, room.midY)
+        XCTAssertEqual(v.padFrame.minY, room.maxY + 8)
+        XCTAssertEqual(v.padFrame.height, 104)
         let bottom = room.maxY + 116 - 4
         XCTAssertEqual(v.padFrame.maxY, bottom)
         v.zoom(by: 1.4, around: v.point(CGPoint(x: 0.5, y: 0.5)))
-        XCTAssertEqual(v.padFrame.minY, v.frame.maxY + 8)
+        XCTAssertEqual(v.padFrame.minY, room.maxY + 8)
         XCTAssertEqual(v.padFrame.maxY, bottom)
         v.show(.fill)
         XCTAssertEqual(v.frame.midX, room.midX, accuracy: 0.001)
@@ -197,11 +202,23 @@ final class ScreenTouchTests: XCTestCase {
         XCTAssertEqual(v.frame, overview)
     }
 
+    func testCursorBitmapKeepsTheHotspotAndAcceptsLegacyPulses() throws {
+        let pulse = try JSONDecoder().decode(ScreenPulse.self, from: Data(
+            #"{"seq":42,"inputAck":12,"cursor":{"png":"eA==","x":8,"y":17}}"#.utf8))
+        XCTAssertEqual(pulse.inputAck, 12)
+        let cursor = try XCTUnwrap(pulse.cursor)
+        XCTAssertEqual(cursor.frame(pixels: CGSize(width: 20, height: 40), height: 20),
+                       CGRect(x: -4, y: -8.5, width: 10, height: 20))
+        XCTAssertNil(cursor.frame(pixels: CGSize(width: 8, height: 5), height: 20))
+        XCTAssertNil(cursor.frame(pixels: CGSize(width: 512, height: 512), height: 20))
+        XCTAssertNil(try JSONDecoder().decode(ScreenPulse.self, from: Data(#"{"seq":1}"#.utf8)).cursor)
+    }
+
     func testPointerFollowsScaleWithoutMovingItsTip() {
         var v = ScreenViewport(content: CGSize(width: 2560, height: 1440), area: upright)
         let pointer = CGPoint(x: 0.54, y: 0.6)
         v.show(.whole)
-        XCTAssertEqual(v.pointerScale * 24, 8, accuracy: 0.01)
+        XCTAssertEqual(v.pointerScale * 24, 18, accuracy: 0.01)
         let tip = v.point(pointer)
         var letterboxed = v
         letterboxed.zoom(by: 3, around: tip)
@@ -210,7 +227,7 @@ final class ScreenTouchTests: XCTestCase {
         // While letterboxed, the image is centred on the short axis. At
         // 4x both axes can pan, so both can preserve the exact anchor.
         v.zoom(by: 4, around: tip)
-        XCTAssertEqual(v.pointerScale, v.scale, accuracy: 0.001)
+        XCTAssertEqual(v.pointerScale * 24, 18, accuracy: 0.001)
         XCTAssertEqual(v.point(pointer).x, tip.x, accuracy: 0.001)
         XCTAssertEqual(v.point(pointer).y, tip.y, accuracy: 0.001)
         v.zoom(by: 100, around: tip)
