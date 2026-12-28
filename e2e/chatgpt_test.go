@@ -53,7 +53,7 @@ func TestChatGPTIndex(t *testing.T) {
    if (url.startsWith('https://chatgpt.com/backend-api/codex/models?client_version=')) {
      if (redirect !== 'error' || headers['ChatGPT-Account-Id'] !== 'test-account' || !headers.Authorization.startsWith('Bearer fresh.')) throw Error('incorrect authentication')
      return Response.json({models: [
-       {slug:'gpt-new-fixture', visibility:'list',context_window:272000,supported_reasoning_levels:[{effort:'medium'},{effort:'high'}]},
+       {slug:'gpt-new-fixture', visibility:'list',context_window:272000,max_context_window:872000,supported_reasoning_levels:[{effort:'medium'},{effort:'high'}]},
        {slug:'private', visibility:'hide'},
        {slug:'gpt-other-fixture', visibility:'list'}
      ]})
@@ -152,8 +152,14 @@ func TestChatGPTIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	info := a.ModelInfo(saved, ids[0])
-	if info.Context != 272000 || !slices.Equal(info.Efforts, []string{"medium", "high"}) {
+	if info.Context != 272000 || info.Max != 872000 || !slices.Equal(info.Efforts, []string{"medium", "high"}) {
 		t.Fatalf("account model metadata: %+v", info)
+	}
+	if sizes, cur := app.ContextSizes(saved, info); cur != 0 || !slices.Equal(sizes, []int{0, 64000, 128000, 500000, 872000}) {
+		t.Fatalf("account context choices: %v, selected %d", sizes, cur)
+	}
+	if err := a.Creds.SetContext(cr.ID, ids[0], info.Max); err != nil {
+		t.Fatal(err)
 	}
 	dir := filepath.Join(work, "project")
 	if err := os.Mkdir(dir, 0700); err != nil {
@@ -170,6 +176,9 @@ func TestChatGPTIndex(t *testing.T) {
 	if p.Spec.ChatGPTCredential != cr.ID || strings.Contains(strings.Join(p.Spec.Env, " "), auth.Refresh) {
 		t.Fatal("unsafe credential binding")
 	}
+	if !strings.Contains(strings.Join(p.Spec.Env, "\n"), `"contextWindow":872000`) {
+		t.Fatal("the selected account window did not reach Index")
+	}
 	if err := turn(ctx, p, "chatgpt-test"); err != nil {
 		t.Fatal(err)
 	}
@@ -178,6 +187,21 @@ func TestChatGPTIndex(t *testing.T) {
 	}
 	if token, err := a.Creds.Key(cr.ID); err != nil || token != "rotated" {
 		t.Fatal("refresh was not persisted")
+	}
+	// A changed account limit must take effect on the next turn even
+	// when the model ID and saved selection have not changed.
+	if _, err := a.Creds.SaveChatGPTModels(cr.ID, []byte(`[{"id":"gpt-new-fixture","context_window":272000,"max_context_window":500000}]`)); err != nil {
+		t.Fatal(err)
+	}
+	p, err = a.OpenWorkspace(ctx, w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(p.Spec.Env, "\n"), `"contextWindow":272000`) {
+		t.Fatal("an oversized preference did not fall back to the account default")
+	}
+	if err := turn(ctx, p, "chatgpt-test"); err != nil {
+		t.Fatal(err)
 	}
 	if err := a.Creds.Remove(cr.ID); err != nil {
 		t.Fatal(err)

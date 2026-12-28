@@ -4452,6 +4452,7 @@
   "最多 5 条命令": "At most 5 commands",
   "最多可选择 1000 个引用": "You can select up to 1000 refs",
   "最少": "Minimal",
+  "最大 %s": "Max %s",
   "最近": "Recent",
   "最近 3 条 · 展开全部 %d 条": "Latest 3 · Show all %d",
   "最近 7 天没有通知。": "No notifications in the last 7 days.",

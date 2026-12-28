@@ -2036,13 +2036,12 @@ func (t *toolRoute) fingerprint() string {
 }
 
 // ModelInfo is what a runtime on cr's route knows of model: the bundled
-// catalog's facts, overlaid with the window and reasoning efforts cr's
-// service advertised (ReportedContext / ReportedEfforts) and any per-model
-// user override (Efforts).
+// catalog's facts, overlaid with the account's window, optional larger
+// limit, reasoning efforts and any per-model effort override.
 func (a *App) ModelInfo(cr credentials.Credential, model string) catalog.Model {
 	m, _ := a.Catalog.Lookup(cr.Provider, model)
 	if n := cr.ReportedContext[model]; n > 0 {
-		m.Context, m.Max = n, n
+		m.Context, m.Max = n, max(n, cr.ReportedMaxContext[model])
 	}
 	if eff, ok := cr.ReportedEfforts[model]; ok {
 		m.Efforts = catalog.NormalizeEfforts(eff)
@@ -2093,8 +2092,8 @@ var ContextCaps = []int{64000, 128000, 256000, 500000}
 
 // ContextSizes are the sizes offered for m's context on cr, smallest
 // first: 0 follows the runtime's window (ModelInfo: the one the service
-// states, else the catalog's), then the caps below the widest a catalog
-// states, and that widest when it is past the window. A cap within a
+// states, else the catalog's), then the caps below the maximum and
+// the maximum when it is past the default window. A cap within a
 // quarter of the window or the widest is left out, as is the window
 // itself: 自动 already is it. The cap chosen on cr stays in the list even
 // when it is not offered (any more), so a menu shows what was chosen.

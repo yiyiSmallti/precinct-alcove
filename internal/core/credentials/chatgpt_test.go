@@ -93,7 +93,7 @@ func TestChatGPTAccountModels(t *testing.T) {
 		return c.ID
 	}
 	id, other := add("A"), add("B")
-	data := []byte(`[{"id":"new","context_window":272000,"supported_reasoning_levels":[{"effort":"high"}]}, {"id":"new"}, {"id":"  "}, {"id":"another"}]`)
+	data := []byte(`[{"id":"new","context_window":272000,"max_context_window":872000,"supported_reasoning_levels":[{"effort":"high"}]}, {"id":"new"}, {"id":"  "}, {"id":"another"}]`)
 	want := []string{"new", "another"}
 	if got, err := s.SaveChatGPTModels(id, data); err != nil || !slices.Equal(got, want) {
 		t.Fatalf("catalog: %v, %v", got, err)
@@ -107,8 +107,31 @@ func TestChatGPTAccountModels(t *testing.T) {
 	if err != nil || ModelOf(c) != "new" || !slices.Equal(EnabledModels(c), want) || c.ReportedContext["new"] != 272000 || c.ReportedTotal != 2 || !slices.Equal(c.ReportedEfforts["new"], []string{"high"}) {
 		t.Fatalf("lost cached model data: %+v, %v", c, err)
 	}
-	if otherCred, err := s.Get(other); err != nil || len(otherCred.ReportedModels) != 0 {
+	if c.ReportedMaxContext["new"] != 872000 {
+		t.Fatalf("lost account maximum: %v", c.ReportedMaxContext)
+	}
+	if otherCred, err := s.Get(other); err != nil || len(otherCred.ReportedModels) != 0 || len(otherCred.ReportedMaxContext) != 0 {
 		t.Fatal("catalog crossed account boundary")
+	}
+	if err := s.SetContext(id, "new", 500000); err != nil {
+		t.Fatal(err)
+	}
+	// A refresh can change just the maximum. Invalid or missing limits
+	// must not keep a stale maximum or overwrite the user's choice.
+	for _, tc := range []struct {
+		maximum string
+		want    int
+	}{
+		{"750000", 750000}, {"null", 0}, {"250000", 0}, {"-1", 0}, {`"invalid"`, 0},
+	} {
+		data := []byte(`[{"id":"new","context_window":272000,"max_context_window":` + tc.maximum + `},{"id":"another"}]`)
+		if _, err := s.SaveChatGPTModels(id, data); err != nil {
+			t.Fatal(err)
+		}
+		c, err := s.Get(id)
+		if err != nil || c.ReportedMaxContext["new"] != tc.want || c.ReportedContext["new"] != 272000 || c.Context["new"] != 500000 {
+			t.Fatalf("maximum %s: %+v, %v", tc.maximum, c, err)
+		}
 	}
 	if err := s.SetModels(id, []string{"manual"}); err != nil {
 		t.Fatal(err)

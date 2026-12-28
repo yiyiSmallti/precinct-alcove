@@ -1678,6 +1678,7 @@ func (s *Shell) fetchModels(cr credentials.Credential) {
 						s.creds[i].ReportedModels = saved.ReportedModels
 						s.creds[i].ReportedTotal = saved.ReportedTotal
 						s.creds[i].ReportedContext = saved.ReportedContext
+						s.creds[i].ReportedMaxContext = saved.ReportedMaxContext
 						s.creds[i].ReportedEfforts = saved.ReportedEfforts
 					}
 				}

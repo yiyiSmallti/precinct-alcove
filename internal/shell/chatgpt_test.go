@@ -10,6 +10,57 @@ import (
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/credentials"
 )
 
+func TestChatGPTContextWindow(t *testing.T) {
+	s, tt := newShell(t)
+	const model = "gpt-window"
+	cr, err := s.App.Creds.AddChatGPT("ChatGPT", credentials.ChatGPTAuth{
+		Access: "fixture", Refresh: "fixture", Expires: time.Now().Add(time.Hour).UnixMilli(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.App.Creds.SaveChatGPTModels(cr.ID, []byte(`[{"id":"gpt-window","context_window":272000,"max_context_window":872000}]`)); err != nil {
+		t.Fatal(err)
+	}
+	s.reload()
+	s.mu.Lock()
+	s.page, s.prefs.tab = PageSettings, tabModel
+	// Exercise the cached catalog without contacting a service.
+	s.modelLists = map[string]bool{cr.ID: true}
+	s.openPick(s.creds[0])
+	s.picks[cr.ID].fetching = false
+	s.mu.Unlock()
+	tt.Frame()
+	tt.Frame()
+	clickService(t, tt, "调整上下文与思考强度")
+	if !tt.HasText("自动（272K）") || !tt.HasText("最大 872K") {
+		t.Fatalf("missing default or maximum: %v", tt.Texts())
+	}
+	clickService(t, tt, "自动（272K）")
+	if !tt.HasText("500K") {
+		t.Fatalf("missing intermediate size: %v", tt.Texts())
+	}
+	clickService(t, tt, "872K（最大）")
+	if !tt.HasText("上下文 872K") || !tt.HasText("默认 272K") {
+		t.Fatalf("model row did not follow the selection: %v", tt.Texts())
+	}
+	clickService(t, tt, "保存")
+	until(t, tt, s, func() bool { return len(s.picks) == 0 })
+	saved, err := s.App.Creds.Get(cr.ID)
+	if err != nil || saved.Context[model] != 872000 {
+		t.Fatalf("saved context: %v, %v", saved.Context, err)
+	}
+	if _, limit := s.runModel(saved); limit != 872000 {
+		t.Fatalf("composer context: %d", limit)
+	}
+	openWorkspace(s, "rt1")
+	tt.Frame()
+	for _, step := range []string{"模型与思考强度", "上下文上限", "自动（272K）"} {
+		clickService(t, tt, step)
+	}
+	until(t, tt, s, func() bool { _, limit := s.runModel(s.creds[0]); return limit == 272000 })
+}
+
 func TestChatGPTSettings(t *testing.T) {
 	s, tt := newShell(t)
 	tt.Frame()

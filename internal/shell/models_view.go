@@ -493,6 +493,13 @@ func (s *Shell) modelTuningDrawer(c *ui.Context, pal *palette, cr credentials.Cr
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx("上下文上限")).FontSize(12).TextColor(t.TextMuted).Width(78).Shrink(0)
 			contextSelect(c, cr, pick, m)
+			if m.Max > m.Context {
+				hint := fmt.Sprintf(tx("最大 %s"), tokens(m.Max))
+				if cr.Context[m.ID] == m.Max {
+					hint = fmt.Sprintf(tx("默认 %s"), tokens(m.Context))
+				}
+				ui.Text(c, hint).FontSize(11.5).TextColor(pal.subtle).SingleLine().Ellipsis("…")
+			}
 		})
 		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
 			ui.Text(c, tx("思考强度")).FontSize(12).TextColor(t.TextMuted).Width(78).Shrink(0).Padding(4, 0, 0)
@@ -965,7 +972,7 @@ func (s *Shell) modelPickRow(c *ui.Context, pal *palette, cr credentials.Credent
 					}
 				})
 				size := m.Context
-				if n := cr.Context[id]; n > 0 {
+				if n := cr.Context[id]; n > 0 && n <= m.Max {
 					size = n
 				}
 				meta := tx("上下文 ") + tokens(size)
