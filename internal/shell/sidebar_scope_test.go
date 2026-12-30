@@ -195,6 +195,52 @@ func TestNewSessionWorkspacePicker(t *testing.T) {
 	}
 }
 
+func TestDeviceMenuKeepsTasksInPlace(t *testing.T) {
+	s, _, tt := testDesk(t)
+	tt.SetSize(1120, 760)
+	for _, open := range []bool{false, true} {
+		s.mu.Lock()
+		s.settings.Interface.TasksOpen = open
+		s.mu.Unlock()
+		tt.Frame()
+		tt.Frame()
+		label := "展开任务列表"
+		if open {
+			label = "任务乙"
+		}
+		task := deskRect(t, tt, label)
+		button := deskRect(t, tt, "切换设备")
+		checkLayout := func() {
+			t.Helper()
+			if r := deskRect(t, tt, label); r != task {
+				t.Errorf("%s moved from %v to %v", label, task, r)
+			}
+			if r := deskRect(t, tt, "切换设备"); r != button {
+				t.Errorf("device switch moved from %v to %v", button, r)
+			}
+		}
+		boardClick(t, tt, "切换设备")
+		if r := deskRect(t, tt, "配对与管理设备…"); r.Y+r.H > button.Y {
+			t.Errorf("device menu %v is not above %v", r, button)
+		}
+		checkLayout()
+		tt.Key(0, ui.KeyEscape)
+		tt.Frame()
+		tt.Frame()
+		if tt.HasText("配对与管理设备…") {
+			t.Fatal("Escape did not close the device menu")
+		}
+		checkLayout()
+	}
+	boardClick(t, tt, "切换设备")
+	boardClick(t, tt, "配对与管理设备…")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.page != PageSettings || s.prefs.tab != tabDevices || s.remote.switcherOpen {
+		t.Error("device menu did not close and open device settings")
+	}
+}
+
 func TestSidebarMultipleDevices(t *testing.T) {
 	s, tt := newShell(t)
 	tt.SetSize(1120, 760)
