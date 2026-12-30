@@ -70,10 +70,8 @@ func botMsg(id string, at time.Time, text string) bots.Message {
 	return bots.Message{ID: id, From: "bot", Kind: "message", Text: text, TS: at}
 }
 
-// What the window kept of the conversation is its newest 300 lines; the
-// mirror keeps the rest. Read together they are one conversation in time
-// order, cut to 500: after a restart the old lines are not moved under the
-// new ones, and nothing grows without end.
+// A legacy window kept the newest 300 lines, with more in the mirror.
+// Restore both in chronological order and apply the new retention limit.
 func TestAssistantMergeKeepsTimeOrderAndLimit(t *testing.T) {
 	t0 := ts(0, 0)
 	// 450 mirrored lines (the whole history), of which the window kept the
@@ -99,13 +97,13 @@ func TestAssistantMergeKeepsTimeOrderAndLimit(t *testing.T) {
 		t.Fatalf("ends = %s, %s", merged[0].ID, merged[449].ID)
 	}
 
-	// Over the limit the oldest go, the newest 500 stay.
+	// Retain the last 5000 even after a restart or device sync.
 	var many []bots.Message
-	for i := 0; i < 600; i++ {
+	for i := 0; i < 5100; i++ {
 		many = append(many, botMsg("x"+itoa(i), t0.Add(time.Duration(i)*time.Second), "x"))
 	}
 	many = mergeAssistant(maxAssistantMessages, many)
-	if len(many) != 500 || many[0].ID != "x100" || many[499].ID != "x599" {
+	if len(many) != 5000 || many[0].ID != "x100" || many[4999].ID != "x5099" {
 		t.Fatalf("kept %d: %s..%s", len(many), many[0].ID, many[len(many)-1].ID)
 	}
 
@@ -245,7 +243,7 @@ func TestAssistantAttachedFilesAreNamed(t *testing.T) {
 		t.Fatalf("a plugin item has files: %+v", f)
 	}
 	// On the wire the names are there and nothing else of the file is.
-	history, err := a2.remoteAssistantHistory()
+	history, err := a2.remoteAssistantHistory(mesh.BotHistoryRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,5 +361,31 @@ func TestAssistantMergeNamesFilesOnce(t *testing.T) {
 	}
 	if len(mirror) != 1 || mirror[0].Status != "sent" || len(mirror[0].Files) != 1 {
 		t.Fatalf("merged = %+v", mirror)
+	}
+}
+
+func TestBotHistoryPaging(t *testing.T) {
+	var msgs []bots.Message
+	for i := range 720 {
+		msgs = append(msgs, bots.Message{ID: itoa(i)})
+	}
+	req := mesh.BotHistoryRequest{BotID: "code"}
+	legacy := botHistoryPage(req, msgs)
+	if len(legacy.Messages) != 500 || !legacy.HasMore {
+		t.Fatal("legacy window changed")
+	}
+	req.Limit = 100
+	for left := len(msgs); left > 0; {
+		page := botHistoryPage(req, msgs)
+		n := min(left, 100)
+		if len(page.Messages) != n || page.HasMore != (left > n) || page.Messages[0].ID != itoa(left-n) || page.Messages[n-1].ID != itoa(left-1) {
+			t.Fatalf("page at %d", left)
+		}
+		req.Before = page.Messages[0].ID
+		left -= n
+	}
+	req.Before = "expired"
+	if page := botHistoryPage(req, msgs); page.Messages == nil || len(page.Messages) > 0 || page.HasMore {
+		t.Fatal("expired cursor restarted history")
 	}
 }

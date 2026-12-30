@@ -34,7 +34,7 @@ type assistantInbox struct {
 
 // maxAssistantMessages is how much of the conversation is kept for other
 // devices, as much as a bot's conversation keeps here.
-const maxAssistantMessages = bots.MaxMessages
+const maxAssistantMessages = bots.DirectHistory
 
 type assistantSavedItem struct {
 	ID      string          `json:"id"`
@@ -218,10 +218,7 @@ func mergeAssistant(max int, lists ...[]bots.Message) []bots.Message {
 		}
 		return a.Before(b)
 	})
-	if len(out) > max {
-		out = append([]bots.Message(nil), out[len(out)-max:]...)
-	}
-	return out
+	return bots.KeepHistory(out, max)
 }
 
 func (a *App) loadAssistantLocked(plugin string) {
@@ -238,8 +235,7 @@ func (a *App) loadAssistantLocked(plugin string) {
 	st.loaded[plugin] = true
 	persisted := map[string][]bots.Message{}
 	_ = fsutil.ReadJSON(a.assistantInboxPath(), &persisted)
-	// The saved window view holds the newest 300 lines; what was mirrored
-	// before holds the rest, in time order and cut to the same length.
+	// Older window saves and device mirrors may cover different periods.
 	st.msgs[plugin] = mergeAssistant(maxAssistantMessages, a.savedAssistantMessages(plugin), persisted[plugin])
 }
 
@@ -505,16 +501,13 @@ func (a *App) assistantSessions(plugin string) []string {
 	return out
 }
 
-func (a *App) remoteAssistantHistory() (any, error) {
+func (a *App) remoteAssistantHistory(req mesh.BotHistoryRequest) (any, error) {
 	plugin := a.assistantPlugin()
 	if plugin == "" {
 		return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "这台电脑没有管家对话"}
 	}
-	msgs := a.assistantMessages(plugin)
-	if msgs == nil {
-		msgs = []bots.Message{}
-	}
-	return mesh.BotHistoryResponse{BotID: bots.IndexID, Messages: msgs}, nil
+	req.BotID = bots.IndexID
+	return botHistoryPage(req, a.assistantMessages(plugin)), nil
 }
 
 func (a *App) remoteAssistantSend(ctx context.Context, req mesh.BotSendRequest) (any, error) {

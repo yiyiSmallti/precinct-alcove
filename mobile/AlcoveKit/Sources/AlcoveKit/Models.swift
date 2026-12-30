@@ -1040,6 +1040,7 @@ public struct BotMessage: Codable, Sendable, Equatable, Identifiable {
 }
 
 public struct BotHistoryResponse: Codable, Sendable, Equatable {
+    public var hasMore: Bool? = nil
     public var botId: String
     public var messages: [BotMessage]
 }

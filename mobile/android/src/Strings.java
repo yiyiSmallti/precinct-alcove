@@ -199,6 +199,9 @@ final class Strings {
     put("已停止", "Stopped");
     put("当前没有运行中的任务", "Nothing is running");
     put("暂无已保存的对话，稍后刷新查看。", "No saved messages yet. Refresh in a moment.");
+    put("查看历史消息", "Show history");
+    put("收起历史消息", "Hide history");
+    put("发一条消息开始吧", "Send a message to get started");
     put("加载更早的消息", "Load earlier messages");
     put("当前会话仅供查看", "This chat is read-only");
     put("审批  ", "Approvals  ");

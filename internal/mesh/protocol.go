@@ -815,6 +815,8 @@ type BotSummary struct {
 // BotHistoryRequest fetches the conversation with a bot whose home is the
 // called device (remote.bot.history).
 type BotHistoryRequest struct {
+	Before   string `json:"before,omitempty"` // exclusive message ID
+	Limit    int    `json:"limit,omitempty"`
 	BotID    string `json:"botId"`
 	OrgID    string `json:"orgId,omitempty"`
 	OrgClaim string `json:"orgClaim,omitempty"`
@@ -822,6 +824,7 @@ type BotHistoryRequest struct {
 
 // BotHistoryResponse is the bot's conversation messages, oldest first.
 type BotHistoryResponse struct {
+	HasMore  bool           `json:"hasMore,omitempty"`
 	BotID    string         `json:"botId"`
 	Messages []bots.Message `json:"messages"`
 }

@@ -435,9 +435,9 @@ public final class RemoteSession: @unchecked Sendable {
     // MARK: bots (ADR 0012)
 
     /// Conversation messages for a bot whose home is the desktop, oldest first.
-    public func botHistory(botID: String) async throws -> BotHistoryResponse {
-        struct P: Encodable { var botId: String }
-        return try await rpc.call(RemoteMethod.botHistory, P(botId: botID), as: BotHistoryResponse.self)
+    public func botHistory(botID: String, before: String? = nil, limit: Int? = nil) async throws -> BotHistoryResponse {
+        struct P: Encodable { var botId: String; var before: String?; var limit: Int? }
+        return try await rpc.call(RemoteMethod.botHistory, P(botId: botID, before: before, limit: limit), as: BotHistoryResponse.self)
     }
 
     /// Sends a message to a bot whose home is the desktop.

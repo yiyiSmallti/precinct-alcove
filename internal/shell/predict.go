@@ -77,7 +77,7 @@ func (s *Shell) botSuggestion(ct app.Contact, ch *botChat, compact bool) *nextPr
 		ct.Status == "disabled" || s.liveDraft(ct) != nil || s.botTurnRunning(s.botTurnsOf(ct)) || len(s.asksOfBot(ct)) > 0 {
 		return nil
 	}
-	msgs := s.bots.convs[botPage(ct.Home, ct.ID)].Messages
+	msgs := ch.visit.visible(s.bots.convs[botPage(ct.Home, ct.ID)]).Messages
 	if len(msgs) < 2 {
 		return nil
 	}
@@ -94,14 +94,14 @@ func (s *Shell) botSuggestion(ct app.Contact, ch *botChat, compact bool) *nextPr
 }
 
 func (s *Shell) inboxSuggestion(name string, ch *chat) *nextPrompt {
-	if !s.canSuggest() || !s.inboxHers(name) || ch.input != "" || len(ch.attached) > 0 || len(ch.entries) < 2 || s.inboxStepping(name) || len(s.asksOf(name)) > 0 {
+	if !s.canSuggest() || !s.inboxHers(name) || ch.input != "" || len(ch.attached) > 0 || len(ch.entries)-ch.visit.start() < 2 || s.inboxStepping(name) || len(s.asksOf(name)) > 0 {
 		return nil
 	}
 	last := ch.entries[len(ch.entries)-1].item
 	if last == nil || last.Kind != "message" || last.Issue != nil || strings.HasPrefix(last.ID, "task-") {
 		return nil
 	}
-	for i := len(ch.entries) - 2; i >= 0; i-- {
+	for i := len(ch.entries) - 2; i >= ch.visit.start(); i-- {
 		e := ch.entries[i]
 		if e.item != nil && e.item.Issue != nil {
 			return nil

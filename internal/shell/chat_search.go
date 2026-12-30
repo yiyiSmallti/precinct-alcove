@@ -170,7 +170,7 @@ func (s *Shell) searchChats(query string) []chatResult {
 				snippet = cold(version, func() []chatLine { cv, _ := s.App.BotConversation(ct.Home, ct.ID); return botLines(cv) })
 			}
 			if snippet != "" {
-				out = append(out, chatResult{key, ct.Name, tx("联系人"), snippet, "", ct.ID, stamp, func() { s.openBot(ct); s.botChatState(page).reader.openFind(q) }})
+				out = append(out, chatResult{key, ct.Name, tx("联系人"), snippet, "", ct.ID, stamp, func() { s.openBotHistory(ct); s.botChatState(page).reader.openFind(q) }})
 			}
 		}
 		for _, plugin := range s.plugins {
@@ -194,7 +194,7 @@ func (s *Shell) searchChats(query string) []chatResult {
 				})
 			}
 			if snippet != "" {
-				out = append(out, chatResult{key, s.pluginTitle(name), tx("插件"), snippet, "", name, time.Time{}, func() { s.page = pageInbox + name; s.chat(name).reader.openFind(q) }})
+				out = append(out, chatResult{key, s.pluginTitle(name), tx("插件"), snippet, "", name, time.Time{}, func() { s.page = pageInbox + name; s.chat(name).visit.history = true; s.chat(name).reader.openFind(q) }})
 			}
 		}
 	}

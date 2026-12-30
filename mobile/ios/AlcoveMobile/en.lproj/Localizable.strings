@@ -1050,3 +1050,6 @@
 "全部窗口" = "All windows";
 "窗口列表暂不可用，请重新打开" = "Window list unavailable. Reopen to try again.";
 "无法切换到这个窗口，请重新选择" = "Couldn’t switch to this window. Choose another window.";
+"查看历史消息" = "Show history";
+"收起历史消息" = "Hide history";
+"发一条消息开始吧" = "Send a message to get started";

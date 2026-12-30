@@ -111,6 +111,7 @@ type botAutomation struct {
 
 // botChat is one bot's composer and what is being sent or clicked.
 type botChat struct {
+	visit       botVisit
 	next        nextPrompt
 	outputs     *botOutputList
 	doc         *chatDocument
@@ -333,7 +334,7 @@ func (s *Shell) loadContacts() {
 	}()
 }
 
-// openBot shows a contact's conversation and marks it read. A coding CLI's
+// openBot starts a clean visit to a contact's conversation. A coding CLI's
 // is the latest one held with it in the default folder.
 func (s *Shell) openBot(ct app.Contact) {
 	if ct.Source == bots.SourceLocalAgent && s.openLocalAgentChat(ct) {
@@ -341,6 +342,18 @@ func (s *Shell) openBot(ct app.Contact) {
 	}
 	s.page = botPage(ct.Home, ct.ID)
 	s.bots.localErr = ""
+	ch := s.botChatState(s.page)
+	ch.visit = beginVisit(s.botTurnsOf(ct))
+	if known, ok := s.contact(s.page); ok {
+		ct = known
+	}
+	if ct.Last != nil {
+		ch.visit.after = ct.Last.ID
+		ch.visit.unread = ct.Unread
+	}
+	ch.reader = chatReader{}
+	ch.list = ui.ListState{FollowEnd: true}
+	ch.resetPanels()
 	delete(s.bots.marking, s.page)
 	s.loadContacts() // botView marks it read
 }
@@ -501,7 +514,10 @@ func (s *Shell) botView(c *ui.Context, pal *palette) {
 		return
 	}
 	ch := s.botChatState(s.page)
-	if ct.Unread > 0 && !s.bots.marking[s.page] && s.App != nil {
+	if ch.visit.history || ct.Unread == 0 {
+		ch.visit.unread = 0
+	}
+	if ct.Unread > 0 && ch.visit.unread == 0 && !s.bots.marking[s.page] && s.App != nil {
 		// What arrives while the conversation is open is read.
 		if s.bots.marking == nil {
 			s.bots.marking = map[string]bool{}
@@ -651,7 +667,7 @@ func (s *Shell) botComposer(c *ui.Context, pal *palette, ct app.Contact, ch *bot
 	picks := s.picksModel(ct)
 	s.botSlashMenu(c, pal, ct, input)
 	composerCard(c, pal, composerSpec{
-		editor: s.chatEditor(nil, nil, &ch.editor, func() []chatLine { return botLines(s.bots.convs[botPage(ct.Home, ct.ID)]) }),
+		editor: s.chatEditor(nil, nil, &ch.editor, func() []chatLine { return botLines(ch.visit.visible(s.bots.convs[botPage(ct.Home, ct.ID)])) }),
 		input:  input, draft: draft, placeholder: placeholder, lines: 1,
 		busy: ch.sending, disabled: ct.Status == "disabled", compact: compact,
 		files:   s.draftFiles(input),
@@ -946,7 +962,7 @@ func (s *Shell) railCardRow(c *ui.Context, pal *palette, ct app.Contact, it app.
 		ui.Text(c, word).FontSize(10.5).TextColor(t.TextMuted).Shrink(0)
 	})
 	if r.Clicked() {
-		s.openBot(ct)
+		s.openBotHistory(ct)
 	}
 }
 
@@ -1060,8 +1076,11 @@ func scheduleCron(at string, weekday bool) (string, error) {
 // only the messages in view (plus a small overscan), follows the end as new
 // replies arrive, and keeps the user's place while scrolled up.
 func (s *Shell) botMessageList(c *ui.Context, pal *palette, ct app.Contact, ch *botChat, conv bots.Conversation) {
+	if ch.visit.toggle(c, &ch.reader, min(ct.Unread, ch.visit.unread)) {
+		ch.list = ui.ListState{FollowEnd: true}
+	}
 	ch.reader.bar(c, pal, true, func() []chatLine { return botLines(conv) })
-	msgs := conv.Messages
+	msgs := ch.visit.visible(conv).Messages
 	introCount := 0
 	if len(msgs) == 0 {
 		introCount = 1
@@ -1080,7 +1099,7 @@ func (s *Shell) botMessageList(c *ui.Context, pal *palette, ct app.Contact, ch *
 		liveCount = 1
 	}
 	var drafts []bots.Page
-	if isMaker(ct) && (s.App == nil || ct.Home == s.App.Identity.ID) && !botUnanswered(msgs) {
+	if isMaker(ct) && (s.App == nil || ct.Home == s.App.Identity.ID) && !botUnanswered(conv.Messages) {
 		// What this device's Loom made waits here for the owner's yes; a
 		// paired device's Loom keeps its own. Mid-interview nothing is made
 		// yet: while Loom's question stands unanswered, no result card.
@@ -1093,7 +1112,7 @@ func (s *Shell) botMessageList(c *ui.Context, pal *palette, ct app.Contact, ch *
 	for i, m := range msgs {
 		said[i] = botSaid{m.TS, m.From == "me"}
 	}
-	groups := s.botStepGroups(s.botTurnsOf(ct), said, live != nil)
+	groups := s.botStepGroups(ch.visit.turns(s.botTurnsOf(ct)), said, live != nil)
 
 	// The lines about one piece of work (its plan, its device, each
 	// executor started, its delivery) are one card where the latest of them
@@ -1562,7 +1581,7 @@ func (s *Shell) newBot() {
 		s.notice = tx("联系人里没有 Loom：它被删除了，或者组织停用了自建 bot。")
 		return
 	}
-	s.openBot(ct)
+	s.openBotHistory(ct)
 	page := botPage(ct.Home, ct.ID)
 	ch := s.botChatState(page)
 	if ch.sending || s.liveDraft(ct) != nil || len(s.bots.drafts) > 0 {

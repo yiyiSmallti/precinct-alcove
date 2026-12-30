@@ -441,19 +441,19 @@ func (s *Shell) botAgent(c *ui.Context, pal *palette, t *botTurn, e *events.Entr
 
 // inboxSteps are the steps of Index's turns among her conversation's
 // entries: her page is her assistant plugin's.
-func (s *Shell) inboxSteps(name string, ch *chat) []botStepGroup {
+func (s *Shell) inboxSteps(name string, ch *chat, start int) []botStepGroup {
 	if !s.inboxHers(name) {
 		return nil
 	}
-	said := make([]botSaid, len(ch.entries))
-	for i, e := range ch.entries {
+	said := make([]botSaid, len(ch.entries)-start)
+	for i, e := range ch.entries[start:] {
 		if e.out != nil {
 			said[i] = botSaid{e.out.ts, true}
 		} else {
 			said[i].at, _ = time.Parse(time.RFC3339Nano, e.item.TS)
 		}
 	}
-	return s.botStepGroups(s.bots.turns[bots.IndexID], said, false)
+	return s.botStepGroups(ch.visit.turns(s.bots.turns[bots.IndexID]), said, false)
 }
 
 // inboxStepping reports whether a live line already says she is at work.

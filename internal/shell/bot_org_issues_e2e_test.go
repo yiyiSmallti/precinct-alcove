@@ -100,6 +100,7 @@ func TestBotOrgIssuesE2E(t *testing.T) {
 		return s.bots.confirming == "" && !s.bots.loading && ok && s.page == botPage(s.App.Identity.ID, "agui")
 	})
 	tt.Frame()
+	boardClick(t, tt, "设定")
 	has("可接组织代码 Issue")
 	has("gxqt*、acme/tools（组织策略没开，现在不接）")
 	shot("org-issues-2-pane-policy-off")

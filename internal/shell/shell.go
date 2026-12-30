@@ -561,7 +561,13 @@ func (s *Shell) openFirst() {
 	if index != "" && len(s.creds) > 0 && !s.isRemote() {
 		// The workspace a new task goes to is known all the same, as soon as
 		// there is one.
-		if s.page = index; s.curWS == "" {
+		if s.page != index {
+			if plugin := s.assistantPlugin(); plugin != "" {
+				s.beginIndexVisit(plugin)
+			}
+			s.page = index
+		}
+		if s.curWS == "" {
 			switch {
 			case s.scratchID != "":
 				s.curWS = s.scratchID

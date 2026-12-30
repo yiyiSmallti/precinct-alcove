@@ -121,6 +121,8 @@ final class ChatFlowUITests: XCTestCase {
         find("bot-row-helper").tap()
         XCTAssertTrue(find("bot-page").waitForExistence(timeout: 8))
         shot("06-bot")
+        XCTAssertTrue(find("bot-history").waitForExistence(timeout: 5))
+        find("bot-history").tap()
         app.swipeDown()
         shot("07-up")
         XCTAssertTrue(find("jump-latest").waitForExistence(timeout: 5))

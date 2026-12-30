@@ -19,6 +19,16 @@ final class Workspace {
   private final Set<String> collapsed = new HashSet<>();
   int group;
   String openBot;
+  private BotVisit botVisit;
+
+  private static final class BotVisit {
+    final Set<String> live = new HashSet<>();
+    final LinkedHashMap<String, JSONObject> loaded = new LinkedHashMap<>();
+    boolean expanded, more;
+    int refresh;
+    TextView toggle;
+  }
+
   LinearLayout botBody;
   private LinearLayout botRequests;
   private FrameLayout botPortrait, roomPortrait;
@@ -109,14 +119,16 @@ final class Workspace {
       a.toast(tr("电脑离线，连上后再试"));
       return;
     }
+    String sent = UUID.randomUUID().toString();
     a.write(
         "bot.send",
-        obj("botId", RuntimeNames.BUTLER_BOT, "id", UUID.randomUUID().toString(), "text", text,
+        obj("botId", RuntimeNames.BUTLER_BOT, "id", sent, "text", text,
             "ts", Instant.now().toString()),
         r -> {
           field.setText("");
           a.mail.draft(Outbox.key(a.computer(), "bot:" + RuntimeNames.BUTLER_BOT, ""), "");
           butler(RuntimeNames.BUTLER_BOT);
+          botVisit.live.add(sent);
         });
   }
 
@@ -125,6 +137,7 @@ final class Workspace {
     updateSearch = null;
     editing = null;
     runtime = permission = openBot = openRoom = null;
+    botVisit = null;
     botBody = botRequests = roomHead = roomBody = roomMentions = null;
     botPortrait = roomPortrait = null;
     previews.clear();
@@ -872,7 +885,14 @@ final class Workspace {
   void open(String id, String name) {
     boolean butler = RuntimeNames.BUTLER_BOT.equals(id);
     openBot = id;
+    BotVisit visit = botVisit = new BotVisit();
     LinearLayout v = a.column();
+    visit.toggle = a.button(tr("查看历史消息"), a.well, a.BLUE, () -> {
+      visit.expanded = !visit.expanded;
+      renderBot(id, visit, true);
+    });
+    visit.toggle.setVisibility(View.GONE);
+    a.fill(v, visit.toggle);
     JSONObject contact = contact(id, obj("id", id, "name", name));
     if (!butler && a.full() && a.offers(Capabilities.BOTS) && "self".equals(contact.optString("source"))) {
       a.fill(v, a.button(tr("助手设置"), a.well, a.BLUE, () -> new OpsSheet(a).bot(id)));
@@ -899,20 +919,24 @@ final class Workspace {
           () -> {
             String s = input.getText().toString().trim();
             if (s.isEmpty()) return;
+            String sent = UUID.randomUUID().toString();
             a.write(
                 "bot.send",
                 obj(
                     "botId",
                     id,
                     "id",
-                    UUID.randomUUID().toString(),
+                    sent,
                     "text",
                     s,
                     "ts",
                     Instant.now().toString()),
                 r -> {
                   if (s.equals(input.getText().toString().trim())) input.setText("");
-                  if (id.equals(openBot)) history(id, true);
+                  if (visit == botVisit) {
+                    visit.live.add(sent);
+                    history(id, true);
+                  }
                 });
           };
       ImageView submit = a.pc.control(R.drawable.ic_send, tr("发送"), a.onAccent, send);
@@ -936,6 +960,8 @@ final class Workspace {
         d -> {
           a.remoteDesktop.closePreview(dialog.getWindow());
           c.dialogs.remove(dialog);
+          if (visit != botVisit) return;
+          botVisit = null;
           openBot = null;
           botBody = botRequests = null;
           botPortrait = null;
@@ -964,60 +990,100 @@ final class Workspace {
   void history(String id, boolean own) {
     boolean butler = RuntimeNames.BUTLER_BOT.equals(id);
     if (butler && !RuntimeNames.butler(a.state)) return;
+    BotVisit visit = botVisit;
+    if (visit == null || !id.equals(openBot)) return;
+    int refresh = ++visit.refresh;
     a.query(
         "bot.history",
-        obj("botId", id),
+        obj("botId", id, "limit", 100),
         r -> {
-          if (!id.equals(openBot)) return;
-          boolean follow = own || botHistory.atBottom();
-          botBody.removeAllViews();
+          if (visit != botVisit || refresh != visit.refresh) return;
           List<JSONObject> messages = rows(r, "messages");
-          if (messages.isEmpty()) a.label(botBody, tr("还没有消息"));
           JSONObject last = messages.isEmpty() ? null : messages.get(messages.size() - 1);
           if (butler) butlerLast = last;
           else if (last == null) previews.remove(id);
           else previews.put(id, last);
-          boolean writable = a.full() && !"disabled".equals(contact(id, obj()).optString("status"));
-          int lastReply = -1;
-          for (int i = 0; i < messages.size(); i++)
-            if ("me".equals(messages.get(i).optString("from"))) lastReply = i;
-          for (int i = 0; i < messages.size(); i++) {
-            JSONObject m = messages.get(i);
-            if ("me".equals(m.optString("from"))) {
-              a.reader.user(botBody, RuntimeNames.shown(m));
-              continue;
-            }
-            JSONObject card = m.optJSONObject("card");
-            String text = m.optString("text");
-            if (card != null) {
-              String title = card.optString("title");
-              if (!title.isEmpty()) a.fill(botBody, a.text(title, 17, a.INK, true));
-              String body = card.optString("body");
-              if (body.isEmpty()) body = card.optString("question");
-              if (!body.isEmpty()) text = body;
-            }
-            if (text.isEmpty() && card == null) text = tr("（卡片消息）");
-            a.reader.prose(botBody, text);
-            if (card != null && writable) {
-              if ("choice".equals(card.optString("kind"))) {
-                JSONArray options = card.optJSONArray("options");
-                if (i > lastReply && options != null)
-                  for (int j = 0; j < options.length(); j++) {
-                    String option = options.optString(j);
-                    if (!option.isEmpty()) botChoice(option, () -> a.write("bot.send",
-                        obj("botId", id, "id", UUID.randomUUID().toString(), "text", option,
-                            "ts", Instant.now().toString()), x -> history(id, true)));
-                  }
-              } else for (JSONObject opt : rows(card, "actions")) {
-                botChoice(opt.optString("label"), () -> a.write("bot.action",
-                    obj("botId", id, "messageId", m.optString("id"), "action", opt.optString("id")),
-                    x -> history(id, true)));
-              }
-            }
-            a.gap(botBody, 10);
+          if (visit.loaded.isEmpty() || !messages.isEmpty()
+              && !visit.loaded.containsKey(messages.get(0).optString("id"))) {
+            visit.more = r.optBoolean("hasMore");
           }
-          if (follow) botHistory.latest();
+          for (JSONObject m : messages) visit.loaded.put(m.optString("id"), m);
+          renderBot(id, visit, own || botHistory.atBottom());
         });
+  }
+
+  private void earlierBot(String id, BotVisit visit) {
+    if (visit != botVisit || visit.loaded.isEmpty()) return;
+    String before = visit.loaded.keySet().iterator().next();
+    a.query("bot.history", obj("botId", id, "limit", 100, "before", before), r -> {
+      if (visit != botVisit || !before.equals(visit.loaded.keySet().iterator().next())) return;
+      Map<String, JSONObject> previous = new LinkedHashMap<>(visit.loaded);
+      visit.loaded.clear();
+      for (JSONObject m : rows(r, "messages")) visit.loaded.put(m.optString("id"), m);
+      visit.loaded.putAll(previous);
+      visit.more = r.optBoolean("hasMore");
+      renderBot(id, visit, false);
+    });
+  }
+
+  private void renderBot(String id, BotVisit visit, boolean follow) {
+    if (visit != botVisit) return;
+    botBody.removeAllViews();
+    List<JSONObject> messages = new ArrayList<>();
+    for (JSONObject m : visit.loaded.values())
+      if (visit.expanded || visit.live.contains(m.optString("id"))) messages.add(m);
+    visit.toggle.setVisibility(visit.expanded || visit.more || messages.size() < visit.loaded.size()
+        ? View.VISIBLE : View.GONE);
+    visit.toggle.setText(visit.expanded ? tr("收起历史消息") : tr("查看历史消息"));
+    if (visit.expanded && visit.more)
+      a.fill(botBody, a.button(tr("加载更早的消息"), a.well, a.BLUE, () -> earlierBot(id, visit)));
+    if (messages.isEmpty()) a.label(botBody, tr("发一条消息开始吧"));
+    boolean writable = a.full() && !"disabled".equals(contact(id, obj()).optString("status"));
+    int lastReply = -1;
+    for (int i = 0; i < messages.size(); i++)
+      if ("me".equals(messages.get(i).optString("from"))) lastReply = i;
+    for (int i = 0; i < messages.size(); i++) {
+      JSONObject m = messages.get(i);
+      if ("me".equals(m.optString("from"))) {
+        a.reader.user(botBody, RuntimeNames.shown(m));
+        continue;
+      }
+      JSONObject card = m.optJSONObject("card");
+      String text = m.optString("text");
+      if (card != null) {
+        String title = card.optString("title");
+        if (!title.isEmpty()) a.fill(botBody, a.text(title, 17, a.INK, true));
+        String body = card.optString("body");
+        if (body.isEmpty()) body = card.optString("question");
+        if (!body.isEmpty()) text = body;
+      }
+      if (text.isEmpty() && card == null) text = tr("（卡片消息）");
+      a.reader.prose(botBody, text);
+      if (card != null && writable) {
+        if ("choice".equals(card.optString("kind"))) {
+          JSONArray options = card.optJSONArray("options");
+          if (i > lastReply && options != null)
+            for (int j = 0; j < options.length(); j++) {
+              String option = options.optString(j);
+              if (!option.isEmpty()) botChoice(option, () -> {
+                String sent = UUID.randomUUID().toString();
+                a.write("bot.send", obj("botId", id, "id", sent, "text", option,
+                    "ts", Instant.now().toString()), x -> {
+                  if (visit != botVisit) return;
+                  visit.live.add(sent);
+                  history(id, true);
+                });
+              });
+            }
+        } else for (JSONObject opt : rows(card, "actions")) {
+          botChoice(opt.optString("label"), () -> a.write("bot.action",
+              obj("botId", id, "messageId", m.optString("id"), "action", opt.optString("id")),
+              x -> { if (visit == botVisit) history(id, true); }));
+        }
+      }
+      a.gap(botBody, 10);
+    }
+    if (follow) botHistory.latest();
   }
 
   // Task approvals arrive on the desktop snapshot, independently of the
@@ -1050,7 +1116,7 @@ final class Workspace {
     butlerAsked = of;
     a.query(
         "bot.history",
-        obj("botId", RuntimeNames.BUTLER_BOT),
+        obj("botId", RuntimeNames.BUTLER_BOT, "limit", 1),
         r -> {
           List<JSONObject> msgs = rows(r, "messages");
           if (!of.equals(a.computer())) return;
@@ -1062,9 +1128,13 @@ final class Workspace {
 
   void event(JSONObject push) {
     String bot = push.optString("botId");
-    if (openBot != null && openBot.equals(bot)) history(openBot, false);
     JSONObject message = push.optJSONObject("botMessage");
     if (message == null || bot.isEmpty()) return;
+    if (bot.equals(openBot) && botVisit != null) {
+      String key = message.optString("id");
+      if (!botVisit.loaded.containsKey(key)) botVisit.live.add(key);
+      history(openBot, false);
+    }
     if (RuntimeNames.BUTLER_BOT.equals(bot)) butlerLast = message;
     else if (contact(bot, null) != null) previews.put(bot, message);
     if (a.session == null && a.tab == 0 && openBot == null) a.home(false);

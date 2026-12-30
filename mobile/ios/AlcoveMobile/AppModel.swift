@@ -79,6 +79,12 @@ final class AppModel {
     var bots: [BotSummary] { snapshot?.bots ?? [] }
     var botMessages: [String: [BotMessage]] = [:]
     var botLoading: Set<String> = []
+    var botHasMore: Set<String> = []
+    // Only live deliveries and sends advance this counter. Loading a page
+    // of history must never introduce old bubbles into a clean visit.
+    var botArrivals: [String: [String: Int]] = [:]
+    var botSequence = 0
+    var butlerStart: Int?
     /// The group chats on the active desktop, as remote.room.list gave
     /// them; the posts of the ones read, by room; the page open's room.
     var rooms: [RoomSummary] = []
@@ -386,6 +392,9 @@ final class AppModel {
         latestTerminalSnapshots = [:]
         buffers = [:]
         botMessages = [:]
+        botArrivals = [:]
+        botHasMore = []
+        butlerStart = nil
         botLoading = []
         rooms = []
         roomPosts = [:]

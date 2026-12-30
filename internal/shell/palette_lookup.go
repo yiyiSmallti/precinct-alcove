@@ -420,7 +420,7 @@ func (s *Shell) chatSource() PaletteSource {
 	}
 	if plugin := s.assistantPlugin(); plugin != "" {
 		if ch := s.chats[plugin]; ch != nil {
-			doc := paletteChatDocument{id: "index", title: s.agentName(), open: s.openIndex}
+			doc := paletteChatDocument{id: "index", title: s.agentName(), open: func() { s.openInboxLocked(plugin) }}
 			for _, e := range ch.entries {
 				if e.item != nil {
 					doc.texts = append(doc.texts, e.item.Text)
@@ -436,7 +436,7 @@ func (s *Shell) chatSource() PaletteSource {
 			continue
 		}
 		page := botPage(ct.Home, ct.ID)
-		doc := paletteChatDocument{id: page, title: ct.Name, open: func() { s.openBot(ct) }}
+		doc := paletteChatDocument{id: page, title: ct.Name, open: func() { s.openBotHistory(ct) }}
 		for _, m := range s.bots.convs[page].Messages {
 			doc.texts = append(doc.texts, m.Text)
 		}

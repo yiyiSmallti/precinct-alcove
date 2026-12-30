@@ -690,6 +690,9 @@ struct BotChatPage: View {
     @FocusState private var focused: Bool
     private var style = ChatStyle()
 
+    @State private var visitStart: Int?
+    @State private var history = false
+
     init(botID: String) { self.botID = botID }
 
     @Environment(Navigator.self) private var nav
@@ -720,7 +723,9 @@ struct BotChatPage: View {
 
     var body: some View {
         let bot = model.bot(id: botID)
-        let messages = model.botMessages[botID] ?? []
+        let all = model.botMessages[botID] ?? []
+        let arrivals = model.botArrivals[botID] ?? [:]
+        let messages = history ? all : all.filter { (arrivals[$0.id] ?? 0) > (visitStart ?? .max) }
         let loading = model.botLoading.contains(botID)
         let disabled = model.readOnly || !model.online || bot?.status == "disabled"
 
@@ -738,6 +743,11 @@ struct BotChatPage: View {
             await model.refresh()
             await model.loadBotHistory(botID)
         } messages: {
+            if history && model.botHasMore.contains(botID) {
+                EarlierMessages(loading: loading) {
+                    Task { await model.loadBotHistory(botID, earlier: true) }
+                }
+            }
             if let sig = bot?.signature, !sig.isEmpty {
                 Text(sig)
                     .font(.footnote)
@@ -745,12 +755,12 @@ struct BotChatPage: View {
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.top, 8)
             }
-            if loading && messages.isEmpty {
+            if history && loading && messages.isEmpty {
                 ProgressView()
                     .frame(maxWidth: .infinity)
                     .padding(.top, 36)
             } else if messages.isEmpty {
-                Text("还没有对话，发一条消息开始吧")
+                Text("发一条消息开始吧")
                     .font(.footnote)
                     .foregroundStyle(Pc.ink3)
                     .frame(maxWidth: .infinity)
@@ -789,7 +799,15 @@ struct BotChatPage: View {
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            if !related.isEmpty { BotTaskBar(tasks: related) }
+            VStack(spacing: 0) {
+                if !related.isEmpty { BotTaskBar(tasks: related) }
+                if history || messages.count < all.count || model.botHasMore.contains(botID) {
+                    Button(history ? "收起历史消息" : "查看历史消息") { history.toggle() }
+                        .font(.footnote.weight(.medium))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .accessibilityIdentifier("bot-history")
+                }
+            }
         }
         .safeAreaInset(edge: .bottom) {
             if !model.readOnly {
@@ -822,6 +840,10 @@ struct BotChatPage: View {
             }
         }
         .task(id: botID) {
+            if visitStart == nil {
+                visitStart = isButler ? model.butlerStart ?? model.botSequence : model.botSequence
+                if isButler { model.butlerStart = nil }
+            }
             await model.loadBotHistory(botID)
             await model.refresh()
         }

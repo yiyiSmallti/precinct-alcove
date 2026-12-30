@@ -110,7 +110,7 @@ func TestIndexInboxInlineImages(t *testing.T) {
 	s.App.SaveInbox(dailySource, 1, 1, data)
 	s.mu.Lock()
 	s.plugins[0].Assistant = true
-	s.openIndex()
+	s.openInboxLocked(dailySource) // Explicitly view the restored history.
 	s.mu.Unlock()
 	tt.Frame()
 	tt.Frame()

@@ -1101,6 +1101,7 @@ func (s *Shell) indexFace() *ui.Bitmap {
 func (s *Shell) openIndex() {
 	if p := s.assistantPlugin(); p != "" {
 		s.openInboxLocked(p)
+		s.beginIndexVisit(p)
 		return
 	}
 	for _, ct := range s.bots.contacts {

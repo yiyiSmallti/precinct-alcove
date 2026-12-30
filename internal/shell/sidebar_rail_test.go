@@ -210,7 +210,7 @@ func TestSettingsInTheCorner(t *testing.T) {
 	}
 }
 
-func TestIndexOpensAtLatest(t *testing.T) {
+func TestIndexCleanVisitAndHistory(t *testing.T) {
 	s, tt := newShell(t)
 	tt.SetSize(1280, 800)
 	withPlugin(s, "inbox")
@@ -239,7 +239,19 @@ func TestIndexOpensAtLatest(t *testing.T) {
 			t.Fatalf("%s: %q not on screen (found %t, bounds %+v)", step, text, ok, r)
 		}
 	}
-	check("startup", "历史消息 79")
+	clean := func(step string) {
+		tt.Frame()
+		tt.Frame()
+		if !tt.HasText("查看历史消息") {
+			t.Fatalf("%s missing history button", step)
+		}
+		if tt.HasText("历史消息 79") || tt.HasText("阅读期间的新消息") {
+			t.Fatalf("%s showed an old conversation", step)
+		}
+		boardClick(t, tt, "查看历史消息")
+	}
+	clean("startup")
+	check("history", "历史消息 79")
 	shot(t, tt, "index-history")
 	add := func(text string) {
 		t.Helper()
@@ -264,7 +276,8 @@ func TestIndexOpensAtLatest(t *testing.T) {
 	s.mu.Lock()
 	s.openIndex()
 	s.mu.Unlock()
-	check("sidebar", "阅读期间的新消息")
+	clean("sidebar")
+	check("expanded", "阅读期间的新消息")
 	s.mu.Lock()
 	s.chat(dailySource).reader.jump("in:5")
 	s.mu.Unlock()
@@ -276,7 +289,8 @@ func TestIndexOpensAtLatest(t *testing.T) {
 	boardClick(t, tt, "协作进度")
 	check("open panel while reading", "历史消息 0")
 	boardClick(t, tt, "Index")
-	check("reselect", "阅读期间的新消息")
+	clean("reselect")
+	check("expanded", "阅读期间的新消息")
 	tt.Scroll(700, 300, 0, -10000)
 	check("scroll before sending", "历史消息 0")
 	send := func(keep bool, text string) {
