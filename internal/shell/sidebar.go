@@ -227,7 +227,6 @@ func (s *Shell) sidebar(c *ui.Context, pal *palette, sum waitSum) {
 	ui.Column(c).Padding(0, 8).Gap(4).Shrink(0).Children(func() {
 		s.setupGuideSidebarEntry(c, pal)
 		s.relaunchButton(c)
-		s.deviceMenu(c, pal)
 	})
 	ui.Column(c).Key("sidebar-foot").Height(footH).Shrink(0).Justify(ui.Center).Padding(0, 8).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {

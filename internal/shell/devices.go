@@ -1476,16 +1476,14 @@ func (s *Shell) deviceSwitcher(c *ui.Context, pal *palette) {
 			s.refreshPeers()
 		}
 	}
-
+	s.deviceMenu(c, pal, b)
 }
 
-// deviceMenu is the device selector's list, open above it.
-func (s *Shell) deviceMenu(c *ui.Context, pal *palette) {
+// Float above the switcher without taking height from the task list.
+func (s *Shell) deviceMenu(c *ui.Context, pal *palette, anchor ui.Element) {
 	t := c.Theme()
-	if !s.remote.switcherOpen {
-		return
-	}
-	floatSurface(c, pal, ui.Column(c).Key("device-switcher-menu").Margin(0, 0, 8).Padding(4).Gap(2)).Children(func() {
+	ui.PopoverBase(c, anchor, &s.remote.switcherOpen, func(panel ui.Element) {
+		floatSurface(c, pal, panel.Width(s.sidebarWidth()-16).Margin(8, 0, 0).Padding(4).Gap(2))
 		ui.Scroll(c).MaxHeight(196).Shrink(1).MinHeight(0).Children(func() {
 			ui.Column(c).Gap(2).Children(func() {
 				if listRow(c, pal, "dev:local", tx("本机"), !s.isRemote() || s.showsHost(), func() {
