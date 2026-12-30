@@ -87,6 +87,7 @@ func TestBotExportAndImportE2E(t *testing.T) {
 	}
 	until(t, ttA, sA, func() bool { return !sA.bots.loading })
 	ttA.Frame()
+	boardClick(t, ttA, "设定")
 	if ttA.HasText("导出并分享…") {
 		t.Fatalf("first-party bot Loom must not show export button")
 	}
@@ -97,6 +98,7 @@ func TestBotExportAndImportE2E(t *testing.T) {
 	}
 	until(t, ttA, sA, func() bool { return !sA.bots.loading })
 	ttA.Frame()
+	boardClick(t, ttA, "设定")
 	if !ttA.HasText("导出并分享…") {
 		t.Fatalf("self-made bot missing export button; texts: %v", ttA.Texts())
 	}

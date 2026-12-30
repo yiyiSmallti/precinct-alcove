@@ -1116,7 +1116,7 @@ func (a *App) HandleRemoteRequest(ctx context.Context, peer mesh.TrustedPeer, me
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "remote.bot.history needs botId"}
 		}
 		if req.BotID == bots.IndexID {
-			return a.remoteAssistantHistory()
+			return a.remoteAssistantHistory(req)
 		}
 		return a.remoteBotHistory(peer.DeviceID, req)
 

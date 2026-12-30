@@ -517,7 +517,7 @@ func TestIssueNoticesEndToEnd(t *testing.T) {
 	rep.lines = append(rep.lines, fmt.Sprintf("| 聊天记录 | — | Index 的对话 %d 条全在、都算未读；阿桂的对话 %d 条全在，外加卡片自己说的四种进展 | %s |", kept, len(aguiSaid), status))
 	s.mu.Lock()
 	if ct, ok := s.contact(botPage(home, "agui")); ok {
-		s.openBot(ct)
+		s.openBotHistory(ct)
 	}
 	s.mu.Unlock()
 	shot("02-agui-chat-keeps-all")

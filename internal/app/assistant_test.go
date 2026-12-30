@@ -286,7 +286,7 @@ func TestAssistantHistoryWireForm(t *testing.T) {
 	})
 	a.assistantPosted(dailyBrain, card)
 	a.assistantPosted(dailyBrain, card) // a repeated post is one message
-	out, err := a.remoteAssistantHistory()
+	out, err := a.remoteAssistantHistory(mesh.BotHistoryRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}

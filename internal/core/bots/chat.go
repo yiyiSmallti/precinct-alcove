@@ -59,9 +59,12 @@ func (c Conversation) Last() *Message {
 	return &m
 }
 
-// MaxMessages is how many messages a conversation keeps here; the bot's
-// brain keeps the whole of it.
+// MaxMessages bounds group posts and the legacy phone history response.
 const MaxMessages = 500
+
+// DirectHistory is the number of recent entries retained per Bot, including
+// Index. Undelivered inputs older than this window stay in the outbox.
+const DirectHistory = 5000
 
 // Chats are the conversations this device keeps: <data dir>/contacts/
 // <home>/<bot>.json, for local bots and for bots whose home is another
@@ -123,8 +126,8 @@ func (c *Chats) Upsert(home, bot string, m Message) (bool, error) {
 		}
 	}
 	conv.Messages = append(conv.Messages, m)
-	if len(conv.Messages) > MaxMessages {
-		conv.Messages = trimHistory(conv.Messages, MaxMessages)
+	if len(conv.Messages) > DirectHistory {
+		conv.Messages = KeepHistory(conv.Messages, DirectHistory)
 	}
 	return true, c.saveLocked(conv)
 }
@@ -166,17 +169,17 @@ func (c *Chats) saveLocked(conv Conversation) error {
 	return fsutil.WriteJSON(p, conv, 0o600)
 }
 
-// trimHistory drops the oldest messages down to max, except the owner's
-// messages not yet delivered: a local bot's have no outbox but this list.
-func trimHistory(msgs []Message, max int) []Message {
-	drop := len(msgs) - max
-	out := make([]Message, 0, len(msgs))
-	for _, m := range msgs {
-		if drop > 0 && !(m.From == "me" && m.Status == "queued") {
-			drop--
-			continue
-		}
-		out = append(out, m)
+// KeepHistory keeps the entire recent window, even with a large backlog.
+func KeepHistory(msgs []Message, limit int) []Message {
+	if len(msgs) <= limit {
+		return msgs
 	}
-	return out
+	older := msgs[:len(msgs)-limit]
+	out := make([]Message, 0, limit)
+	for _, m := range older {
+		if m.From == "me" && m.Status == "queued" {
+			out = append(out, m)
+		}
+	}
+	return append(out, msgs[len(older):]...)
 }

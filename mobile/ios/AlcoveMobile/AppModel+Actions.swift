@@ -149,24 +149,36 @@ extension AppModel {
             list[i] = message
         } else {
             list.append(message)
+            botSequence += 1
+            botArrivals[botID, default: [:]][message.id] = botSequence
         }
         botMessages[botID] = list
     }
 
-    func loadBotHistory(_ botID: String) async {
+    func loadBotHistory(_ botID: String, earlier: Bool = false) async {
         guard let s = session, !botLoading.contains(botID) else { return }
         let desk = activeID
         botLoading.insert(botID)
         defer { botLoading.remove(botID) }
         do {
-            let res = try await s.botHistory(botID: botID)
+            let cursor = earlier ? botMessages[botID]?.first?.id : nil
+            let res = try await s.botHistory(botID: botID, before: cursor, limit: 100)
             // The same desktop's answer holds after its session was replaced.
             guard desk == activeID else { return }
-            var merged = res.messages
-            for existing in botMessages[botID] ?? [] where !merged.contains(where: { $0.id == existing.id }) {
-                merged.append(existing)
+            let current = botMessages[botID] ?? []
+            if earlier {
+                let ids = Set(current.map(\.id))
+                botMessages[botID] = res.messages.filter { !ids.contains($0.id) } + current
+                if res.hasMore != true { botHasMore.remove(botID) }
+            } else {
+                let ids = Set(res.messages.map(\.id))
+                let overlap = current.firstIndex { ids.contains($0.id) } ?? 0
+                let prefix = current.prefix(overlap)
+                let tail = current.dropFirst(overlap).filter { !ids.contains($0.id) }
+                botMessages[botID] = Array(prefix) + res.messages + tail
+                if res.hasMore != true { botHasMore.remove(botID) }
+                else if prefix.isEmpty { botHasMore.insert(botID) }
             }
-            botMessages[botID] = merged
         } catch {
             // Older desktop without remote.bot.history: keep any live pushed messages.
         }

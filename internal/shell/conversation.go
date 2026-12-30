@@ -115,10 +115,13 @@ func (s *Shell) taskView(c *ui.Context, pal *palette, v *wsView, tk *taskView) {
 			if !o.known {
 				ui.Text(c, ct.Name).FontSize(12).TextColor(pal.subtle).SingleLine().MaxWidth(144).Ellipsis("…").Tooltip(ownerTitle(o, tk, 40))
 			} else if smallButton(c, btnGhost, tx("返回 ")+ct.Name).MaxWidth(144).Tooltip(ownerTitle(o, tk, 40)).Clicked() {
-				if ct.ID == bots.IndexID {
-					s.openIndex()
+				// Back resumes the visit that dispatched this task, including
+				// its draft, selected history and reading position.
+				if plugin := s.assistantPlugin(); ct.ID == bots.IndexID && plugin != "" {
+					s.page = pageInbox + plugin
 				} else {
-					s.openBot(ct)
+					s.page = botPage(ct.Home, ct.ID)
+					s.loadContacts()
 				}
 			}
 		}

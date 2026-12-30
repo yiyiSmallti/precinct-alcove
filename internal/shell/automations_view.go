@@ -502,7 +502,7 @@ func (s *Shell) openBotPage(home, id string) {
 		s.notice = tx("不知道这个 bot 在哪台设备上，打不开它的页面")
 		return
 	}
-	s.page = botPage(home, id)
+	s.openBot(app.Contact{Home: home, ID: id})
 }
 
 // setAutomationPaused turns an automation's schedule on or off, then reads

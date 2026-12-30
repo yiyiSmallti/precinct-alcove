@@ -354,7 +354,9 @@ extension Composer {
         sending = true
         Task {
             defer { sending = false }
+            let start = model.botSequence
             guard await model.sendToBot(butlerBotID, text: submitted) else { return }
+            model.butlerStart = start
             if draft.trimmingCharacters(in: .whitespacesAndNewlines) == submitted { draft = "" }
             attachments = []
             focused.wrappedValue = false

@@ -18,6 +18,7 @@ import (
 
 	"github.com/yiyiSmallti/precinct-alcove/internal/app"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/board"
+	"github.com/yiyiSmallti/precinct-alcove/internal/core/bots"
 	"github.com/yiyiSmallti/precinct-alcove/internal/core/stoneface"
 	"github.com/yiyiSmallti/precinct-alcove/internal/mesh"
 	"github.com/yiyiSmallti/precinct-alcove/internal/plugins/host"
@@ -171,6 +172,7 @@ type contribCard struct {
 // chat is one plugin's conversation view: what the plugin posted and what
 // the user typed, in arrival order.
 type chat struct {
+	visit   botVisit
 	next    nextPrompt
 	reader  chatReader
 	editor  chatEditor
@@ -325,11 +327,15 @@ func (s *Shell) saveChat(plugin string, c *chat) {
 		return
 	}
 	entries := c.entries
-	if len(entries) > maxSavedEntries {
-		entries = entries[len(entries)-maxSavedEntries:]
+	limit := maxSavedEntries
+	if plugin == s.assistantPlugin() {
+		limit = bots.DirectHistory
 	}
-	saved := make([]savedEntry, 0, len(entries))
-	for _, e := range entries {
+	saved := make([]savedEntry, 0, min(limit, len(entries)))
+	for i, e := range entries {
+		if i < len(entries)-limit && (e.out == nil || e.out.state == outDelivered) {
+			continue
+		}
 		if e.item != nil {
 			saved = append(saved, savedEntry{Item: e.item})
 		} else {
@@ -497,7 +503,7 @@ func (s *Shell) openInboxLocked(plugin string) {
 	}
 	if strings.HasPrefix(plugin, pageBot) {
 		if ct, ok := s.contact(plugin); ok {
-			s.openBot(ct)
+			s.openBotHistory(ct)
 		} else {
 			s.page = plugin
 			s.loadContacts()
@@ -511,6 +517,7 @@ func (s *Shell) openInboxLocked(plugin string) {
 	}
 	if _, ok := s.installed(plugin); ok {
 		if plugin == s.assistantPlugin() {
+			s.chat(plugin).visit.history = true
 			s.chat(plugin).toLatest = true
 		}
 		s.page = pageInbox + plugin

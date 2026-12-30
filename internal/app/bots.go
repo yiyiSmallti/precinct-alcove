@@ -2625,11 +2625,22 @@ func (a *App) remoteBotHistory(peer string, req mesh.BotHistoryRequest) (any, er
 	if err != nil {
 		return nil, err
 	}
-	msgs := conv.Messages
-	if msgs == nil {
-		msgs = []bots.Message{}
+	return botHistoryPage(req, conv.Messages), nil
+}
+
+// botHistoryPage preserves the old response size for older clients. A cursor
+// that has aged out has no predecessors left; never loop back to page one.
+func botHistoryPage(req mesh.BotHistoryRequest, msgs []bots.Message) mesh.BotHistoryResponse {
+	if req.Before != "" {
+		end := slices.IndexFunc(msgs, func(m bots.Message) bool { return m.ID == req.Before })
+		msgs = msgs[:max(0, end)]
 	}
-	return mesh.BotHistoryResponse{BotID: req.BotID, Messages: msgs}, nil
+	limit := req.Limit
+	if limit <= 0 || limit > bots.MaxMessages {
+		limit = bots.MaxMessages
+	}
+	start := max(0, len(msgs)-limit)
+	return mesh.BotHistoryResponse{BotID: req.BotID, Messages: append([]bots.Message{}, msgs[start:]...), HasMore: start > 0}
 }
 
 // remoteBotSend is remote.bot.send on the bot's home: the message joins

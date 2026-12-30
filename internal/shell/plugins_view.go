@@ -1836,7 +1836,9 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 		return
 	}
 	ch := s.chat(name)
-	s.markRead(name)
+	if ch.visit.start() == 0 {
+		s.markRead(name)
+	}
 	st, known := s.sidecars[name]
 	// Her page carries the one name she goes by everywhere: her own.
 	title := s.pluginTitle(name)
@@ -1864,27 +1866,35 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 	}
 	intro := s.inboxIntro(name)
 	messages := func() {
+		if ch.visit.toggle(c, &ch.reader, ch.unread) {
+			ch.toLatest = true
+		}
 		ch.reader.bar(c, pal, true, ch.lines)
+		start := ch.visit.indexStart(&ch.reader)
 		body := func() {
 			ui.Column(c).Padding(pagePadTop, 32, pagePadFoot).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Width(pal.chatW()).MaxWidthPercent(100).Gap(16).Children(func() {
+					if start > 0 && ch.visit.history && smallButton(c, btnGhost, tx("加载更早的消息")).AlignSelf(ui.Center).Clicked() {
+						ch.visit.earlier += 100
+					}
 					for _, ct := range s.contributions(name, "card") {
 						s.cardView(c, pal, name, s.contribCard(name, ct), "c:"+ct.ID)
 					}
-					if len(ch.entries) == 0 {
+					if len(ch.entries) == start {
 						s.introView(c, pal, name, intro, ch)
 					}
 					// The steps of her turns stand between the messages, as
 					// on any bot's page.
-					groups := s.inboxSteps(name, ch)
+					groups := s.inboxSteps(name, ch, start)
 					drawSteps := func(slot int) {
 						for len(groups) > 0 && groups[0].slot <= slot {
 							s.botSteps(c, pal, &groups[0])
 							groups = groups[1:]
 						}
 					}
-					for i, e := range ch.entries {
-						drawSteps(i)
+					for offset, e := range ch.entries[start:] {
+						drawSteps(offset)
+						i := start + offset
 						switch {
 						case e.out != nil:
 							s.outgoingView(c, pal, name, e.out, i)
@@ -1902,8 +1912,8 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 							})
 						}
 					}
-					drawSteps(len(ch.entries))
-					if !ch.waiting.IsZero() && time.Since(ch.waiting) < replyWait && !s.inboxStepping(name) {
+					drawSteps(len(ch.entries) - start)
+					if len(ch.entries) > start && !ch.waiting.IsZero() && time.Since(ch.waiting) < replyWait && !s.inboxStepping(name) {
 						ui.Row(c).Key("waiting").Gap(8).AlignItems(ui.Center).Children(func() {
 							ui.Spinner(c).Size(13, 13).TextColor(pal.running)
 							ui.Text(c, fmt.Sprintf(tx("%s 正在处理…"), s.pluginTitle(name))).FontSize(13).TextColor(t.TextMuted)
@@ -1926,7 +1936,7 @@ func (s *Shell) inboxView(c *ui.Context, pal *palette, name string) {
 		for i, ask := range s.asksOf(name) {
 			s.askCard(c, pal, ask, fmt.Sprint("ask:", i, ask.req.ID), true)
 		}
-		if intro != nil && len(intro.Suggestions) > 0 && len(ch.entries) > 0 {
+		if intro != nil && len(intro.Suggestions) > 0 && len(ch.entries) > ch.visit.start() {
 			// The intro's examples stay at hand once the conversation started.
 			ui.Row(c).Key("chips").Gap(4).Wrap().Children(func() {
 				for i, sg := range intro.Suggestions {

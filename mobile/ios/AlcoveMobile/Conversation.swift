@@ -306,7 +306,7 @@ struct MessageHistory<Messages: View>: View {
 }
 
 /// Above the first message shown, while the computer has older ones.
-private struct EarlierMessages: View {
+struct EarlierMessages: View {
     var loading: Bool
     var load: () -> Void
 

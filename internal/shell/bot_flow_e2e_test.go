@@ -308,7 +308,7 @@ func TestBotFlowEndToEnd(t *testing.T) {
 	s.mu.Lock()
 	ct, ok := s.contact(botPage(home, "agui"))
 	if ok {
-		s.openBot(ct)
+		s.openBotHistory(ct)
 		// The rail lists the bot's cards by title too; closed, the title on
 		// screen is the conversation's.
 		s.botChatState(botPage(home, "agui")).rail = "closed"
@@ -465,7 +465,7 @@ func TestBotFlowEndToEnd(t *testing.T) {
 	}
 	fatal("点「打开任务」打开它最近的执行者任务（审查那个）", err, "")
 	s.mu.Lock()
-	s.openBot(ct)
+	s.openBotHistory(ct)
 	s.mu.Unlock()
 
 	// 6. The engine reports the pull request opened, waiting on review.
